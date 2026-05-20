@@ -158,3 +158,39 @@ classDiagram
     ModalController --> TaskManager : Saves edited task values
 ```
 
+---
+
+## 🔄 UML Sequence Diagram
+
+This sequence diagram illustrates the lifecycle of a task card transition, detailing how a drag-and-drop status update flows dynamically through the system components, updates LocalStorage, and triggers activity feeds and UI toasts:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as User (Berk Elmalı)
+    participant BR as BoardRenderer
+    participant TM as TaskManager
+    participant NM as NotificationManager
+    
+    User->>BR: Drag task card and drop on "In Progress" column
+    BR->>BR: Extract taskId and target status from event
+    BR->>TM: updateStatus(taskId, "inprogress")
+    activate TM
+    TM->>TM: Find task by taskId in local memory
+    TM->>TM: Update task.status = "inprogress"
+    TM->>TM: Save updated task array to LocalStorage
+    TM->>NM: create("Moved task 'Database Design' to In Progress", taskId)
+    activate NM
+    NM->>NM: Append new alert log to history
+    NM->>NM: Persist notification log to LocalStorage
+    NM->>NM: Trigger updateBadge() (increment UI counter)
+    NM->>NM: Dispatch Toast popup on top-right screen
+    NM-->>TM: Return success status
+    deactivate NM
+    TM-->>BR: Return confirmation
+    deactivate TM
+    BR->>BR: Redraw active columns with new layouts
+    BR->>User: Render smooth drop animation & show Toast confirmation
+```
+
+
