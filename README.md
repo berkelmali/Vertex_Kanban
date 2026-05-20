@@ -9,13 +9,13 @@ Developed as a modern, high-performance client-side solution, the system leverag
 ## 🚀 Key Features
 
 - **📊 Modern Kanban Board Interface**: Organize your workflows into three intuitive stages: `To Do`, `In Progress`, and `Done`.
-- **🖱️ Drag & Drop Task Lifecycle**: Drag and drop cards across columns to dynamically update task status with smooth visual indicators and micro-interactions.
-- **📁 Advanced Project Management**: Create multiple workspace projects, each maintaining its own independent task boards, members, and visual color identities.
+- **🖱️ Interactive Drag & Drop Task Lifecycle**: Visually drag and drop task cards across columns to update task status in real time. State changes, visual column identities, and `localStorage` are instantly synchronized with fluid drop micro-animations.
+- **📁 Advanced Project Management**: Create multiple workspace projects, each maintaining its own independent task boards, member pools, and custom theme identities.
 - **👥 Multi-Assignee Collaboration**: Tag one or multiple members to any task with dynamic auto-suggestions and intuitive tag removals.
 - **🔍 Real-Time Search & Dynamic Filters**: Perform instant fuzzy searching on titles/descriptions and filter boards by Priority or Assignee.
-- **🔔 Activity Feed & Smart Notifications**: View a rich, persistent feed of updates (creations, moves, updates, deletions) and navigate directly to tasks by clicking alerts.
-- **⏰ Precise Reminders & Overdue Alerts**: Configure deadline reminders with `datetime-local` selectors and receive active toast alerts when a task reaches its due time or becomes overdue.
-- **🔑 Clean Session-Based Authentication**: Secure login and signup flows with local storage encryption, state verification, and personalized avatar rendering.
+- **🔔 ID-Linked Notification & Navigation Feed**: View a rich, persistent feed of updates (creations, transitions, edits, deletions). Since **every notification is assigned the unique task ID**, clicking on a notification item (or top-right Toast alert) automatically switches the workspace to the task's project and opens the details editor modal for immediate, seamless task management.
+- **⏰ Precise Reminders & Overdue Alerts**: Configure deadline reminders with `datetime-local` selectors and receive active toast alerts when a task reaches its due time or becomes overdue, with one-click direct access to the task modal.
+- **🔐 Multi-User Registration & Secure Authentication**: Features a complete, dynamic registration and login system. Any user can sign up to create an isolated personalized profile. All workspaces, projects, and task databases are strictly partitioned by user account.
 
 ---
 
@@ -39,11 +39,11 @@ Vertex Kanban relies on a modern, decoupled vanilla architecture designed for ma
 
 ## 📐 UML Use Case Diagram
 
-The diagram below maps the primary actors and core operations supported by Vertex Kanban, representing how a user (Berk Elmalı) interacts with the system services:
+The diagram below maps the primary actors and core operations supported by Vertex Kanban, representing how a registered user interacts with the system services:
 
 ```mermaid
 flowchart LR
-    User((User <br/> Berk Elmalı))
+    User((Registered User))
     
     subgraph System ["Vertex Kanban System"]
         UC_Auth([Authenticate <br/> Login / Register])
@@ -154,7 +154,7 @@ This sequence diagram illustrates the lifecycle of a task card transition, detai
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as User (Berk Elmalı)
+    actor User as Registered User
     participant BR as BoardRenderer
     participant TM as TaskManager
     participant NM as NotificationManager
