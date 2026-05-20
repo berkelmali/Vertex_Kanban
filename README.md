@@ -193,4 +193,35 @@ sequenceDiagram
     BR->>User: Render smooth drop animation & show Toast confirmation
 ```
 
+---
+
+## 💻 Running & Deploying Locally
+
+Vertex Kanban is built as an ultra-fast, zero-dependency client-side application. No database installations or heavy server runtimes are required.
+
+### 🔌 Direct Launch
+Simply open `index.html` in any modern web browser (Chrome, Firefox, Edge, Safari) to run the application immediately.
+
+### 🌐 Using a Local Development Server
+To experience the full functionality of premium features (such as module resolution, asset loading, and persistent browser configurations) without CORS issues, it is recommended to run a lightweight server:
+
+**Option A: Python HTTP Server (Built-in)**
+```bash
+# Python 3
+python -m http.server 8000
+```
+Then navigate to `http://localhost:8000` in your browser.
+
+**Option B: Node.js http-server (NPM)**
+```bash
+# Run instantly with npx
+npx http-server -p 8000
+```
+Then navigate to `http://localhost:8000` in your browser.
+
+### 💾 Data Persistence & Clearing
+- All project boards, authentication details, tasks, and notification feeds are stored in `localStorage` under keys prefixed with `vertex_kanban_`.
+- To completely reset the application state, open your browser's Developer Tools (F12), go to the **Application/Storage** tab, and select **Clear Site Data**, or execute `localStorage.clear()` in the Console.
+
+
 
