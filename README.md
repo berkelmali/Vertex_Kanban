@@ -76,3 +76,85 @@ usecaseDiagram
     User --> UC_Notif
     User --> UC_Remind
 ```
+
+---
+
+## 🏛️ UML Class Diagram
+
+The following diagram represents the structural modular architecture of the Vertex Kanban frontend system, documenting the public APIs, private methods, and dependencies between the managers:
+
+```mermaid
+classDiagram
+    class AuthManager {
+        +login(email, password) Object
+        +register(name, email, password) Object
+        +logout() void
+        +getCurrentUser() Object
+        +getInitials(name) String
+    }
+
+    class ProjectManager {
+        +create(name, desc, color, userId, userName) Object
+        +getByUser(userId) Array
+        +getById(id) Object
+        +deleteProject(id) void
+        +setActive(id) void
+        +getActive() String
+    }
+
+    class TaskManager {
+        +create(taskData) Object
+        +update(taskId, taskData) Object
+        +deleteTask(taskId) void
+        +getById(id) Object
+        +getByProject(projectId) Array
+        +updateStatus(taskId, newStatus) void
+    }
+
+    class NotificationManager {
+        +create(msg, taskId) Object
+        +clearAll() void
+        +markAllRead() void
+        +updateBadge() void
+        +renderPanel() void
+        +startReminderChecker() void
+        +stopReminderChecker() void
+    }
+
+    class BoardRenderer {
+        +render() void
+        +setSearch(term) void
+        +setPriorityFilter(priority) void
+        +setAssigneeFilter(assignee) void
+    }
+
+    class ModalController {
+        +init() void
+        +openProjectModal() void
+        +openTaskModal(status, taskId) void
+        +openDetailModal(taskId) void
+        +showConfirm(title, msg, onConfirm) void
+        +updateAssigneeSuggestions() void
+    }
+
+    class App {
+        +init() void
+        -showAuthView() void
+        -showAppView(user) void
+        -renderSidebar() void
+        -onProjectSwitch() void
+        +viewTask(taskId) void
+        +editTask(taskId) void
+        +confirmDeleteTask(taskId) void
+    }
+
+    App --> AuthManager : Coordinates session state
+    App --> ProjectManager : Queries workspaces
+    App --> TaskManager : Manages board tasks
+    App --> NotificationManager : Dispatches reminder timers
+    App --> BoardRenderer : Directs list view updates
+    App --> ModalController : Binds workspace forms
+    BoardRenderer --> TaskManager : Fetches tasks for active project
+    ModalController --> TaskManager : Saves edited task values
+```
+
