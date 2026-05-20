@@ -42,31 +42,18 @@ Vertex Kanban relies on a modern, decoupled vanilla architecture designed for ma
 The diagram below maps the primary actors and core operations supported by Vertex Kanban, representing how a user (Berk Elmalı) interacts with the system services:
 
 ```mermaid
-usecaseDiagram
-    actor User as "User (Berk Elmalı)"
-
-    rectangle "Vertex Kanban System" {
-        usecase UC_Auth as "Authenticate
-        (Login / Register)"
-        
-        usecase UC_Proj as "Workspace Management
-        (Create, Switch, Delete Projects)"
-        
-        usecase UC_Task as "Task Management
-        (Create, Edit, Delete Tasks)"
-        
-        usecase UC_Move as "Drag & Drop Operations
-        (Transition Status Columns)"
-        
-        usecase UC_Search as "Fuzzy Search & Filters
-        (Priority & Assignee Sorting)"
-        
-        usecase UC_Notif as "Real-time Notifications
-        (Activity Feed Navigation)"
-        
-        usecase UC_Remind as "Automated Reminders
-        (Overdue Alerts & DateTime Toasts)"
-    }
+flowchart LR
+    User((User <br/> Berk Elmalı))
+    
+    subgraph System ["Vertex Kanban System"]
+        UC_Auth([Authenticate <br/> Login / Register])
+        UC_Proj([Workspace Management <br/> Create, Switch, Delete Projects])
+        UC_Task([Task Management <br/> Create, Edit, Delete Tasks])
+        UC_Move([Drag & Drop Operations <br/> Transition Status Columns])
+        UC_Search([Fuzzy Search & Filters <br/> Priority & Assignee Sorting])
+        UC_Notif([Real-time Notifications <br/> Activity Feed Navigation])
+        UC_Remind([Automated Reminders <br/> Overdue Alerts & DateTime Toasts])
+    end
 
     User --> UC_Auth
     User --> UC_Proj
