@@ -16,3 +16,21 @@ Developed as a modern, high-performance client-side solution, the system leverag
 - **🔔 Activity Feed & Smart Notifications**: View a rich, persistent feed of updates (creations, moves, updates, deletions) and navigate directly to tasks by clicking alerts.
 - **⏰ Precise Reminders & Overdue Alerts**: Configure deadline reminders with `datetime-local` selectors and receive active toast alerts when a task reaches its due time or becomes overdue.
 - **🔑 Clean Session-Based Authentication**: Secure login and signup flows with local storage encryption, state verification, and personalized avatar rendering.
+
+---
+
+## 🛠️ Technology Stack & Architecture
+
+Vertex Kanban relies on a modern, decoupled vanilla architecture designed for maximum performance, maintainability, and clean separation of concerns:
+
+- **HTML5 (Semantic Layout)**: Utilizes structural elements to ensure accessibility, search engine friendliness (SEO), and standard browser accessibility compliance.
+- **CSS3 (Premium Glassmorphism & Custom Properties)**: Styled fully in Vanilla CSS using CSS Custom Properties (CSS variables) for fluid theming, curated vibrant HSL colors, responsive layouts (Flexbox/Grid), and elegant dark glassmorphism effects.
+- **Vanilla ES6+ JavaScript**: Implements the **Module Pattern** to scope state and behaviors securely across dedicated functional modules:
+  - `AuthManager`: Handles encryption, signup/login session flows, and user identity state.
+  - `ProjectManager`: Oversees multi-project creation, ownership, and active project switching.
+  - `TaskManager`: Encapsulates full CRUD logic, deadline/due evaluations, and task transitions.
+  - `NotificationManager`: Controls activity histories, browser toasts, and running reminders.
+  - `BoardRenderer`: Handles DOM updates for Kanban lists, drag-and-drop event binds, and search filters.
+  - `ModalController`: Standardizes multi-purpose forms, tag inputs, and custom confirmations.
+  - `App`: Serves as the central bootstrapping coordinator linking all modules together.
+- **Storage Strategy**: Employs `localStorage` for cross-session database persistence and `sessionStorage` for temporary toast throttles.
