@@ -211,11 +211,19 @@ Then navigate to `http://localhost:8000` in your browser.
 - To completely reset the application state, open your browser's Developer Tools (F12), go to the **Application/Storage** tab, and select **Clear Site Data**, or execute `localStorage.clear()` in the Console.
 ---
 
-## 📄 License & Author
+## 📄 License & Contact
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is protected by a **Proprietary License** and all rights are reserved by the author. No copying, distribution, modification, or commercial usage is permitted without direct written approval. 
+
+### 📬 Get in Touch
+If you wish to obtain licensing permissions, discuss deployment, or explore collaboration opportunities, please contact the author directly:
+
+- **Author**: Berk Elmalı
+- **Email**: [berk9elmali9@gmail.com](mailto:berk9elmali9@gmail.com)
+- **GitHub**: [github.com/berkelmali](https://github.com/berkelmali)
 
 Developed with ♥ by **Berk Elmalı**
+
 
 
 
