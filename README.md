@@ -34,3 +34,45 @@ Vertex Kanban relies on a modern, decoupled vanilla architecture designed for ma
   - `ModalController`: Standardizes multi-purpose forms, tag inputs, and custom confirmations.
   - `App`: Serves as the central bootstrapping coordinator linking all modules together.
 - **Storage Strategy**: Employs `localStorage` for cross-session database persistence and `sessionStorage` for temporary toast throttles.
+
+---
+
+## 📐 UML Use Case Diagram
+
+The diagram below maps the primary actors and core operations supported by Vertex Kanban, representing how a user (Berk Elmalı) interacts with the system services:
+
+```mermaid
+usecaseDiagram
+    actor User as "User (Berk Elmalı)"
+
+    rectangle "Vertex Kanban System" {
+        usecase UC_Auth as "Authenticate
+        (Login / Register)"
+        
+        usecase UC_Proj as "Workspace Management
+        (Create, Switch, Delete Projects)"
+        
+        usecase UC_Task as "Task Management
+        (Create, Edit, Delete Tasks)"
+        
+        usecase UC_Move as "Drag & Drop Operations
+        (Transition Status Columns)"
+        
+        usecase UC_Search as "Fuzzy Search & Filters
+        (Priority & Assignee Sorting)"
+        
+        usecase UC_Notif as "Real-time Notifications
+        (Activity Feed Navigation)"
+        
+        usecase UC_Remind as "Automated Reminders
+        (Overdue Alerts & DateTime Toasts)"
+    }
+
+    User --> UC_Auth
+    User --> UC_Proj
+    User --> UC_Task
+    User --> UC_Move
+    User --> UC_Search
+    User --> UC_Notif
+    User --> UC_Remind
+```
