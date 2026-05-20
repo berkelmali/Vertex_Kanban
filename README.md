@@ -222,6 +222,14 @@ Then navigate to `http://localhost:8000` in your browser.
 ### 💾 Data Persistence & Clearing
 - All project boards, authentication details, tasks, and notification feeds are stored in `localStorage` under keys prefixed with `vertex_kanban_`.
 - To completely reset the application state, open your browser's Developer Tools (F12), go to the **Application/Storage** tab, and select **Clear Site Data**, or execute `localStorage.clear()` in the Console.
+---
+
+## 📄 License & Author
+
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+
+Developed with ♥ by **Berk Elmalı**
+
 
 
 
