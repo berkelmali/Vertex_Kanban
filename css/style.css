@@ -328,11 +328,15 @@ body:not([data-view="board"]) .board-tools{display:none}
 .board.density-compact .task-card-details{max-height:0;opacity:0;overflow:hidden;transition:max-height .35s var(--ease-spring),opacity .25s ease,margin-top .3s ease}
 .board.density-compact .task-card:focus-within .task-card-details{max-height:360px;opacity:1;margin-top:10px}
 .board.density-compact .task-card:focus-within .task-card-title{white-space:normal}
+/* Opening waits ~0.18s (hover intent): sweeping the pointer down the deck only lifts
+   cards, it does not unfold each one, so the stack stops shifting under the cursor.
+   The opened card sits above its neighbour (z-index), so neighbours do not move apart. */
 @media (hover:hover) and (pointer:fine){
   .board.density-compact:not(.is-dragging) .task-card:hover{transform:translateY(-2px) scale(1.03)}
-  .board.density-compact:not(.is-dragging) .task-card:hover .task-card-details{max-height:360px;opacity:1;margin-top:10px}
-  .board.density-compact:not(.is-dragging) .task-card:hover .task-card-title{white-space:normal}
-  .board.density-compact:not(.is-dragging) .task-card:hover + .task-card{margin-top:6px}
+  .board.density-compact:not(.is-dragging) .task-card:hover .task-card-details{max-height:360px;opacity:1;margin-top:10px;transition-delay:.18s}
+  .board.density-compact:not(.is-dragging) .task-card:hover .task-card-actions{transition-delay:.18s}
+  /* The title unwraps with the same delay (discrete transition; older browsers unwrap at once). */
+  .board.density-compact:not(.is-dragging) .task-card:hover .task-card-title{white-space:normal;transition:white-space 0s linear .18s;transition-behavior:allow-discrete}
 }
 @media (hover:none){
   .board.density-compact .task-card-details{max-height:none;opacity:1;margin-top:8px}

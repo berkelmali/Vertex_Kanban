@@ -411,9 +411,11 @@ const App = (() => {
     } else {
       title.textContent = VIEW_TITLES[currentView] || '';
       const org = OrgManager.getOrg(AuthManager.getActiveOrgId());
+      const profile = AuthManager.getProfile();
       sub.innerHTML = ['today', 'week'].includes(currentView)
         ? '<span class="scope-badge personal">🔒 Only you</span>'
-        : org ? `<span class="scope-badge org">${esc(org.name)}</span>` : '';
+        : currentView === 'account' ? (profile?.handle ? `<span class="scope-badge personal">@${esc(profile.handle)}</span>` : '')
+          : org ? `<span class="scope-badge org">${esc(org.name)}</span>` : '';
     }
   }
 
@@ -429,9 +431,14 @@ const App = (() => {
   }
 
   /* ═════════ LIVE REFRESH ═════════ */
+  /**
+   * True while the user is typing in the current view or task detail, so a live
+   * re-render does not wipe their text. Selects and buttons are not "typing":
+   * their change is already applied, and the screen should show its effect now.
+   */
   function isEditing() {
     const a = document.activeElement;
-    if (!a || !a.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')) return false;
+    if (!a || !a.matches('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea')) return false;
     return !!a.closest('.view.active, #taskDetailModal');
   }
 

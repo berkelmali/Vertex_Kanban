@@ -126,10 +126,10 @@ const ProjectManager = (() => {
     return { ok: true };
   }
 
-  /** Removes a member; tasks only they were assigned to go back to the owner. */
+  /** Removes a member; open tasks only they were assigned to go back to the owner. Done tasks keep their history. */
   function detach(project, userId) {
     DataStore.update('projects', project.id, { members: (project.members || []).filter(m => m.userId !== userId) });
-    DataStore.find('tasks', t => t.projectId === project.id && (t.assigneeIds || []).includes(userId)).forEach(t => {
+    DataStore.find('tasks', t => t.projectId === project.id && t.status !== 'done' && (t.assigneeIds || []).includes(userId)).forEach(t => {
       const rest = t.assigneeIds.filter(id => id !== userId);
       DataStore.update('tasks', t.id, { assigneeIds: rest.length ? rest : [project.ownerId] });
     });

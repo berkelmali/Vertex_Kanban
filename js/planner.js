@@ -124,9 +124,35 @@ const PersonalPlanner = (() => {
       });
   }
 
+  /* ── Notes autosave ──
+     Notes are saved shortly after typing stops. The day is captured when
+     the text is typed, and anything pending is written before the view
+     switches day, so a note can never land on (and overwrite) another day. */
+  let pendingNotes = null;
+
+  function flushNotes() {
+    if (!pendingNotes) return;
+    clearTimeout(pendingNotes.timer);
+    const { date, value } = pendingNotes;
+    pendingNotes = null;
+    const plan = getPlan(date);
+    if (plan.notes === value) return;
+    plan.notes = value;
+    savePlan(plan);
+  }
+
+  function queueNotes(date, value) {
+    if (pendingNotes && pendingNotes.date !== date) flushNotes();
+    if (pendingNotes) clearTimeout(pendingNotes.timer);
+    pendingNotes = { date, value, timer: setTimeout(flushNotes, 400) };
+  }
+
   /* ═════════ TODAY VIEW ═════════ */
   function renderToday(date) {
-    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) currentDate = date;
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      if (date !== currentDate) flushNotes();
+      currentDate = date;
+    }
     const el = $('viewToday');
     if (!el) return;
     bindToday();
@@ -272,7 +298,7 @@ const PersonalPlanner = (() => {
 
     el.addEventListener('click', e => {
       const nav = e.target.closest('[data-plan-nav]');
-      if (nav) { Router.go('today', nav.dataset.planNav); return; }
+      if (nav) { flushNotes(); Router.go('today', nav.dataset.planNav); return; }
       const btn = e.target.closest('[data-plan-action]');
       if (!btn || btn.tagName === 'INPUT') return;
       const action = btn.dataset.planAction;
@@ -310,12 +336,8 @@ const PersonalPlanner = (() => {
       if (t.dataset.focusInput !== undefined && e.key === 'Enter') { e.preventDefault(); t.blur(); }
     });
 
-    const saveNotes = Utils.debounce(value => {
-      const plan = getPlan(currentDate);
-      plan.notes = value;
-      savePlan(plan);
-    }, 400);
-    el.addEventListener('input', e => { if (e.target.dataset.planNotes !== undefined) saveNotes(e.target.value); });
+    el.addEventListener('input', e => { if (e.target.dataset.planNotes !== undefined) queueNotes(currentDate, e.target.value); });
+    el.addEventListener('focusout', e => { if (e.target.dataset.planNotes !== undefined) flushNotes(); });
 
     /* Drag & drop: tasks/blocks → hours or Top 3 */
     el.addEventListener('dragstart', e => {

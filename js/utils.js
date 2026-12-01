@@ -119,7 +119,7 @@ const Utils = (() => {
   function slugify(str) {
     const map = { 'ç': 'c', 'ğ': 'g', 'ı': 'i', 'ö': 'o', 'ş': 's', 'ü': 'u' };
     return String(str || '').toLocaleLowerCase('tr').replace(/[çğıöşü]/g, c => map[c])
-      .normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '').replace(/\.{2,}/g, '.');
   }
 

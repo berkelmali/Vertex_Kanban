@@ -40,9 +40,12 @@ const WorkspaceViews = (() => {
     el.addEventListener('change', e => {
       const sel = e.target;
       if (sel.dataset.reassign) {
+        // Hand one person's part over to someone else; co-assignees stay on the task.
         const task = TaskManager.getById(sel.dataset.reassign);
-        if (!task || !sel.value) return;
-        const r = TaskManager.update(task.id, { assigneeIds: [sel.value] });
+        const from = sel.dataset.from;
+        if (!task || !sel.value || sel.value === from) return;
+        const next = [...new Set((task.assigneeIds || []).map(id => (id === from ? sel.value : id)))];
+        const r = TaskManager.update(task.id, { assigneeIds: next });
         if (!r.ok) NotificationManager.showToast('info', r.msg);
       }
       if (sel.id === 'dashboardMember') { dashboardMember = sel.value; renderDashboard(); }
@@ -225,7 +228,11 @@ const WorkspaceViews = (() => {
     const assignable = PermissionGuard.assignableUserIds(orgId);
     const taskRows = focusList.slice(0, 40).map(t => {
       const editable = PermissionGuard.canEditTask(t);
-      const current = (t.assigneeIds || [])[0];
+      const ids = t.assigneeIds || [];
+      // The person whose part is handed over: the member being viewed, else the first assignee.
+      const from = dashboardMember && ids.includes(dashboardMember) ? dashboardMember : ids[0];
+      const others = ids.filter(id => id !== from);
+      const options = [...new Set([from, ...assignable])].filter(Boolean);
       return `
         <div class="ws-row" data-open-task="${esc(t.id)}">
           <div class="ws-row-main">
@@ -233,10 +240,11 @@ const WorkspaceViews = (() => {
             <div class="ws-row-meta">${taskRowMeta(t)}<span class="detail-status s-${esc(t.status)}">${TaskManager.STATUS_LABELS[t.status]}</span></div>
           </div>
           <div class="ws-row-actions">
-            ${editable ? `<label class="reassign"><span class="muted small">Assignee</span>
-              <select class="filter-select" data-reassign="${esc(t.id)}">
-                ${assignable.map(id => `<option value="${esc(id)}" ${id === current ? 'selected' : ''}>${esc(OrgManager.userName(id))}</option>`).join('')}
-              </select></label>`
+            ${editable ? `<label class="reassign"><span class="muted small">${others.length ? `Hand over ${esc(OrgManager.userName(from).split(' ')[0])}'s part to` : 'Assignee'}</span>
+              <select class="filter-select" data-reassign="${esc(t.id)}" data-from="${esc(from)}">
+                ${options.map(id => `<option value="${esc(id)}" ${id === from ? 'selected' : ''}>${esc(OrgManager.userName(id))}</option>`).join('')}
+              </select>
+              ${others.length ? `<span class="muted small">also: ${esc(others.map(OrgManager.userName).join(', '))}</span>` : ''}</label>`
             : `<span class="muted small">${esc((t.assigneeIds || []).map(OrgManager.userName).join(', '))}</span>`}
           </div>
         </div>`;

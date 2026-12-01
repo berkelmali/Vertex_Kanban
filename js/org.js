@@ -219,7 +219,8 @@ const OrgManager = (() => {
     if (!member || !org) return;
     const successor = member.managerId || org.ownerId;
     directReports(orgId, userId).forEach(r => DataStore.update('members', r.id, { managerId: successor }));
-    DataStore.find('tasks', t => t.orgId === orgId && (t.assigneeIds || []).includes(userId)).forEach(t => {
+    // Finished work keeps its original assignee, so history and "done" stats stay true.
+    DataStore.find('tasks', t => t.orgId === orgId && t.status !== 'done' && (t.assigneeIds || []).includes(userId)).forEach(t => {
       const rest = t.assigneeIds.filter(id => id !== userId);
       DataStore.update('tasks', t.id, { assigneeIds: rest.length ? rest : [successor] });
     });

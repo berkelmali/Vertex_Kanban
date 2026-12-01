@@ -55,6 +55,7 @@ const ModalController = (() => {
       if ($('promptOverlay').classList.contains('active')) { closePrompt(null); return; }
       if ($('confirmOverlay').classList.contains('active')) { closeConfirm(); return; }
       closeTaskModal(); closeProjectModal(); closeDetailModal();
+      if (typeof ShareDialog !== 'undefined') ShareDialog.close();
       $('notifPanel').classList.remove('open');
       document.querySelectorAll('.context-menu, .popover-menu').forEach(m => m.remove());
     });
@@ -116,7 +117,10 @@ const ModalController = (() => {
   function renderPickerDropdown(query) {
     const dropdown = $('assigneeSuggestionsDropdown');
     const project = pickerProject();
-    const options = pickerOptions().filter(o => !selectedAssignees.includes(o.id) && (!query || o.name.toLowerCase().includes(query)));
+    const q = query.replace(/^@/, '');
+    const matches = o => [o.name, o.handle, o.member.role, o.member.jobTitle, o.member.department]
+      .some(v => v && String(v).toLowerCase().includes(q));
+    const options = pickerOptions().filter(o => !selectedAssignees.includes(o.id) && (!q || matches(o)));
     if (!options.length) {
       dropdown.innerHTML = '<div class="tag-suggestion-empty">No one else you can assign</div>';
       dropdown.classList.add('open');

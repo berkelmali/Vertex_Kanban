@@ -107,7 +107,7 @@ const ShareDialog = (() => {
     ].join('');
 
     $('shareBody').innerHTML = `
-      ${project.scope === 'personal' && owner ? `<div class="share-note">Inviting people turns this into a <strong>shared board</strong>. Editors can add, edit and move tasks; viewers can read and comment. Your Today and Week plans always stay private.</div>` : ''}
+      ${project.scope === 'personal' && owner ? `<div class="share-note">Inviting people turns this into a <strong>shared board</strong>. Editors can add, edit and move tasks; viewers can read, comment and move tasks assigned to them. Your Today and Week plans always stay private.</div>` : ''}
       ${owner ? `
       <section class="share-section">
         <div class="share-label">Invite by Vertex ID</div>
@@ -233,7 +233,7 @@ const ShareDialog = (() => {
     if (action === 'private') r = ProjectManager.makePrivate(project.id);
     if (action === 'remove') {
       const uid = el.dataset.user;
-      ModalController.showConfirm('Remove from board', `Remove ${OrgManager.userName(uid)} from "${project.name}"? Tasks only they were assigned to go back to you.`, () => {
+      ModalController.showConfirm('Remove from board', `Remove ${OrgManager.userName(uid)} from "${project.name}"? Open tasks only they were assigned to go back to you.`, () => {
         const res = ProjectManager.removeMember(project.id, uid);
         if (!res.ok) NotificationManager.showToast('info', res.msg);
         render();

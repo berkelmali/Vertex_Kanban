@@ -143,7 +143,12 @@ const TeamView = (() => {
       let r = { ok: true };
       if (action === 'invite-handle') {
         r = InviteManager.inviteByHandle($('inviteHandle').value, { type: 'org', orgId, role: $('inviteRole').value, managerId: $('inviteManager').value });
-        if (r.ok) NotificationManager.showToast('invite', `Invitation sent to ${r.user.name} (@${r.user.handle})`);
+        if (r.ok) {
+          // Leave the field so the pending list below updates right away.
+          $('inviteHandle').value = '';
+          $('inviteHandle').blur();
+          NotificationManager.showToast('invite', `Invitation sent to ${r.user.name} (@${r.user.handle})`);
+        }
       }
       if (action === 'create-invite') {
         r = OrgManager.createInvite(orgId, { role: $('inviteRole').value, managerId: $('inviteManager').value });
@@ -167,6 +172,8 @@ const TeamView = (() => {
     });
     el.addEventListener('keydown', e => {
       if (e.target.id === 'inviteHandle' && e.key === 'Enter') { e.preventDefault(); el.querySelector('[data-team-action="invite-handle"]').click(); }
+      // Enter in a department / job title cell saves it (change fires on blur).
+      if (e.target.matches('.inline-input') && e.key === 'Enter') { e.preventDefault(); e.target.blur(); }
     });
     el.addEventListener('change', e => {
       const field = e.target.dataset.teamField;
