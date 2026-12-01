@@ -2,183 +2,211 @@
 
 A premium, state-of-the-art task management application designed and developed by **Berk Elmalı**. Vertex Kanban is a responsive, highly-interactive web-based single-page application (SPA) created to streamline project planning, task visualization, and team coordination.
 
-Developed as a modern, high-performance client-side solution, the system leverages native browser technologies to deliver rich user experiences, fluid animations, and real-time reminders without requiring heavy backend overhead.
+It supports solo users and whole companies: an owner can assign work down an Owner → Manager → Employee hierarchy, approve finished work, follow team workload, while every person keeps a private daily and weekly planner that nobody else can see.
 
 ---
 
 ## 🚀 Key Features
 
-- **📊 Modern Kanban Board Interface**: Organize your workflows into three intuitive stages: `To Do`, `In Progress`, and `Done`.
-- **🖱️ Interactive Drag & Drop Task Lifecycle**: Visually drag and drop task cards across columns to update task status in real time. State changes, visual column identities, and `localStorage` are instantly synchronized with fluid drop micro-animations.
-- **📁 Advanced Project Management**: Create multiple workspace projects, each maintaining its own independent task boards, member pools, and custom theme identities.
-- **👥 Multi-Assignee Collaboration**: Tag one or multiple members to any task with dynamic auto-suggestions and intuitive tag removals.
-- **🔍 Real-Time Search & Dynamic Filters**: Perform instant fuzzy searching on titles/descriptions and filter boards by Priority or Assignee.
-- **🔔 ID-Linked Notification & Navigation Feed**: View a rich, persistent feed of updates (creations, transitions, edits, deletions). Since **every notification is assigned the unique task ID**, clicking on a notification item (or top-right Toast alert) automatically switches the workspace to the task's project and opens the details editor modal for immediate, seamless task management.
-- **⏰ Precise Reminders & Overdue Alerts**: Configure deadline reminders with `datetime-local` selectors and receive active toast alerts when a task reaches its due time or becomes overdue, with one-click direct access to the task modal.
-- **🔐 Multi-User Registration & Secure Authentication**: Features a complete, dynamic registration and login system. Any user can sign up to create an isolated personalized profile. All workspaces, projects, and task databases are strictly partitioned by user account.
+- **📊 Modern Kanban Board Interface**: Personal boards use `To Do`, `In Progress` and `Done`; company projects add an `In Review` column for work waiting for approval.
+- **🔦 Spotlight Hover Cards**: Hovering a card lifts it forward, expands its full description and reveals quick actions (Start, Send for review, Approve, ☀ Today, Edit), while the other cards in the same column fade back. Cards never get squeezed or clipped: only the card list scrolls.
+- **🗂 Comfort / Stacked Density**: A top-bar switch folds cards into an overlapping deck that opens on hover — handy for long `Done` columns.
+- **🆔 Vertex ID**: Every account gets a unique `@username` inside Vertex (suggested from your name, e.g. `@ayla.kilic.sen`). Sign in with it or your email, share it so people can invite you, and change it any time from **My account** — records point at an internal id, so nothing breaks.
+- **📝 Richer Sign-up**: Personal, *New company* or *I'm invited* accounts; live Vertex ID availability with suggestions, password strength meter, show/hide and confirmation; recently used accounts on the device for quick sign-in.
+- **🔗 Shared Boards & Invite Links**: Share any board without a company. Invite people **by Vertex ID** (they accept or decline in the app) or with a **link** (`?invite=PJ-XXXX-XXXX`) as *Editor* or *Viewer*. Opening a link signs you up or asks you to join if you are already signed in.
+- **👤 My Account**: Profile, Vertex ID, avatar colour, password change, pending invitations, invite codes, and every company and shared board you belong to.
+- **🏢 Companies, Roles & Hierarchy**: Create a company (you become the **Owner**), invite people with codes or links, and arrange them as **Owner → Manager → Employee**. Start flat and add managers later.
+- **📌 Hierarchical Assignment**: Owners assign to anyone, managers to themselves and their team, employees only to themselves. Each person sees the company tasks their position allows.
+- **✅ Approval Workflow**: Mark a task "Require approval when completed". The assignee sends it to **In Review** with a note; the owner, the assigner or the assignee's manager **approves** it or **requests a revision** with feedback.
+- **☀ Private Personal Planning**: *Today* (Top 3 focus, hourly time blocks 08:00–22:00, private to-dos, notes) and *This week* calendar. Drag company tasks onto your timeline; their status stays in sync while your plan stays visible only to you — bosses included.
+- **📈 Team Workload Dashboard**: Active, in-review, overdue and recently done work per person, with quick reassignment.
+- **🔔 Targeted Notifications**: Every notification has a recipient: "assigned you", "sent for review", "approved", "requested a revision", comments and change requests. Clicking one opens the task. Text from other users is always escaped.
+- **👥 Live Multi-User on One Device**: Sessions are per browser tab, and tabs sync instantly — sign in as the boss in one tab and as an employee in another to watch assignments and approvals arrive live.
+- **🔍 Real-Time Search & Filters**, **⏰ Reminders & Overdue Alerts**, **🔐 Salted SHA-256 passwords** (older accounts are upgraded on their next login).
 
 ---
 
 ## 🛠️ Technology Stack & Architecture
 
-Vertex Kanban relies on a modern, decoupled vanilla architecture designed for maximum performance, maintainability, and clean separation of concerns:
+Vanilla HTML5, CSS3 and ES6+ JavaScript with no build step. Modules follow the **Module Pattern**, and all business modules talk to a storage abstraction instead of `localStorage` directly:
 
-- **HTML5 (Semantic Layout)**: Utilizes structural elements to ensure accessibility, search engine friendliness (SEO), and standard browser accessibility compliance.
-- **CSS3 (Premium Glassmorphism & Custom Properties)**: Styled fully in Vanilla CSS using CSS Custom Properties (CSS variables) for fluid theming, curated vibrant HSL colors, responsive layouts (Flexbox/Grid), and elegant dark glassmorphism effects.
-- **Vanilla ES6+ JavaScript**: Implements the **Module Pattern** to scope state and behaviors securely across dedicated functional modules:
-  - `AuthManager`: Handles encryption, signup/login session flows, and user identity state.
-  - `ProjectManager`: Oversees multi-project creation, ownership, and active project switching.
-  - `TaskManager`: Encapsulates full CRUD logic, deadline/due evaluations, and task transitions.
-  - `NotificationManager`: Controls activity histories, browser toasts, and running reminders.
-  - `BoardRenderer`: Handles DOM updates for Kanban lists, drag-and-drop event binds, and search filters.
-  - `ModalController`: Standardizes multi-purpose forms, tag inputs, and custom confirmations.
-  - `App`: Serves as the central bootstrapping coordinator linking all modules together.
-- **Storage Strategy**: Employs `localStorage` for cross-session database persistence and `sessionStorage` for temporary toast throttles.
+| Module | Responsibility |
+| :--- | :--- |
+| `DataStore` + `LocalAdapter` (`storage.js`) | In-memory cache, persistence adapter, change events, cross-tab sync, one-time migration of v1 data |
+| `AuthManager` (`auth.js`) | Accounts, Vertex ID, sign-in by email or ID, per-tab sessions, active company, profile & password |
+| `OrgManager` (`org.js`) | Companies, members, reporting lines, company invite links |
+| `InviteManager` (`invites.js`) | Invite links (`VX-…` company, `PJ-…` board) and invitations by Vertex ID, accept/decline |
+| `PermissionGuard` (`permissions.js`) | Every rule of the permission matrix (RBAC + hierarchy) |
+| `ProjectManager` (`project.js`) | Personal (`personal`), shared (`shared`, with Editor/Viewer members) and company (`org`) boards |
+| `TaskManager` (`task.js`) | Task CRUD, status flow, review/approve/revision, comments |
+| `NotificationManager` (`notification.js`) | Per-recipient feed, toasts, reminders |
+| `PersonalPlanner` (`planner.js`) | Today planner and week calendar |
+| `BoardRenderer`, `ModalController`, `WorkspaceViews`, `TeamView` | Board, dialogs, Assigned / Review / Workload views, team & org chart |
+| `ShareDialog` (`share.js`), `AccountView` (`account.js`) | Sharing a board or company project; the My account page |
+| `Router`, `App` | Hash routes (`#/board/:id`, `#/today`, `#/week`, `#/assigned`, `#/review`, `#/team`, `#/dashboard`, `#/account`) and bootstrapping |
+
+**Backend-ready:** an adapter only has to implement `load`, `write` and `watch`. A Firebase (Firestore + Auth) adapter can fill the cache from `onSnapshot` and the UI stays unchanged. The same permission rules must then also be enforced server-side with Firestore security rules.
+
+### 🔑 Permission Matrix
+
+| Action | Owner | Manager | Employee | Personal space |
+| :--- | :---: | :---: | :---: | :---: |
+| Company settings, invite codes, roles, reporting lines, remove members | ✅ | — | — | — |
+| Create company projects | ✅ | ✅ | — | ✅ own boards |
+| Assign tasks to others | Everyone | Own team | — (self only) | Self |
+| Edit / delete an assigned task | ✅ | Tasks they assigned | Request a change | ✅ |
+| Move through To Do → In Progress → In Review | ✅ | ✅ | Own tasks | ✅ |
+| Approve / request revision | ✅ | Their team's tasks | — | — |
+| See workload | Everyone | Own team | Self | — |
+| See someone else's personal plan | ❌ | ❌ | ❌ | Owner only |
+
+**Shared boards** (no company needed): the board owner invites and removes people and sets roles. **Editors** add, edit, assign, move and delete tasks; **Viewers** read and comment, and can move tasks assigned to them. Anyone on the board can be assigned. Approval and hierarchy rules apply only to company projects.
 
 ---
 
 ## 📐 UML Use Case Diagram
 
-The diagram below maps the primary actors and core operations supported by Vertex Kanban, representing how a registered user interacts with the system services:
-
 ```mermaid
 flowchart LR
-    User((Registered User))
-    
+    Owner((Owner))
+    Manager((Manager))
+    Employee((Employee))
+
     subgraph System ["Vertex Kanban System"]
-        UC_Auth([Authenticate <br/> Login / Register])
-        UC_Proj([Workspace Management <br/> Create, Switch, Delete Projects])
-        UC_Task([Task Management <br/> Create, Edit, Delete Tasks])
-        UC_Move([Drag & Drop Operations <br/> Transition Status Columns])
-        UC_Search([Fuzzy Search & Filters <br/> Priority & Assignee Sorting])
-        UC_Notif([Real-time Notifications <br/> Activity Feed Navigation])
-        UC_Remind([Automated Reminders <br/> Overdue Alerts & DateTime Toasts])
+        UC_Org([Manage company <br/> Invites, roles, hierarchy])
+        UC_Assign([Assign tasks <br/> within hierarchy])
+        UC_Review([Approve / request revision])
+        UC_Work([Work on tasks <br/> Move, comment, send for review])
+        UC_Plan([Private planning <br/> Today & week])
+        UC_Load([Team workload dashboard])
+        UC_Notif([Targeted notifications])
     end
 
-    User --> UC_Auth
-    User --> UC_Proj
-    User --> UC_Task
-    User --> UC_Move
-    User --> UC_Search
-    User --> UC_Notif
-    User --> UC_Remind
+    Owner --> UC_Org
+    Owner --> UC_Assign
+    Owner --> UC_Review
+    Owner --> UC_Load
+    Manager --> UC_Assign
+    Manager --> UC_Review
+    Manager --> UC_Load
+    Employee --> UC_Work
+    Owner --> UC_Plan
+    Manager --> UC_Plan
+    Employee --> UC_Plan
+    Employee --> UC_Notif
+    Manager --> UC_Notif
 ```
 
 ---
 
 ## 🏛️ UML Class Diagram
 
-The following diagram represents the structural modular architecture of the Vertex Kanban frontend system, documenting the public APIs, private methods, and dependencies between the managers:
-
 ```mermaid
 classDiagram
+    class DataStore {
+        +init(adapter) void
+        +all(collection) Array
+        +get(collection, id) Object
+        +insert(collection, doc) Object
+        +update(collection, id, patch) Object
+        +remove(collection, id) void
+        +subscribe(listener) Function
+    }
+    class LocalAdapter {
+        +load(collection) Array
+        +write(collection, docs) void
+        +watch(callback) void
+    }
     class AuthManager {
-        +login(email, password) Object
-        +register(name, email, password) Object
-        +logout() void
+        +register(data) Promise
+        +login(email, password) Promise
         +getCurrentUser() Object
-        +getInitials(name) String
+        +setActiveOrg(orgId) void
     }
-
-    class ProjectManager {
-        +create(name, desc, color, userId, userName) Object
-        +getByUser(userId) Array
-        +getById(id) Object
-        +deleteProject(id) void
-        +setActive(id) void
-        +getActive() String
+    class OrgManager {
+        +createOrg(name, ownerId) Object
+        +createInvite(orgId, options) Object
+        +joinWithCode(code, userId) Object
+        +setRole(orgId, userId, role) Object
+        +setManager(orgId, userId, managerId) Object
+        +subtree(orgId, userId) Array
     }
-
+    class PermissionGuard {
+        +assignableUserIds(orgId) Array
+        +canViewTask(task) Boolean
+        +canEditTask(task) Boolean
+        +canMoveTask(task, status) Boolean
+        +canReview(task) Boolean
+        +canViewPlan(plan) Boolean
+    }
     class TaskManager {
-        +create(taskData) Object
-        +update(taskId, taskData) Object
-        +deleteTask(taskId) void
-        +getById(id) Object
-        +getByProject(projectId) Array
-        +updateStatus(taskId, newStatus) void
+        +create(data) Object
+        +update(id, data) Object
+        +moveTask(id, status) Object
+        +submitForReview(id, note) Object
+        +approve(id, note) Object
+        +requestRevision(id, note) Object
     }
-
+    class PersonalPlanner {
+        +addTaskToDay(taskId, date, hour) Object
+        +renderToday(date) void
+        +renderWeek(date) void
+    }
     class NotificationManager {
-        +create(msg, taskId) Object
-        +clearAll() void
-        +markAllRead() void
-        +updateBadge() void
-        +renderPanel() void
-        +startReminderChecker() void
-        +stopReminderChecker() void
+        +notify(recipientIds, payload) void
+        +onStoreChange(collections, source) void
     }
 
-    class BoardRenderer {
-        +render() void
-        +setSearch(term) void
-        +setPriorityFilter(priority) void
-        +setAssigneeFilter(assignee) void
-    }
-
-    class ModalController {
-        +init() void
-        +openProjectModal() void
-        +openTaskModal(status, taskId) void
-        +openDetailModal(taskId) void
-        +showConfirm(title, msg, onConfirm) void
-        +updateAssigneeSuggestions() void
-    }
-
-    class App {
-        +init() void
-        -showAuthView() void
-        -showAppView(user) void
-        -renderSidebar() void
-        -onProjectSwitch() void
-        +viewTask(taskId) void
-        +editTask(taskId) void
-        +confirmDeleteTask(taskId) void
-    }
-
-    App --> AuthManager : Coordinates session state
-    App --> ProjectManager : Queries workspaces
-    App --> TaskManager : Manages board tasks
-    App --> NotificationManager : Dispatches reminder timers
-    App --> BoardRenderer : Directs list view updates
-    App --> ModalController : Binds workspace forms
-    BoardRenderer --> TaskManager : Fetches tasks for active project
-    ModalController --> TaskManager : Saves edited task values
+    DataStore --> LocalAdapter : persists through
+    AuthManager --> DataStore
+    OrgManager --> DataStore
+    TaskManager --> DataStore
+    PersonalPlanner --> DataStore
+    TaskManager --> PermissionGuard : checks
+    OrgManager --> PermissionGuard : checks
+    PermissionGuard --> OrgManager : reads hierarchy
+    TaskManager --> NotificationManager : notifies recipients
+    PersonalPlanner --> TaskManager : links company tasks
 ```
 
 ---
 
-## 🔄 UML Sequence Diagram
-
-This sequence diagram illustrates the lifecycle of a task card transition, detailing how a drag-and-drop status update flows dynamically through the system components, updates LocalStorage, and triggers activity feeds and UI toasts:
+## 🔄 UML Sequence Diagram — Assignment & Approval
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Registered User
-    participant BR as BoardRenderer
+    actor Boss as Owner / Manager
     participant TM as TaskManager
+    participant PG as PermissionGuard
     participant NM as NotificationManager
-    
-    User->>BR: Drag task card and drop on "In Progress" column
-    BR->>BR: Extract taskId and target status from event
-    BR->>TM: updateStatus(taskId, "inprogress")
-    activate TM
-    TM->>TM: Find task by taskId in local memory
-    TM->>TM: Update task.status = "inprogress"
-    TM->>TM: Save updated task array to LocalStorage
-    TM->>NM: create("Moved task 'Database Design' to In Progress", taskId)
-    activate NM
-    NM->>NM: Append new alert log to history
-    NM->>NM: Persist notification log to LocalStorage
-    NM->>NM: Trigger updateBadge() (increment UI counter)
-    NM->>NM: Dispatch Toast popup on top-right screen
-    NM-->>TM: Return success status
-    deactivate NM
-    TM-->>BR: Return confirmation
-    deactivate TM
-    BR->>BR: Redraw active columns with new layouts
-    BR->>User: Render smooth drop animation & show Toast confirmation
+    actor Worker as Employee
+
+    Boss->>TM: create(task, assignee, requiresApproval)
+    TM->>PG: canAssignTo(org, assignee)?
+    PG-->>TM: allowed (assignee is in Boss's team)
+    TM->>NM: notify(assignee, "assigned you")
+    NM-->>Worker: Toast + feed entry (live in another tab)
+    Worker->>TM: moveTask(id, "done")
+    TM->>PG: canMoveTask? (approval required)
+    TM->>TM: submitForReview instead → status "inreview"
+    TM->>NM: notify(reviewer, "sent for review")
+    alt Approve
+        Boss->>TM: approve(id)
+        TM->>NM: notify(assignee, "approved")
+    else Request revision
+        Boss->>TM: requestRevision(id, note)
+        TM->>NM: notify(assignee, "requested a revision", note)
+    end
 ```
+
+---
+
+## 🧪 Demo Company
+
+On the sign-in screen choose **✨ Explore the demo company**. It creates a fictional company on this device with an owner (Deniz), two managers (Mert, Elif) and three employees, plus projects, tasks in review, personal plans and a shared board ("Weekend Hackathon", owned by Can). Switch people from **Demo · view as** at the bottom of the sidebar, or open a second tab and pick someone else there to see changes arrive live.
+
+Demo accounts sign in with their Vertex ID (for example `@deniz.arslan`, `@can.ozturk`) and the password `demo`. Mert has a pending invitation to Can's board. Invite links to try: `?invite=VX-DEMO-TEAM` (joins the company under Mert) and `?invite=PJ-DEMO-HACK` (joins the hackathon board as Editor).
 
 ---
 
@@ -207,8 +235,9 @@ npx http-server -p 8000
 Then navigate to `http://localhost:8000` in your browser.
 
 ### 💾 Data Persistence & Clearing
-- All project boards, authentication details, tasks, and notification feeds are stored in `localStorage` under keys prefixed with `vertex_kanban_`.
-- To completely reset the application state, open your browser's Developer Tools (F12), go to the **Application/Storage** tab, and select **Clear Site Data**, or execute `localStorage.clear()` in the Console.
+- Data lives in `localStorage` under keys prefixed with `vx2:` (`users`, `orgs`, `members`, `invites`, `projects`, `tasks`, `comments`, `plans`, `notifications`). Data from earlier versions (`vertex_*` keys) is migrated once on first load and left in place; accounts created before Vertex IDs existed get one automatically.
+- Because storage is local, invites and shared boards work between accounts in the same browser profile (each tab can be a different person). Sharing across devices needs the cloud adapter (planned: Firebase), which can keep the same Vertex ID and invite model.
+- To reset everything, open Developer Tools (F12) → **Application/Storage** → **Clear Site Data**, or run `localStorage.clear()` in the Console.
 ---
 
 ## 📄 License & Contact

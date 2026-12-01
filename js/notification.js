@@ -1,209 +1,226 @@
 /* ═══════════════════════════════════════════
-   NOTIFICATION MANAGER — Activity Feed, Toasts, Reminders
+   NOTIFICATION MANAGER — Per-user feed, Toasts, Reminders
    Vertex KANBAN System
+
+   Every notification has a recipientId and is stored as plain
+   fields (never pre-built HTML), so text written by one user is
+   always escaped when shown to another.
    ═══════════════════════════════════════════ */
 
 const NotificationManager = (() => {
-  const NOTIFS_KEY = 'vertex_notifications';
+  const MAX_PER_USER = 100;
+  const ICONS = {
+    assigned: '📌', submitted: '📤', approved: '✅', revision: '🔁', completed: '🏁', moved: '↗', updated: '✎',
+    deleted: '✕', comment: '💬', request: '✋', reminder: '⏰', member: '👥', role: '🛡', created: '✚', info: 'ℹ', invite: '📨'
+  };
+  const TITLES = {
+    assigned: 'New Task Assigned', submitted: 'Waiting for Your Review', approved: 'Task Approved', revision: 'Revision Requested',
+    completed: 'Task Completed', moved: 'Task Moved', updated: 'Task Updated', deleted: 'Task Deleted', comment: 'New Comment',
+    request: 'Change Requested', reminder: 'Reminder', member: 'Team Update', role: 'Role Update', created: 'Task Created', info: 'Info',
+    invite: 'New Invitation'
+  };
+  const seen = new Set();
   let reminderInterval = null;
 
-  function getAll() {
-    return JSON.parse(localStorage.getItem(NOTIFS_KEY) || '[]');
+  const me = () => AuthManager.getCurrentUser();
+
+  /* ── Store ── */
+  function mine() {
+    const u = me();
+    if (!u) return [];
+    return DataStore.find('notifications', n => n.recipientId === u.userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  function save(notifs) {
-    localStorage.setItem(NOTIFS_KEY, JSON.stringify(notifs));
-  }
-
-  function add(notif) {
-    const all = getAll();
-    all.unshift({
-      id: Date.now().toString(36) + Math.random().toString(36).slice(2),
-      type: notif.type || 'info',
-      text: notif.text,
-      taskId: notif.taskId || '',
-      projectId: notif.projectId || '',
-      read: false,
-      time: new Date().toISOString()
+  /**
+   * Sends a notification to each recipient except the current user.
+   * payload: { type, text, taskId?, projectId?, orgId?, taskTitle?, detail? }
+   */
+  function notify(recipientIds, payload) {
+    const actor = me();
+    const recipients = [...new Set((recipientIds || []).filter(Boolean))].filter(r => !actor || r !== actor.userId);
+    recipients.forEach(recipientId => {
+      const n = DataStore.insert('notifications', {
+        recipientId,
+        actorId: actor ? actor.userId : null,
+        actorName: actor ? actor.name : 'Vertex',
+        type: payload.type || 'info',
+        text: payload.text || '',
+        taskTitle: payload.taskTitle || '',
+        detail: payload.detail || '',
+        taskId: payload.taskId || '',
+        projectId: payload.projectId || '',
+        orgId: payload.orgId || '',
+        link: payload.link || '',
+        read: false,
+        createdAt: new Date().toISOString()
+      });
+      seen.add(n.id);
+      prune(recipientId);
     });
-    if (all.length > 50) all.length = 50;
-    save(all);
-    updateBadge();
-    renderPanel();
-    showToast(notif.type, stripHtml(notif.text));
   }
 
-  function stripHtml(html) {
-    const tmp = document.createElement('span');
-    tmp.innerHTML = html;
-    return tmp.textContent || tmp.innerText || '';
+  function prune(recipientId) {
+    const list = DataStore.find('notifications', n => n.recipientId === recipientId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    if (list.length <= MAX_PER_USER) return;
+    const drop = new Set(list.slice(MAX_PER_USER).map(n => n.id));
+    DataStore.removeWhere('notifications', n => drop.has(n.id));
+  }
+
+  /** A notification addressed to the current user (reminders). */
+  function notifySelf(payload) {
+    const u = me();
+    if (!u) return;
+    const n = DataStore.insert('notifications', {
+      recipientId: u.userId, actorId: null, actorName: 'Vertex', type: payload.type || 'info',
+      text: payload.text || '', taskTitle: payload.taskTitle || '', detail: payload.detail || '',
+      taskId: payload.taskId || '', projectId: payload.projectId || '', orgId: payload.orgId || '',
+      read: false, createdAt: new Date().toISOString()
+    });
+    seen.add(n.id);
+    prune(u.userId);
+  }
+
+  function describe(n) {
+    const actor = n.actorId ? `<strong>${Utils.esc(n.actorName)}</strong> ` : '';
+    const task = n.taskTitle ? ` "<strong>${Utils.esc(n.taskTitle)}</strong>"` : '';
+    const detail = n.detail ? `<div class="notif-detail">${Utils.esc(n.detail)}</div>` : '';
+    return `${actor}${Utils.esc(n.text)}${task}${detail}`;
+  }
+
+  function plain(n) {
+    return `${n.actorId ? n.actorName + ' ' : ''}${n.text}${n.taskTitle ? ` "${n.taskTitle}"` : ''}`;
+  }
+
+  /** Remembers what this tab has already shown, so only new arrivals pop up. */
+  function primeSeen() {
+    seen.clear();
+    mine().forEach(n => seen.add(n.id));
+  }
+
+  /** Called on every store change; pops a toast for notifications that arrived from another tab/device. */
+  function onStoreChange(collections, source) {
+    if (!collections.has('notifications')) return;
+    if (source === 'external') {
+      const fresh = mine().filter(n => !n.read && !seen.has(n.id));
+      fresh.forEach(n => seen.add(n.id));
+      fresh.slice(0, 3).reverse().forEach(n => showToast(n.type, plain(n), n.taskId, n.detail, n.link));
+    }
+    updateBadge();
+    // Local changes are mostly "mark as read"; keep the unread highlight visible until the panel reopens.
+    if (source === 'external' && document.getElementById('notifPanel')?.classList.contains('open')) renderPanel();
   }
 
   function markAllRead() {
-    const all = getAll();
-    all.forEach(n => n.read = true);
-    save(all);
-    updateBadge();
+    mine().filter(n => !n.read).forEach(n => DataStore.update('notifications', n.id, { read: true }));
   }
 
   function clearAll() {
-    save([]);
-    updateBadge();
+    const u = me();
+    if (u) DataStore.removeWhere('notifications', n => n.recipientId === u.userId);
     renderPanel();
   }
 
-  function getUnreadCount() {
-    return getAll().filter(n => !n.read).length;
-  }
+  function getUnreadCount() { return mine().filter(n => !n.read).length; }
 
   function updateBadge() {
     const badge = document.getElementById('notifBadge');
     if (!badge) return;
     const count = getUnreadCount();
-    badge.textContent = count;
+    badge.textContent = count > 99 ? '99+' : count;
     badge.style.display = count > 0 ? 'flex' : 'none';
   }
 
   function renderPanel() {
     const list = document.getElementById('notifList');
     if (!list) return;
-    const all = getAll();
-
-    if (all.length === 0) {
+    const all = mine();
+    if (!all.length) {
       list.innerHTML = '<div class="notif-empty">No notifications yet</div>';
       return;
     }
+    list.innerHTML = all.map(n => `
+      <div class="notif-item ${n.read ? '' : 'unread'}" ${n.taskId ? `data-task-id="${Utils.esc(n.taskId)}"` : n.link ? `data-link="${Utils.esc(n.link)}"` : ''}>
+        <div class="notif-icon ${Utils.esc(n.type)}">${ICONS[n.type] || 'ℹ'}</div>
+        <div style="min-width:0">
+          <div class="notif-text">${describe(n)}</div>
+          <div class="notif-time">${Utils.timeAgo(n.createdAt)}</div>
+        </div>
+      </div>`).join('');
 
-    list.innerHTML = all.map(n => {
-      const icons = {
-        created: '✚',
-        moved: '↗',
-        updated: '✎',
-        deleted: '✕',
-        reminder: '⏰',
-        info: 'ℹ'
-      };
-      const clickable = n.taskId ? 'style="cursor:pointer" data-task-id="' + n.taskId + '"' : '';
-      return `
-        <div class="notif-item ${n.read ? '' : 'unread'}" ${clickable}>
-          <div class="notif-icon ${n.type}">${icons[n.type] || 'ℹ'}</div>
-          <div>
-            <div class="notif-text">${n.text}</div>
-            <div class="notif-time">${timeAgo(n.time)}</div>
-          </div>
-        </div>`;
-    }).join('');
-
-    // Click handler: navigate to task
-    list.querySelectorAll('.notif-item[data-task-id]').forEach(item => {
+    list.querySelectorAll('.notif-item[data-task-id], .notif-item[data-link]').forEach(item => {
       item.addEventListener('click', () => {
-        const taskId = item.dataset.taskId;
-        const task = TaskManager.getById(taskId);
-        if (task) {
-          // Switch to task's project if needed
-          if (task.projectId !== ProjectManager.getActive()) {
-            ProjectManager.setActive(task.projectId);
-            App.renderSidebar();
-            App.onProjectSwitch();
-          }
-          // Close notification panel
-          document.getElementById('notifPanel').classList.remove('open');
-          // Open task detail
-          ModalController.openDetailModal(taskId);
-        }
+        document.getElementById('notifPanel').classList.remove('open');
+        if (item.dataset.taskId) App.openTask(item.dataset.taskId);
+        else if (/^#\//.test(item.dataset.link)) location.hash = item.dataset.link;
       });
     });
   }
 
-  function timeAgo(iso) {
-    const diff = (Date.now() - new Date(iso)) / 1000;
-    if (diff < 60) return 'Just now';
-    if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
-    if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
-    return Math.floor(diff / 86400) + 'd ago';
-  }
-
   /* ── Toast ── */
-  function showToast(type, message, taskId) {
+  function showToast(type, message, taskId, detail, link) {
     const container = document.getElementById('toastContainer');
     if (!container) return;
-
-    const icons = { created: '✅', moved: '📋', updated: '✏️', deleted: '🗑️', reminder: '⏰', info: 'ℹ️' };
-    const titles = { created: 'Task Created', moved: 'Task Moved', updated: 'Task Updated', deleted: 'Task Deleted', reminder: 'Reminder', info: 'Info' };
-
     const toast = document.createElement('div');
     toast.className = 'toast';
-    if (taskId) toast.style.cursor = 'pointer';
+    const clickable = taskId || (link && /^#\//.test(link));
+    if (clickable) toast.style.cursor = 'pointer';
     toast.innerHTML = `
-      <span class="toast-icon">${icons[type] || 'ℹ️'}</span>
+      <span class="toast-icon">${ICONS[type] || 'ℹ'}</span>
       <div class="toast-content">
-        <div class="toast-title">${titles[type] || 'Notification'}</div>
-        <div class="toast-msg">${message}</div>
-        ${taskId ? '<div style="font-size:10px;color:var(--accent-cyan);margin-top:3px">Click to view →</div>' : ''}
+        <div class="toast-title">${TITLES[type] || 'Notification'}</div>
+        <div class="toast-msg">${Utils.esc(message)}</div>
+        ${detail ? `<div class="toast-detail">${Utils.esc(detail)}</div>` : ''}
+        ${clickable ? '<div class="toast-link">Click to view →</div>' : ''}
       </div>`;
-
-    if (taskId) {
-      toast.addEventListener('click', () => {
-        const task = TaskManager.getById(taskId);
-        if (task) {
-          if (task.projectId !== ProjectManager.getActive()) {
-            ProjectManager.setActive(task.projectId);
-            App.renderSidebar();
-            App.onProjectSwitch();
-          }
-          ModalController.openDetailModal(taskId);
-        }
-        toast.classList.add('removing');
-        setTimeout(() => toast.remove(), 300);
-      });
-    }
-
+    const dismiss = () => { toast.classList.add('removing'); setTimeout(() => toast.remove(), 300); };
+    if (clickable) toast.addEventListener('click', () => { if (taskId) App.openTask(taskId); else location.hash = link; dismiss(); });
     container.appendChild(toast);
-    setTimeout(() => {
-      toast.classList.add('removing');
-      setTimeout(() => toast.remove(), 300);
-    }, taskId ? 8000 : 4000);
+    while (container.children.length > 4) container.firstElementChild.remove();
+    setTimeout(dismiss, clickable ? 8000 : 4000);
   }
 
-  /* ── Reminder Checker ── */
+  /* ── Reminders (tasks you own or are assigned to) ── */
   function startReminderChecker() {
-    if (reminderInterval) clearInterval(reminderInterval);
+    stopReminderChecker();
     reminderInterval = setInterval(checkReminders, 30000);
     checkReminders();
   }
 
-  function checkReminders() {
-    const allTasks = TaskManager.getAll();
-    const now = new Date();
-
-    allTasks.forEach(task => {
-      // Check overdue
-      if (TaskManager.isOverdue(task)) {
-        const overdueKey = `vertex_overdue_${task.id}_${new Date().toDateString()}`;
-        if (!sessionStorage.getItem(overdueKey)) {
-          sessionStorage.setItem(overdueKey, '1');
-          showToast('reminder', `"${task.title}" is overdue!`, task.id);
-        }
-      }
-      // Check reminder time
-      if (task.reminder) {
-        const reminderTime = new Date(task.reminder);
-        const diff = (reminderTime - now) / 60000;
-        if (diff >= -1 && diff <= 1) {
-          const remKey = `vertex_rem_${task.id}`;
-          if (!sessionStorage.getItem(remKey)) {
-            sessionStorage.setItem(remKey, '1');
-            showToast('reminder', `Reminder: "${task.title}"`, task.id);
-            add({ type: 'reminder', text: `Reminder for "<strong>${task.title}</strong>"`, taskId: task.id, projectId: task.projectId });
-          }
-        }
-      }
-    });
-  }
-
   function stopReminderChecker() {
     if (reminderInterval) clearInterval(reminderInterval);
+    reminderInterval = null;
   }
 
-  return { add, getAll, clearAll, markAllRead, getUnreadCount, updateBadge, renderPanel, showToast, startReminderChecker, stopReminderChecker };
+  function checkReminders() {
+    const u = me();
+    if (!u) return;
+    const nowTime = new Date();
+    TaskManager.getAll()
+      .filter(t => t.scope === 'personal' ? t.createdBy === u.userId : (t.assigneeIds || []).includes(u.userId) && PermissionGuard.canViewTask(t))
+      .forEach(task => {
+        if (TaskManager.isOverdue(task)) {
+          const key = `vertex_overdue_${u.userId}_${task.id}_${Utils.dayStr()}`;
+          if (!sessionStorage.getItem(key)) {
+            sessionStorage.setItem(key, '1');
+            showToast('reminder', `"${task.title}" is overdue!`, task.id);
+          }
+        }
+        if (task.reminder && task.status !== 'done') {
+          const diff = (new Date(task.reminder) - nowTime) / 60000;
+          const key = `vertex_rem_${u.userId}_${task.id}_${task.reminder}`;
+          if (diff >= -1 && diff <= 1 && !localStorage.getItem(key)) {
+            localStorage.setItem(key, '1');
+            notifySelf({ type: 'reminder', text: 'Reminder for', taskTitle: task.title, taskId: task.id, projectId: task.projectId, orgId: task.orgId });
+            showToast('reminder', `Reminder: "${task.title}"`, task.id);
+          }
+        }
+      });
+  }
+
+  return {
+    notify, notifySelf, mine, primeSeen, onStoreChange, clearAll, markAllRead, getUnreadCount,
+    updateBadge, renderPanel, showToast, startReminderChecker, stopReminderChecker
+  };
 })();

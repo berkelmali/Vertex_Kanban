@@ -1,78 +1,186 @@
 /* ═══════════════════════════════════════════
-   PROJECT MANAGER — Create, Switch, Delete Projects
+   PROJECT MANAGER — Personal, Shared and Company boards
    Vertex KANBAN System
+
+   scope 'personal': private board, visible only to its owner.
+   scope 'shared':   a board the owner shared with people they
+                     invited by Vertex ID or link, no company
+                     needed. Members are editors or viewers.
+   scope 'org':      company project, visible to company members
+                     (each sees the tasks the hierarchy allows).
    ═══════════════════════════════════════════ */
 
 const ProjectManager = (() => {
-  const PROJECTS_KEY = 'vertex_projects';
   const ACTIVE_KEY = 'vertex_active_project';
+  const MEMBER_ROLES = { editor: 'Editor', viewer: 'Viewer' };
+  const me = () => AuthManager.getCurrentUser()?.userId;
+  const now = () => new Date().toISOString();
+  const fail = msg => ({ ok: false, msg });
 
-  function getAll() {
-    return JSON.parse(localStorage.getItem(PROJECTS_KEY) || '[]');
+  function getAll() { return DataStore.all('projects'); }
+  function getById(projectId) { return projectId ? DataStore.get('projects', projectId) : null; }
+
+  function byDate(a, b) { return a.createdAt.localeCompare(b.createdAt); }
+
+  /* ── Membership (personal / shared boards) ── */
+  function membersOf(project) {
+    if (!project || project.scope === 'org') return [];
+    return [{ userId: project.ownerId, role: 'owner' }, ...(project.members || [])];
   }
 
-  function save(projects) {
-    localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects));
+  function roleOf(project, userId = me()) {
+    if (!project || project.scope === 'org' || !userId) return null;
+    if (project.ownerId === userId) return 'owner';
+    if (project.scope !== 'shared') return null;
+    return (project.members || []).find(m => m.userId === userId)?.role || null;
   }
 
-  function getByUser(userId) {
+  function getPersonal(userId = me()) {
+    return getAll().filter(p => p.scope === 'personal' && p.ownerId === userId).sort(byDate);
+  }
+
+  function getShared(userId = me()) {
+    return getAll().filter(p => p.scope === 'shared' && roleOf(p, userId)).sort(byDate);
+  }
+
+  function getOrgProjects(orgId) {
+    if (!orgId) return [];
+    return getAll().filter(p => p.scope === 'org' && p.orgId === orgId && PermissionGuard.canViewProject(p)).sort(byDate);
+  }
+
+  /** Boards shown in the current workspace: personal + shared + the active company's projects. */
+  function getVisible() {
+    return [...getPersonal(), ...getShared(), ...getOrgProjects(AuthManager.getActiveOrgId())];
+  }
+
+  function create({ name, description = '', color = '#1a8a7d', scope = 'personal', orgId = null }) {
     const user = AuthManager.getCurrentUser();
-    const userName = user ? user.name : '';
-    return getAll().filter(p => p.ownerId === userId || (p.members && (p.members.includes(userId) || p.members.includes(userName))));
+    if (!user || !name || !name.trim()) return fail('Project name is required');
+    if (!['personal', 'shared', 'org'].includes(scope)) scope = 'personal';
+    if (scope === 'org' && !orgId) return fail('Select a company first');
+    if (!PermissionGuard.canCreateProject(scope, orgId)) return fail('Only owners and managers can create company projects');
+    const project = DataStore.insert('projects', {
+      scope,
+      orgId: scope === 'org' ? orgId : null,
+      ownerId: user.userId,
+      members: [],
+      name: name.trim().slice(0, 80),
+      description: description.trim(),
+      color,
+      createdAt: now()
+    });
+    return { ok: true, project };
   }
 
-  function create(name, description, color, ownerId, ownerName) {
-    if (!name || !name.trim()) return null;
-    const project = {
-      id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2),
-      name: name.trim(),
-      description: description || '',
-      color: color || '#06b6d4',
-      ownerId,
-      members: [ownerName],
-      createdAt: new Date().toISOString()
-    };
-    const all = getAll();
-    all.push(project);
-    save(all);
-    return project;
+  /** Turns a private board into a shared one (its tasks follow). */
+  function makeShared(projectId) {
+    const project = getById(projectId);
+    if (!project || project.ownerId !== me()) return fail('Only the board owner can share it');
+    if (project.scope === 'shared') return { ok: true, project };
+    if (project.scope !== 'personal') return fail('Company projects are shared through the company');
+    DataStore.find('tasks', t => t.projectId === projectId).forEach(t => DataStore.update('tasks', t.id, { scope: 'shared' }));
+    return { ok: true, project: DataStore.update('projects', projectId, { scope: 'shared', members: project.members || [] }) };
+  }
+
+  /** Back to private, once nobody else has access. */
+  function makePrivate(projectId) {
+    const project = getById(projectId);
+    if (!project || project.ownerId !== me() || project.scope !== 'shared') return fail('Only the owner can do this');
+    if ((project.members || []).length) return fail('Remove everyone from the board first');
+    DataStore.find('invites', i => i.projectId === projectId && !i.revoked).forEach(i => DataStore.update('invites', i.id, { revoked: true }));
+    DataStore.find('tasks', t => t.projectId === projectId).forEach(t => DataStore.update('tasks', t.id, { scope: 'personal', assigneeIds: [project.ownerId] }));
+    return { ok: true, project: DataStore.update('projects', projectId, { scope: 'personal' }) };
+  }
+
+  /**
+   * Adds someone to a shared board. `viaInvite` is set by InviteManager when the
+   * person accepted an invitation (the invitation is the owner's permission).
+   */
+  function addMember(projectId, userId, role = 'editor', { viaInvite = false } = {}) {
+    let project = getById(projectId);
+    if (!project || project.scope === 'org') return fail('This board cannot be shared this way');
+    if (!viaInvite && !PermissionGuard.canManageProjectMembers(project)) return fail('Only the board owner can add people');
+    if (!MEMBER_ROLES[role]) role = 'editor';
+    if (roleOf(project, userId)) return { ok: true, project, already: true };
+    if (project.scope === 'personal') {
+      if (!viaInvite && project.ownerId !== me()) return fail('Only the board owner can share it');
+      DataStore.find('tasks', t => t.projectId === projectId).forEach(t => DataStore.update('tasks', t.id, { scope: 'shared' }));
+    }
+    project = DataStore.update('projects', projectId, {
+      scope: 'shared',
+      members: [...(project.members || []), { userId, role, addedAt: now() }]
+    });
+    NotificationManager.notify([project.ownerId], {
+      type: 'member', projectId, link: Router.href('board', projectId),
+      text: `joined your board "${project.name}" as ${MEMBER_ROLES[role]}`
+    });
+    return { ok: true, project };
+  }
+
+  function setMemberRole(projectId, userId, role) {
+    const project = getById(projectId);
+    if (!PermissionGuard.canManageProjectMembers(project)) return fail('Only the board owner can change roles');
+    if (!MEMBER_ROLES[role]) return fail('Unknown role');
+    DataStore.update('projects', projectId, { members: (project.members || []).map(m => m.userId === userId ? { ...m, role } : m) });
+    NotificationManager.notify([userId], { type: 'role', projectId, link: Router.href('board', projectId), text: `made you ${MEMBER_ROLES[role]} on "${project.name}"` });
+    return { ok: true };
+  }
+
+  /** Removes a member; tasks only they were assigned to go back to the owner. */
+  function detach(project, userId) {
+    DataStore.update('projects', project.id, { members: (project.members || []).filter(m => m.userId !== userId) });
+    DataStore.find('tasks', t => t.projectId === project.id && (t.assigneeIds || []).includes(userId)).forEach(t => {
+      const rest = t.assigneeIds.filter(id => id !== userId);
+      DataStore.update('tasks', t.id, { assigneeIds: rest.length ? rest : [project.ownerId] });
+    });
+  }
+
+  function removeMember(projectId, userId) {
+    const project = getById(projectId);
+    if (!PermissionGuard.canManageProjectMembers(project)) return fail('Only the board owner can remove people');
+    if (userId === project.ownerId) return fail('The owner cannot be removed');
+    detach(project, userId);
+    NotificationManager.notify([userId], { type: 'member', projectId, text: `removed you from the board "${project.name}"` });
+    return { ok: true };
+  }
+
+  function leave(projectId) {
+    const project = getById(projectId);
+    const role = roleOf(project);
+    if (!role) return fail('You are not on this board');
+    if (role === 'owner') return fail('The owner cannot leave their own board');
+    detach(project, me());
+    NotificationManager.notify([project.ownerId], { type: 'member', projectId, text: `left your board "${project.name}"` });
+    return { ok: true };
   }
 
   function deleteProject(projectId) {
-    const all = getAll().filter(p => p.id !== projectId);
-    save(all);
-    // Also remove tasks for this project
-    TaskManager.deleteByProject(projectId);
-    if (getActive() === projectId) {
-      localStorage.removeItem(ACTIVE_KEY);
+    const project = getById(projectId);
+    if (!PermissionGuard.canDeleteProject(project)) return fail('You cannot delete this project');
+    if (project.scope === 'shared') {
+      NotificationManager.notify((project.members || []).map(m => m.userId), { type: 'deleted', projectId, text: `deleted the board "${project.name}"` });
     }
+    TaskManager.deleteByProject(projectId);
+    DataStore.removeWhere('invites', i => i.projectId === projectId);
+    DataStore.remove('projects', projectId);
+    if (getActive() === projectId) sessionStorage.removeItem(ACTIVE_KEY);
+    return { ok: true };
   }
 
   function getActive() {
-    return localStorage.getItem(ACTIVE_KEY);
+    const id = sessionStorage.getItem(ACTIVE_KEY) || localStorage.getItem(ACTIVE_KEY);
+    const project = getById(id);
+    return project && PermissionGuard.canViewProject(project) ? id : null;
   }
 
   function setActive(projectId) {
+    if (!projectId) { sessionStorage.removeItem(ACTIVE_KEY); return; }
+    sessionStorage.setItem(ACTIVE_KEY, projectId);
     localStorage.setItem(ACTIVE_KEY, projectId);
   }
 
-  function getById(projectId) {
-    return getAll().find(p => p.id === projectId) || null;
-  }
-
-  function addMember(projectId, memberName) {
-    const all = getAll();
-    const project = all.find(p => p.id === projectId);
-    if (project && !project.members.includes(memberName)) {
-      project.members.push(memberName);
-      save(all);
-    }
-  }
-
-  function getMembers(projectId) {
-    const project = getById(projectId);
-    return project ? project.members : [];
-  }
-
-  return { getAll, getByUser, create, deleteProject, getActive, setActive, getById, addMember, getMembers };
+  return {
+    MEMBER_ROLES, getAll, getById, getPersonal, getShared, getOrgProjects, getVisible, create, deleteProject,
+    getActive, setActive, membersOf, roleOf, makeShared, makePrivate, addMember, setMemberRole, removeMember, leave
+  };
 })();

@@ -1,138 +1,315 @@
 /* ═══════════════════════════════════════════
-   TASK MANAGER — CRUD, Move, Filter
+   TASK MANAGER — CRUD, Status Flow, Approval, Comments
    Vertex KANBAN System
+
+   Status flow: todo → inprogress → inreview → done
+   'inreview' is used by company projects. When a task has
+   requiresApproval, only a reviewer (owner, the assigner, or a
+   manager above the assignee) can move it to Done; the assignee
+   sends it for review instead.
    ═══════════════════════════════════════════ */
 
 const TaskManager = (() => {
-  const TASKS_KEY = 'vertex_tasks';
+  const STATUS_LABELS = { todo: 'To Do', inprogress: 'In Progress', inreview: 'In Review', done: 'Done' };
+  const PRIORITY_LABELS = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' };
+  const STATUSES = ['todo', 'inprogress', 'inreview', 'done'];
 
-  function getAll() {
-    return JSON.parse(localStorage.getItem(TASKS_KEY) || '[]');
-  }
+  const me = () => AuthManager.getCurrentUser()?.userId;
+  const now = () => new Date().toISOString();
+  const fail = msg => ({ ok: false, msg });
 
-  function save(tasks) {
-    localStorage.setItem(TASKS_KEY, JSON.stringify(tasks));
-  }
-
-  function genId() {
-    return crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
-  }
+  /* ── Queries ── */
+  function getAll() { return DataStore.all('tasks'); }
+  function getById(id) { return id ? DataStore.get('tasks', id) : null; }
+  function getVisible() { return getAll().filter(PermissionGuard.canViewTask); }
 
   function getByProject(projectId) {
-    return getAll().filter(t => t.projectId === projectId);
+    return getAll().filter(t => t.projectId === projectId && PermissionGuard.canViewTask(t));
   }
 
-  function getByStatus(projectId, status) {
-    return getByProject(projectId).filter(t => t.status === status);
+  function getAssignedTo(userId, orgId) {
+    return getAll().filter(t => t.scope === 'org' && (!orgId || t.orgId === orgId) && (t.assigneeIds || []).includes(userId));
   }
 
+  /** Org tasks waiting in review that the current user may approve. */
+  function getAwaitingMyReview(orgId) {
+    return getAll().filter(t => t.scope === 'org' && t.orgId === orgId && t.status === 'inreview' && PermissionGuard.canReview(t));
+  }
+
+  function statusesFor(project) {
+    return project && project.scope === 'org' ? STATUSES : ['todo', 'inprogress', 'done'];
+  }
+
+  /* ── Helpers ── */
+  function watchers(task) {
+    return [...new Set([...(task.assigneeIds || []), task.assignedBy, task.createdBy].filter(Boolean))];
+  }
+
+  /** Who should hear that a task was sent for review. */
+  function reviewersToNotify(task) {
+    const set = new Set();
+    if (task.assignedBy && !(task.assigneeIds || []).includes(task.assignedBy)) set.add(task.assignedBy);
+    if (!set.size) {
+      (task.assigneeIds || []).forEach(a => {
+        const managerId = OrgManager.getMember(task.orgId, a)?.managerId;
+        if (managerId) set.add(managerId);
+      });
+    }
+    if (!set.size) {
+      const owner = OrgManager.getOrg(task.orgId)?.ownerId;
+      if (owner) set.add(owner);
+    }
+    return [...set];
+  }
+
+  function notify(recipients, type, task, text, detail = '') {
+    NotificationManager.notify(recipients, { type, taskId: task.id, projectId: task.projectId, orgId: task.orgId, taskTitle: task.title, text, detail });
+  }
+
+  function addActivity(taskId, kind, text = '') {
+    return DataStore.insert('comments', { taskId, userId: me(), kind, text: String(text || '').trim(), createdAt: now() });
+  }
+
+  function cleanAssignees(project, requested, existing = []) {
+    if (!project || project.scope === 'personal') return [me()];
+    const ids = [...new Set(requested || [])];
+    const allowed = PermissionGuard.assignableForProject(project);
+    const stillMember = id => project.scope === 'org'
+      ? !!OrgManager.getMember(project.orgId, id)
+      : !!ProjectManager.roleOf(project, id);
+    return ids.filter(id => existing.includes(id) || allowed.includes(id)).filter(stillMember);
+  }
+
+  /* ── Create / Update ── */
   function create(data) {
+    const project = ProjectManager.getById(data.projectId);
+    if (!PermissionGuard.canCreateTaskIn(project)) return fail('You cannot add tasks to this project');
+    if (!data.title || !data.title.trim()) return fail('Title is required');
+    const assigneeIds = cleanAssignees(project, data.assigneeIds);
+    if (!assigneeIds.length) return fail('Pick at least one person you are allowed to assign');
+
+    const isOrg = project.scope === 'org';
+    const team = project.scope !== 'personal';
+    const u = me();
+    const statuses = statusesFor(project);
     const task = {
-      id: genId(),
-      projectId: data.projectId,
+      projectId: project.id,
+      orgId: isOrg ? project.orgId : null,
+      scope: project.scope,
       title: data.title.trim(),
-      description: data.description || '',
-      status: data.status || 'todo',
-      priority: data.priority || 'medium',
-      assignees: Array.isArray(data.assignees) ? data.assignees : (data.assignee ? [data.assignee] : []),
-      assignee: data.assignee || (Array.isArray(data.assignees) ? data.assignees[0] : '') || '',
+      description: (data.description || '').trim(),
+      status: statuses.includes(data.status) ? data.status : 'todo',
+      priority: PRIORITY_LABELS[data.priority] ? data.priority : 'medium',
+      assigneeIds,
+      labels: [],
+      createdBy: u,
+      assignedBy: u,
+      requiresApproval: isOrg && !!data.requiresApproval,
+      approvedBy: null,
+      approvedAt: null,
+      submittedAt: null,
+      revisionCount: 0,
       dueDate: data.dueDate || '',
       reminder: data.reminder || '',
-      createdBy: data.createdBy || '',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
+      createdAt: now(),
+      updatedAt: now()
     };
-    const all = getAll();
-    all.push(task);
-    save(all);
+    // Someone who cannot approve their own task starts it no further than review.
+    if (task.status === 'done' && task.requiresApproval && !PermissionGuard.canReview(task)) task.status = 'inreview';
+    if (task.status === 'done') task.completedAt = now();
+    if (task.status === 'inreview') task.submittedAt = now();
 
-    NotificationManager.add({
-      type: 'created',
-      text: `<strong>${task.createdBy}</strong> created task "<strong>${task.title}</strong>"`,
-      taskId: task.id,
-      projectId: task.projectId
-    });
-
-    return task;
+    const saved = DataStore.insert('tasks', task);
+    if (team) notify(assigneeIds, 'assigned', saved, 'assigned you');
+    NotificationManager.showToast('created', `Task "${saved.title}" created`);
+    return { ok: true, task: saved };
   }
 
   function update(id, data) {
-    const all = getAll();
-    const idx = all.findIndex(t => t.id === id);
-    if (idx === -1) return null;
+    const task = getById(id);
+    if (!task) return fail('Task not found');
+    if (!PermissionGuard.canEditTask(task)) return fail('Only the person who assigned this task can change it. Use "Request change" instead.');
+    const project = ProjectManager.getById(task.projectId);
 
-    const old = all[idx];
-    Object.assign(all[idx], data, { updatedAt: new Date().toISOString() });
-    save(all);
+    const patch = { updatedAt: now() };
+    if (data.title !== undefined) {
+      if (!data.title.trim()) return fail('Title is required');
+      patch.title = data.title.trim();
+    }
+    if (data.description !== undefined) patch.description = data.description.trim();
+    if (data.priority && PRIORITY_LABELS[data.priority]) patch.priority = data.priority;
+    if (data.dueDate !== undefined) patch.dueDate = data.dueDate;
+    if (data.reminder !== undefined) patch.reminder = data.reminder;
+    if (data.requiresApproval !== undefined && task.scope === 'org') patch.requiresApproval = !!data.requiresApproval;
 
-    const user = AuthManager.getCurrentUser();
-    NotificationManager.add({
-      type: 'updated',
-      text: `<strong>${user?.name || 'Someone'}</strong> updated task "<strong>${all[idx].title}</strong>"`,
-      taskId: id,
-      projectId: all[idx].projectId
-    });
+    let added = [];
+    if (data.assigneeIds) {
+      const next = cleanAssignees(project, data.assigneeIds, task.assigneeIds || []);
+      if (!next.length) return fail('A task needs at least one assignee');
+      added = next.filter(a => !(task.assigneeIds || []).includes(a));
+      patch.assigneeIds = next;
+    }
 
-    return all[idx];
+    const updated = DataStore.update('tasks', id, patch);
+    if (task.scope !== 'personal') {
+      if (added.length) notify(added, 'assigned', updated, 'assigned you');
+      notify(watchers(updated).filter(w => !added.includes(w)), 'updated', updated, 'updated');
+    }
+
+    if (data.status && data.status !== task.status) {
+      const moved = moveTask(id, data.status, { silent: true });
+      if (!moved.ok) return { ok: true, task: getById(id), warning: moved.msg };
+    }
+    NotificationManager.showToast('updated', `Task "${updated.title}" updated`);
+    return { ok: true, task: getById(id) };
   }
 
-  function moveTask(id, newStatus) {
-    const all = getAll();
-    const task = all.find(t => t.id === id);
-    if (!task) return null;
+  /* ── Status flow ── */
+  function moveTask(id, toStatus, opts = {}) {
+    const task = getById(id);
+    if (!task) return fail('Task not found');
+    if (task.status === toStatus) return { ok: true, task };
+    const project = ProjectManager.getById(task.projectId);
+    if (!statusesFor(project).includes(toStatus)) return fail('That column is not available on this board');
 
-    const oldStatus = task.status;
-    task.status = newStatus;
-    task.updatedAt = new Date().toISOString();
-    save(all);
+    if (PermissionGuard.movesIntoReviewInstead(task, toStatus)) {
+      const r = submitForReview(id, '');
+      if (r.ok) NotificationManager.showToast('info', 'This task needs approval, so it was sent to In Review.');
+      return r;
+    }
+    if (!PermissionGuard.canMoveTask(task, toStatus)) {
+      return fail(task.requiresApproval && toStatus === 'done'
+        ? 'This task needs approval before it can be marked Done.'
+        : 'You cannot move this task.');
+    }
+    if (toStatus === 'inreview' && PermissionGuard.isAssignee(task) && !PermissionGuard.canReview(task)) {
+      return submitForReview(id, '');
+    }
 
-    const statusLabels = { todo: 'To Do', inprogress: 'In Progress', done: 'Done' };
-    const user = AuthManager.getCurrentUser();
-    NotificationManager.add({
-      type: 'moved',
-      text: `<strong>${user?.name || 'Someone'}</strong> moved "<strong>${task.title}</strong>" to <strong>${statusLabels[newStatus]}</strong>`,
-      taskId: task.id,
-      projectId: task.projectId
-    });
+    const u = me();
+    const patch = { status: toStatus, updatedAt: now() };
+    const approving = toStatus === 'done' && task.scope === 'org' && task.requiresApproval && PermissionGuard.canReview(task);
+    if (toStatus === 'done') {
+      patch.completedAt = now();
+      if (approving) { patch.approvedBy = u; patch.approvedAt = now(); }
+    }
+    if (task.status === 'done' && toStatus !== 'done') {
+      patch.completedAt = null; patch.approvedBy = null; patch.approvedAt = null;
+    }
+    if (toStatus === 'inreview') patch.submittedAt = now();
+    const updated = DataStore.update('tasks', id, patch);
 
-    return task;
+    if (task.scope !== 'personal') {
+      if (approving) {
+        addActivity(id, 'approve', '');
+        notify(updated.assigneeIds, 'approved', updated, 'approved');
+      } else if (toStatus === 'done' && PermissionGuard.isAssignee(task)) {
+        notify([task.assignedBy], 'completed', updated, 'completed');
+        notify(watchers(updated).filter(w => w !== task.assignedBy), 'moved', updated, 'moved', `to ${STATUS_LABELS[toStatus]}`);
+      } else {
+        notify(watchers(updated), 'moved', updated, 'moved', `to ${STATUS_LABELS[toStatus]}`);
+      }
+    }
+    if (!opts.silent) NotificationManager.showToast('moved', `"${updated.title}" moved to ${STATUS_LABELS[toStatus]}`);
+    return { ok: true, task: updated };
   }
 
+  function submitForReview(id, note) {
+    const task = getById(id);
+    if (!PermissionGuard.canSubmitForReview(task)) return fail('Only an assignee can send this task for review');
+    const updated = DataStore.update('tasks', id, { status: 'inreview', submittedAt: now(), submittedBy: me(), updatedAt: now() });
+    addActivity(id, 'submit', note);
+    notify(reviewersToNotify(updated), 'submitted', updated, 'sent for review', note);
+    NotificationManager.showToast('moved', `"${updated.title}" sent for review`);
+    return { ok: true, task: updated };
+  }
+
+  function approve(id, note = '') {
+    const task = getById(id);
+    if (!PermissionGuard.canReview(task)) return fail('You cannot approve this task');
+    const updated = DataStore.update('tasks', id, {
+      status: 'done', approvedBy: me(), approvedAt: now(), completedAt: now(), updatedAt: now()
+    });
+    addActivity(id, 'approve', note);
+    notify(updated.assigneeIds, 'approved', updated, 'approved', note);
+    NotificationManager.showToast('created', `"${updated.title}" approved`);
+    return { ok: true, task: updated };
+  }
+
+  function requestRevision(id, note) {
+    const task = getById(id);
+    if (!PermissionGuard.canReview(task)) return fail('You cannot review this task');
+    if (!note || !note.trim()) return fail('Explain what needs to change');
+    const updated = DataStore.update('tasks', id, {
+      status: 'inprogress', approvedBy: null, approvedAt: null, completedAt: null,
+      revisionCount: (task.revisionCount || 0) + 1, updatedAt: now()
+    });
+    addActivity(id, 'revision', note);
+    notify(updated.assigneeIds, 'revision', updated, 'requested a revision on', note);
+    NotificationManager.showToast('updated', `Revision requested on "${updated.title}"`);
+    return { ok: true, task: updated };
+  }
+
+  /** An assignee asks the assigner to change something they cannot edit (date, priority, …). */
+  function requestChange(id, note) {
+    const task = getById(id);
+    if (!PermissionGuard.canRequestChange(task)) return fail('You can edit this task directly');
+    if (!note || !note.trim()) return fail('Describe the change you need');
+    addActivity(id, 'request', note);
+    notify([task.assignedBy], 'request', task, 'requested a change on', note);
+    NotificationManager.showToast('info', 'Change request sent');
+    return { ok: true };
+  }
+
+  function addComment(id, text) {
+    const task = getById(id);
+    if (!PermissionGuard.canComment(task)) return fail('You cannot comment on this task');
+    if (!text || !text.trim()) return fail('Write a comment first');
+    const comment = addActivity(id, 'comment', text);
+    if (task.scope !== 'personal') notify(watchers(task), 'comment', task, 'commented on', text.trim().slice(0, 140));
+    return { ok: true, comment };
+  }
+
+  function getComments(taskId) {
+    return DataStore.find('comments', c => c.taskId === taskId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  /* ── Delete ── */
   function deleteTask(id) {
-    const all = getAll();
-    const task = all.find(t => t.id === id);
-    if (!task) return;
-
-    const user = AuthManager.getCurrentUser();
-    NotificationManager.add({
-      type: 'deleted',
-      text: `<strong>${user?.name || 'Someone'}</strong> deleted task "<strong>${task.title}</strong>"`,
-      projectId: task.projectId
-    });
-
-    save(all.filter(t => t.id !== id));
+    const task = getById(id);
+    if (!task) return fail('Task not found');
+    if (!PermissionGuard.canEditTask(task)) return fail('Only the person who assigned this task can delete it');
+    if (task.scope !== 'personal') notify(task.assigneeIds, 'deleted', task, 'deleted');
+    DataStore.removeWhere('comments', c => c.taskId === id);
+    DataStore.remove('tasks', id);
+    NotificationManager.showToast('deleted', `Task "${task.title}" deleted`);
+    return { ok: true };
   }
 
   function deleteByProject(projectId) {
-    save(getAll().filter(t => t.projectId !== projectId));
+    const ids = getAll().filter(t => t.projectId === projectId).map(t => t.id);
+    DataStore.removeWhere('comments', c => ids.includes(c.taskId));
+    DataStore.removeWhere('tasks', t => t.projectId === projectId);
   }
 
-  function getById(id) {
-    return getAll().find(t => t.id === id) || null;
-  }
-
+  /* ── Dates ── */
   function isOverdue(task) {
     if (!task.dueDate || task.status === 'done') return false;
-    return new Date(task.dueDate) < new Date(new Date().toDateString());
+    const due = Utils.parseDay(task.dueDate);
+    return !!due && due < Utils.parseDay(Utils.dayStr());
   }
 
   function isDueSoon(task) {
     if (!task.dueDate || task.status === 'done') return false;
-    const due = new Date(task.dueDate);
-    const now = new Date();
-    const diff = (due - now) / (1000 * 60 * 60);
+    const due = Utils.parseDay(task.dueDate);
+    const diff = (due - new Date()) / 3600000;
     return diff > 0 && diff <= 24;
   }
 
-  return { getAll, getByProject, getByStatus, create, update, moveTask, deleteTask, deleteByProject, getById, isOverdue, isDueSoon };
+  return {
+    STATUS_LABELS, PRIORITY_LABELS, STATUSES, statusesFor,
+    getAll, getById, getVisible, getByProject, getAssignedTo, getAwaitingMyReview,
+    create, update, moveTask, submitForReview, approve, requestRevision, requestChange,
+    addComment, getComments, deleteTask, deleteByProject, isOverdue, isDueSoon, watchers
+  };
 })();

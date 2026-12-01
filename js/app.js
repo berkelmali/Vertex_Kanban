@@ -1,303 +1,785 @@
 /* ═══════════════════════════════════════════
-   APP CONTROLLER — Main Entry Point
+   APP CONTROLLER — Bootstrapping, Auth screens, Sidebar,
+   View routing, Live refresh
    Vertex KANBAN System
    ═══════════════════════════════════════════ */
 
 const App = (() => {
+  const $ = id => document.getElementById(id);
+  const esc = Utils.esc;
+  const VIEW_TITLES = {
+    today: 'My Day', week: 'My Week', assigned: 'Assigned to me', review: 'Needs review',
+    team: 'Team & hierarchy', dashboard: 'Team workload', account: 'My account'
+  };
+  let currentView = 'board';
+  let pendingRender = false;
+
+  /* ═════════ BOOT ═════════ */
+  const PENDING_INVITE_KEY = 'vertex_pending_invite';
+
   function init() {
+    DataStore.init(LocalAdapter);
+    AuthManager.ensureHandles();
+    captureInviteFromUrl();
     ModalController.init();
+    bindAuth();
+    bindShell();
+    Router.init(renderView);
+    DataStore.subscribe(onStoreChange);
 
-    // Check session
     const user = AuthManager.getCurrentUser();
-    if (user) {
-      showAppView(user);
-    } else {
-      showAuthView();
-    }
-
-    // Auth tab toggle
-    document.getElementById('loginTab').addEventListener('click', () => switchAuthTab('login'));
-    document.getElementById('registerTab').addEventListener('click', () => switchAuthTab('register'));
-
-    // Auth forms
-    document.getElementById('loginForm').addEventListener('submit', handleLogin);
-    document.getElementById('registerForm').addEventListener('submit', handleRegister);
-
-    // Logout
-    document.getElementById('logoutBtn').addEventListener('click', handleLogout);
-
-    // Add project button
-    document.getElementById('addProjectBtn').addEventListener('click', () => ModalController.openProjectModal());
-
-    // Add task buttons (column footers)
-    document.querySelectorAll('.add-task-btn[data-status]').forEach(btn => {
-      btn.addEventListener('click', () => ModalController.openTaskModal(btn.dataset.status));
-    });
-
-    // Search
-    document.getElementById('searchInput').addEventListener('input', e => {
-      BoardRenderer.setSearch(e.target.value);
-    });
-
-    // Filters
-    document.getElementById('filterPriority').addEventListener('change', e => {
-      BoardRenderer.setPriorityFilter(e.target.value);
-    });
-    document.getElementById('filterAssignee').addEventListener('change', e => {
-      BoardRenderer.setAssigneeFilter(e.target.value);
-    });
-
-    // Notification bell & panel
-    document.getElementById('notifBtn').addEventListener('click', toggleNotifPanel);
-    document.getElementById('notifCloseBtn').addEventListener('click', () => {
-      document.getElementById('notifPanel').classList.remove('open');
-    });
-    document.getElementById('clearNotifs').addEventListener('click', () => {
-      NotificationManager.clearAll();
-    });
-
-    // Mobile menu toggle
-    document.getElementById('menuToggle').addEventListener('click', () => {
-      document.getElementById('sidebar').classList.toggle('open');
-    });
-
-    // Guide toggle
-    document.getElementById('guideToggle').addEventListener('click', () => {
-      document.getElementById('sidebarGuide').classList.toggle('open');
-    });
-
-    // Responsive check
-    checkResponsive();
-    window.addEventListener('resize', checkResponsive);
+    if (user) showAppView();
+    else showAuthView();
   }
 
-  /* ── Auth ── */
+  /* ═════════ INVITE LINKS ═════════ */
+  /** ?invite=CODE is kept for this tab (it survives sign-in) and removed from the address bar. */
+  function captureInviteFromUrl() {
+    const params = new URLSearchParams(location.search);
+    const code = params.get('invite');
+    if (!code) return;
+    sessionStorage.setItem(PENDING_INVITE_KEY, code.trim().toUpperCase());
+    params.delete('invite');
+    const qs = params.toString();
+    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+  }
+
+  function pendingInvite() {
+    const code = sessionStorage.getItem(PENDING_INVITE_KEY);
+    return code ? { code, invite: InviteManager.findByCode(code) } : null;
+  }
+
+  function clearPendingInvite() { sessionStorage.removeItem(PENDING_INVITE_KEY); }
+
+  /** After accepting an invite: switch workspace and open what the person was invited to. */
+  function goToInviteTarget(result) {
+    if (!result || !result.ok) return;
+    if (result.kind === 'project' && result.project) {
+      NotificationManager.showToast('member', result.already ? `You already have access to "${result.project.name}"` : `You joined the board "${result.project.name}"`);
+      Router.go('board', result.project.id);
+      return;
+    }
+    if (result.org) {
+      AuthManager.setActiveOrg(result.org.id);
+      NotificationManager.showToast('member', result.already ? `You are already in ${result.org.name}` : `Welcome to ${result.org.name}!`);
+      if (result.projectId && ProjectManager.getById(result.projectId)) Router.go('board', result.projectId);
+      else Router.go('assigned');
+    }
+  }
+
+  /** Signed-in user opened an invite link: ask before joining. */
+  function handlePendingInvite() {
+    const pending = pendingInvite();
+    if (!pending) return;
+    clearPendingInvite();
+    const user = AuthManager.getCurrentUser();
+    if (!pending.invite) {
+      NotificationManager.showToast('info', `The invite ${pending.code} is invalid, revoked or expired.`);
+      return;
+    }
+    if (InviteManager.alreadyIn(pending.invite, user.userId)) {
+      goToInviteTarget(InviteManager.acceptCode(pending.code));
+      return;
+    }
+    const d = InviteManager.describe(pending.invite);
+    ModalController.showConfirm(`Join the ${d.kind} "${d.name}"?`, `${d.text}. You are signed in as ${user.name}.`, () => {
+      const r = InviteManager.acceptCode(pending.code);
+      if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
+      goToInviteTarget(r);
+    }, 'Accept & join', 'primary');
+  }
+
+  /* ═════════ AUTH ═════════ */
+  let handleEdited = false;
+
+  function bindAuth() {
+    $('loginTab').addEventListener('click', () => switchAuthTab('login'));
+    $('registerTab').addEventListener('click', () => switchAuthTab('register'));
+    $('loginForm').addEventListener('submit', handleLogin);
+    $('registerForm').addEventListener('submit', handleRegister);
+    $('demoBtn').addEventListener('click', enterDemo);
+    document.querySelectorAll('input[name="accountType"]').forEach(r => r.addEventListener('change', syncAccountType));
+    $('regInviteCode').addEventListener('input', syncAccountType);
+
+    // Vertex ID: suggested from the name until the person edits it.
+    $('regName').addEventListener('input', () => {
+      if (handleEdited) return;
+      const name = $('regName').value.trim();
+      $('regHandle').value = name ? AuthManager.suggestHandle(name) : '';
+      showRegHandleStatus();
+    });
+    $('regHandle').addEventListener('input', () => {
+      handleEdited = !!$('regHandle').value;
+      $('regHandle').value = $('regHandle').value.toLowerCase().replace(/[^a-z0-9._@]/g, '').replace(/^@+/, '');
+      showRegHandleStatus();
+    });
+    $('regHandleStatus').addEventListener('click', e => {
+      const use = e.target.closest('[data-use-handle]');
+      if (use) { $('regHandle').value = use.dataset.useHandle; handleEdited = true; showRegHandleStatus(); }
+    });
+    $('regPassword').addEventListener('input', () => { renderStrength($('regPassword').value, $('regPwMeter'), $('regPwHint')); showConfirmStatus(); });
+    $('regPassword2').addEventListener('input', showConfirmStatus);
+
+    document.querySelectorAll('[data-toggle-pw]').forEach(btn => btn.addEventListener('click', () => {
+      const input = $(btn.dataset.togglePw);
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.textContent = show ? 'Hide' : 'Show';
+      btn.setAttribute('aria-pressed', String(show));
+    }));
+
+    $('recentAccounts').addEventListener('click', e => {
+      const forget = e.target.closest('[data-forget]');
+      if (forget) { e.stopPropagation(); AuthManager.forgetAccount(forget.dataset.forget); renderRecentAccounts(); return; }
+      const pick = e.target.closest('[data-pick-account]');
+      if (pick) {
+        switchAuthTab('login');
+        $('loginEmail').value = '@' + pick.dataset.pickAccount;
+        $('loginPassword').focus();
+      }
+    });
+  }
+
+  function showRegHandleStatus() {
+    const status = $('regHandleStatus');
+    const v = $('regHandle').value;
+    if (!v) { status.textContent = 'This is your unique name in Vertex; people use it to invite you.'; status.className = 'field-status'; return; }
+    const check = AuthManager.validateHandle(v);
+    status.innerHTML = check.ok ? `✓ @${esc(check.handle)} is available`
+      : `${esc(check.msg)}${check.suggestion ? ` — <button type="button" class="link-btn" data-use-handle="${esc(check.suggestion)}">use @${esc(check.suggestion)}</button>` : ''}`;
+    status.className = `field-status ${check.ok ? 'ok' : 'bad'}`;
+  }
+
+  /** Fills a strength meter (shared by sign-up and the account page). */
+  function renderStrength(pw, meter, hint) {
+    if (!meter) return;
+    const s = AuthManager.passwordStrength(pw);
+    meter.dataset.score = String(s.score);
+    if (hint) hint.textContent = s.label ? `${s.label}${s.score < 3 ? ' · use 10+ characters with upper/lower case, numbers or symbols' : ''}` : `At least ${AuthManager.MIN_PASSWORD} characters.`;
+  }
+
+  function showConfirmStatus() {
+    const a = $('regPassword').value;
+    const b = $('regPassword2').value;
+    const status = $('regConfirmStatus');
+    if (!b) { status.textContent = ''; status.className = 'field-status'; return; }
+    status.textContent = a === b ? '✓ Passwords match' : 'Passwords do not match';
+    status.className = `field-status ${a === b ? 'ok' : 'bad'}`;
+  }
+
+  function renderRecentAccounts() {
+    const wrap = $('recentAccounts');
+    const accounts = AuthManager.recentAccounts();
+    wrap.hidden = !accounts.length;
+    wrap.innerHTML = accounts.length ? `
+      <div class="recent-title">Recently used on this device</div>
+      <div class="recent-list">${accounts.map(u => `
+        <button type="button" class="recent-account" data-pick-account="${esc(u.handle)}" title="Sign in as ${esc(u.name)}">
+          ${Utils.avatar(u.id, u.name)}
+          <span class="recent-text"><strong>${esc(u.name)}</strong><small>@${esc(u.handle)}</small></span>
+          <span class="recent-forget" data-forget="${esc(u.id)}" title="Remove from this list">×</span>
+        </button>`).join('')}</div>` : '';
+  }
+
+  function renderInviteBanner() {
+    const banner = $('authInviteBanner');
+    const pending = pendingInvite();
+    if (!pending) { banner.hidden = true; return; }
+    banner.hidden = false;
+    if (!pending.invite) {
+      banner.className = 'auth-invite-banner bad';
+      banner.innerHTML = `The invite <code>${esc(pending.code)}</code> is invalid, revoked or expired.`;
+      return;
+    }
+    const d = InviteManager.describe(pending.invite);
+    banner.className = 'auth-invite-banner';
+    banner.innerHTML = `📨 <strong>${esc(d.inviter)}</strong> invited you to the ${d.kind} <strong>${esc(d.name)}</strong> as ${esc(d.role)}.<br><small>Create an account below, or sign in if you already have one.</small>`;
+  }
+
+  /** Pre-fills sign-up from a pending invite link. */
+  function applyInviteLink() {
+    const pending = pendingInvite();
+    if (!pending || !pending.invite) return;
+    switchAuthTab('register');
+    document.querySelectorAll('input[name="accountType"]').forEach(r => { r.checked = r.value === 'join'; });
+    $('regInviteCode').value = pending.code;
+  }
+
   function switchAuthTab(tab) {
-    document.getElementById('loginTab').classList.toggle('active', tab === 'login');
-    document.getElementById('registerTab').classList.toggle('active', tab === 'register');
-    document.getElementById('loginForm').classList.toggle('hidden', tab !== 'login');
-    document.getElementById('registerForm').classList.toggle('hidden', tab !== 'register');
-    document.getElementById('loginError').textContent = '';
-    document.getElementById('regError').textContent = '';
+    $('loginTab').classList.toggle('active', tab === 'login');
+    $('registerTab').classList.toggle('active', tab === 'register');
+    $('loginForm').classList.toggle('hidden', tab !== 'login');
+    $('registerForm').classList.toggle('hidden', tab !== 'register');
+    $('loginError').textContent = '';
+    $('regError').textContent = '';
+  }
+
+  function accountType() {
+    return document.querySelector('input[name="accountType"]:checked')?.value || 'personal';
+  }
+
+  function syncAccountType() {
+    const type = accountType();
+    $('regOrgGroup').classList.toggle('hidden', type !== 'create');
+    $('regCodeGroup').classList.toggle('hidden', type !== 'join');
+    $('regOrgName').required = type === 'create';
+    $('regInviteCode').required = type === 'join';
+    const hint = $('regInviteHint');
+    const invite = type === 'join' ? InviteManager.findByCode($('regInviteCode').value) : null;
+    if (!invite) { hint.textContent = type === 'join' && $('regInviteCode').value.length >= 12 ? 'No active invite with this code.' : 'Company codes start with VX-, board codes with PJ-.'; return; }
+    const d = InviteManager.describe(invite);
+    hint.textContent = (invite.type || 'org') === 'org'
+      ? `You'll join ${d.name} as ${d.role}, reporting to ${OrgManager.userName(invite.managerId)}.`
+      : `You'll join the board "${d.name}" as ${d.role}.`;
+  }
+
+  async function withBusy(form, fn) {
+    const btn = form.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try { await fn(); } finally { btn.disabled = false; }
   }
 
   function handleLogin(e) {
     e.preventDefault();
-    const email = document.getElementById('loginEmail').value;
-    const password = document.getElementById('loginPassword').value;
-    const result = AuthManager.login(email, password);
-    if (result.ok) {
-      showAppView(result.user);
-    } else {
-      document.getElementById('loginError').textContent = result.msg;
-    }
+    withBusy(e.target, async () => {
+      const result = await AuthManager.login($('loginEmail').value, $('loginPassword').value);
+      if (result.ok) showAppView(true);
+      else $('loginError').textContent = result.msg;
+    });
   }
 
   function handleRegister(e) {
     e.preventDefault();
-    const name = document.getElementById('regName').value;
-    const email = document.getElementById('regEmail').value;
-    const password = document.getElementById('regPassword').value;
-    const result = AuthManager.register(name, email, password);
-    if (result.ok) {
-      seedDemoData(result.user);
-      showAppView(AuthManager.getCurrentUser());
-    } else {
-      document.getElementById('regError').textContent = result.msg;
+    withBusy(e.target, async () => {
+      if ($('regPassword').value !== $('regPassword2').value) { $('regError').textContent = 'Passwords do not match'; return; }
+      const mode = accountType();
+      const result = await AuthManager.register({
+        name: $('regName').value,
+        handle: $('regHandle').value,
+        email: $('regEmail').value,
+        password: $('regPassword').value,
+        mode,
+        orgName: $('regOrgName').value,
+        inviteCode: $('regInviteCode').value
+      });
+      if (!result.ok) { $('regError').textContent = result.msg; return; }
+      if (mode === 'join') clearPendingInvite();
+      // The sample board helps solo sign-ups; people joining a team start from what they were invited to.
+      const starter = mode === 'personal' ? DemoSeeder.seedStarterBoard(result.user.id) : null;
+      if (mode === 'create' && result.orgId) {
+        const project = DemoSeeder.seedCompanyStarter(result.orgId, result.user.id);
+        ProjectManager.setActive(project.id);
+        Router.replace('team');
+      } else if (mode === 'join' && result.joined?.ok) {
+        const j = result.joined;
+        if (j.kind === 'project') Router.replace('board', j.project.id);
+        else if (j.projectId) Router.replace('board', j.projectId);
+        else Router.replace('assigned');
+      } else if (starter) {
+        ProjectManager.setActive(starter.id);
+        Router.replace('board', starter.id);
+      } else {
+        Router.replace('today');
+      }
+      handleEdited = false;
+      showAppView();
+      NotificationManager.showToast('member', `Welcome, ${result.user.name}! Your Vertex ID is @${result.user.handle}. Share it so people can invite you.`);
+    });
+  }
+
+  async function enterDemo() {
+    const btn = $('demoBtn');
+    btn.disabled = true;
+    try {
+      const owner = await DemoSeeder.ensureDemoCompany();
+      const r = AuthManager.switchDemoUser(owner.id);
+      if (!r.ok) { $('loginError').textContent = r.msg; return; }
+      Router.replace('dashboard');
+      showAppView();
+      NotificationManager.showToast('info', 'Demo company loaded. Switch between people from the bottom of the sidebar, or open a second tab as someone else.');
+    } finally {
+      btn.disabled = false;
     }
   }
 
   function handleLogout() {
     AuthManager.logout();
     NotificationManager.stopReminderChecker();
+    ModalController.closeDetailModal();
+    ShareDialog.close();
+    $('notifPanel').classList.remove('open');
     showAuthView();
   }
 
-  /* ── Views ── */
+  /* ═════════ VIEWS ═════════ */
   function showAuthView() {
-    document.getElementById('authView').classList.add('active');
-    document.getElementById('appView').classList.remove('active');
-    document.getElementById('loginForm').reset();
-    document.getElementById('registerForm').reset();
+    $('authView').classList.add('active');
+    $('appView').classList.remove('active');
+    $('loginForm').reset();
+    $('registerForm').reset();
+    handleEdited = false;
+    applyInviteLink();
+    syncAccountType();
+    showRegHandleStatus();
+    renderStrength('', $('regPwMeter'), $('regPwHint'));
+    showConfirmStatus();
+    renderRecentAccounts();
+    renderInviteBanner();
   }
 
-  function showAppView(user) {
-    document.getElementById('authView').classList.remove('active');
-    document.getElementById('appView').classList.add('active');
-
-    // Set user info
-    const u = AuthManager.getCurrentUser();
-    document.getElementById('userName').textContent = u.name;
-    document.getElementById('userEmail').textContent = u.email;
-    document.getElementById('userAvatar').textContent = AuthManager.getInitials(u.name);
-
-    renderSidebar();
-    onProjectSwitch();
+  function showAppView(fromLogin) {
+    $('authView').classList.remove('active');
+    $('appView').classList.add('active');
+    if (fromLogin) history.replaceState(null, '', location.pathname + location.search);
+    NotificationManager.primeSeen();
     NotificationManager.updateBadge();
-    NotificationManager.renderPanel();
     NotificationManager.startReminderChecker();
+    renderView();
+    handlePendingInvite();
   }
 
-  /* ── Sidebar ── */
-  function renderSidebar() {
+  function defaultView() {
+    const active = ProjectManager.getActive();
+    if (active) return { view: 'board', param: active };
+    const first = ProjectManager.getVisible()[0];
+    return first ? { view: 'board', param: first.id } : { view: 'today', param: null };
+  }
+
+  function renderView() {
     const user = AuthManager.getCurrentUser();
-    if (!user) return;
+    if (!user || !$('appView').classList.contains('active')) return;
+    let { view, param } = Router.parse();
+    if (!view) ({ view, param } = defaultView());
+    const orgId = AuthManager.getActiveOrgId();
 
-    const projects = ProjectManager.getByUser(user.userId);
-    const activeId = ProjectManager.getActive();
-    const list = document.getElementById('projectList');
+    if ((view === 'team' || view === 'dashboard' || view === 'review') && orgId && !PermissionGuard.canSeeManagement(orgId)) {
+      view = view === 'review' ? 'assigned' : 'today';
+      param = null;
+      Router.replace(view);
+    }
 
-    if (projects.length === 0) {
-      list.innerHTML = '<div style="padding:12px;color:var(--text-muted);font-size:13px;text-align:center">No projects yet</div>';
+    if (view === 'board') {
+      let project = ProjectManager.getById(param || ProjectManager.getActive());
+      // Opening a project of another company you belong to switches the workspace.
+      if (project && project.scope === 'org' && project.orgId !== orgId && OrgManager.getMember(project.orgId, user.userId)) {
+        AuthManager.setActiveOrg(project.orgId);
+      }
+      if (!project || !PermissionGuard.canViewProject(project)) project = ProjectManager.getVisible()[0] || null;
+      if ((project?.id || null) !== ProjectManager.getActive()) BoardRenderer.resetFilters();
+      ProjectManager.setActive(project ? project.id : null);
+      if (project && param !== project.id) Router.replace('board', project.id);
+      BoardRenderer.populateAssigneeFilter(project);
+    }
+
+    currentView = view;
+    document.body.dataset.view = view;
+    document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.dataset.view === view));
+    $('sidebar').classList.remove('open');
+    renderSidebar();
+    renderTopbar();
+    renderCurrent(param);
+  }
+
+  function renderCurrent(param) {
+    switch (currentView) {
+      case 'board': BoardRenderer.render(); break;
+      case 'today': PersonalPlanner.renderToday(param); break;
+      case 'week': PersonalPlanner.renderWeek(param); break;
+      case 'assigned': WorkspaceViews.renderAssigned(); break;
+      case 'review': WorkspaceViews.renderReview(); break;
+      case 'dashboard': WorkspaceViews.renderDashboard(); break;
+      case 'team': TeamView.render(); break;
+      case 'account': AccountView.render(); break;
+    }
+  }
+
+  function renderTopbar() {
+    const title = $('topbarTitle');
+    const sub = $('topbarSub');
+    if (currentView === 'board') {
+      const project = ProjectManager.getById(ProjectManager.getActive());
+      title.textContent = project ? project.name : 'Select a Board';
+      if (!project) sub.innerHTML = '';
+      else if (project.scope === 'org') {
+        const role = PermissionGuard.roleIn(project.orgId);
+        sub.innerHTML = `<span class="scope-badge org">Company · ${esc(OrgManager.getOrg(project.orgId)?.name || '')}</span>${role === 'employee' ? '<span class="muted">You see your own tasks</span>' : role === 'manager' ? '<span class="muted">You see your team\'s tasks</span>' : ''}`;
+      } else if (project.scope === 'shared') {
+        const role = ProjectManager.roleOf(project);
+        sub.innerHTML = `<span class="scope-badge shared">Shared · ${ProjectManager.membersOf(project).length} people</span><span class="muted">${role === 'owner' ? 'You own this board' : `You are ${esc((ProjectManager.MEMBER_ROLES[role] || '').toLowerCase())}`}</span>`;
+      } else sub.innerHTML = '<span class="scope-badge personal">Personal · 🔒 Private</span>';
+      renderShareButton(project);
+    } else {
+      title.textContent = VIEW_TITLES[currentView] || '';
+      const org = OrgManager.getOrg(AuthManager.getActiveOrgId());
+      sub.innerHTML = ['today', 'week'].includes(currentView)
+        ? '<span class="scope-badge personal">🔒 Only you</span>'
+        : org ? `<span class="scope-badge org">${esc(org.name)}</span>` : '';
+    }
+  }
+
+  /** Share button with the faces of the people who can see the board. */
+  function renderShareButton(project) {
+    const btn = $('shareBtn');
+    if (!project) { btn.hidden = true; return; }
+    btn.hidden = false;
+    const people = project.scope === 'org' ? [] : ProjectManager.membersOf(project).map(m => m.userId);
+    const faces = people.length > 1 ? `<span class="assignee-stack">${people.slice(0, 3).map(id => Utils.avatar(id, OrgManager.userName(id))).join('')}</span>` : '';
+    const label = project.scope === 'org' ? 'Invite' : 'Share';
+    btn.innerHTML = `${faces}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>${label}`;
+  }
+
+  /* ═════════ LIVE REFRESH ═════════ */
+  function isEditing() {
+    const a = document.activeElement;
+    if (!a || !a.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')) return false;
+    return !!a.closest('.view.active, #taskDetailModal');
+  }
+
+  function onStoreChange(collections, source) {
+    const user = AuthManager.getCurrentUser();
+    if (!user || !$('appView').classList.contains('active')) return;
+
+    if (!DataStore.get('users', user.userId)) { handleLogout(); return; }
+    if (user.activeOrgId && !OrgManager.getMember(user.activeOrgId, user.userId)) {
+      const name = OrgManager.getOrg(user.activeOrgId)?.name || 'the company';
+      const next = OrgManager.membershipsOf(user.userId)[0];
+      AuthManager.setActiveOrg(next ? next.org.id : null);
+      NotificationManager.showToast('member', `You no longer have access to ${name}.`);
+      Router.go('today');
       return;
     }
 
-    list.innerHTML = projects.map(p => {
-      const taskCount = TaskManager.getByProject(p.id).length;
-      return `
-        <div class="project-item ${p.id === activeId ? 'active' : ''}" data-project-id="${p.id}">
-          <div class="project-dot" style="background:${p.color}"></div>
-          <div class="project-item-name">${escHtml(p.name)}</div>
-          <div class="project-item-count">${taskCount}</div>
-        </div>`;
-    }).join('');
-
-    // Click to switch
-    list.querySelectorAll('.project-item').forEach(item => {
-      item.addEventListener('click', () => {
-        ProjectManager.setActive(item.dataset.projectId);
-        renderSidebar();
-        onProjectSwitch();
-        document.getElementById('sidebar').classList.remove('open');
-      });
-
-      // Right-click to delete
-      item.addEventListener('contextmenu', e => {
-        e.preventDefault();
-        const pid = item.dataset.projectId;
-        const project = ProjectManager.getById(pid);
-        ModalController.showConfirm(
-          'Delete Project',
-          `Delete "${project?.name}"? All tasks will be removed.`,
-          () => {
-            ProjectManager.deleteProject(pid);
-            renderSidebar();
-            onProjectSwitch();
-          }
-        );
-      });
-    });
+    NotificationManager.onStoreChange(collections, source);
+    if (collections.size === 1 && collections.has('notifications')) { renderSidebar(); return; }
+    // Lost access to the board on screen (removed, left, deleted): move on.
+    if (currentView === 'board' && Router.parse().param && !ProjectManager.getActive()) {
+      NotificationManager.showToast('member', 'You no longer have access to that board.');
+      Router.go('today');
+      return;
+    }
+    ShareDialog.refresh();
+    if (isEditing()) { pendingRender = true; return; }
+    refresh();
   }
 
-  function onProjectSwitch() {
-    const projectId = ProjectManager.getActive();
-    const project = projectId ? ProjectManager.getById(projectId) : null;
-    document.getElementById('topbarTitle').textContent = project ? project.name : 'Select a Project';
-    ModalController.updateAssigneeSuggestions();
-    BoardRenderer.render();
+  function refresh() {
+    pendingRender = false;
+    renderSidebar();
+    renderTopbar();
+    const view = document.querySelector('.view.active');
+    withFocusPreserved(view, () => renderCurrent());
+    ModalController.refreshDetail();
   }
 
-  /* ── Card Context Menu ── */
-  function showCardMenu(e, taskId) {
-    e.stopPropagation();
-    document.querySelectorAll('.context-menu').forEach(m => m.remove());
-
-    const menu = document.createElement('div');
-    menu.className = 'context-menu';
-    menu.innerHTML = `
-      <button onclick="App.viewTask('${taskId}')">👁️ View Details</button>
-      <button onclick="App.editTask('${taskId}')">✏️ Edit</button>
-      <button class="danger" onclick="App.confirmDeleteTask('${taskId}')">🗑️ Delete</button>`;
-
-    const card = e.target.closest('.task-card');
-    card.style.position = 'relative';
-    menu.style.top = '30px';
-    menu.style.right = '8px';
-    card.appendChild(menu);
-
-    const close = (ev) => {
-      if (!menu.contains(ev.target)) {
-        menu.remove();
-        document.removeEventListener('click', close);
+  /** Re-renders without losing the caret or scroll position of the element being used. */
+  function withFocusPreserved(container, fn) {
+    const active = document.activeElement;
+    const key = container && active && container.contains(active) ? active.dataset.focusKey : null;
+    let selection = null;
+    try { if (key && typeof active.selectionStart === 'number') selection = [active.selectionStart, active.selectionEnd]; } catch { /* not a text field */ }
+    const scrollTop = container ? container.scrollTop : 0;
+    fn();
+    if (container) container.scrollTop = scrollTop;
+    if (key) {
+      const el = container.querySelector(`[data-focus-key="${key}"]`);
+      if (el) {
+        el.focus({ preventScroll: true });
+        if (selection && el.setSelectionRange) { try { el.setSelectionRange(selection[0], selection[1]); } catch { /* ignore */ } }
       }
-    };
-    setTimeout(() => document.addEventListener('click', close), 10);
-  }
-
-  function viewTask(taskId) {
-    document.querySelectorAll('.context-menu').forEach(m => m.remove());
-    ModalController.openDetailModal(taskId);
-  }
-
-  function editTask(taskId) {
-    document.querySelectorAll('.context-menu').forEach(m => m.remove());
-    ModalController.openTaskModal(null, taskId);
-  }
-
-  function confirmDeleteTask(taskId) {
-    document.querySelectorAll('.context-menu').forEach(m => m.remove());
-    const task = TaskManager.getById(taskId);
-    ModalController.showConfirm(
-      'Delete Task',
-      `Delete "${task?.title}"? This cannot be undone.`,
-      () => { TaskManager.deleteTask(taskId); BoardRenderer.render(); renderSidebar(); }
-    );
-  }
-
-  /* ── Notification Panel ── */
-  function toggleNotifPanel() {
-    const panel = document.getElementById('notifPanel');
-    panel.classList.toggle('open');
-    if (panel.classList.contains('open')) {
-      NotificationManager.markAllRead();
-      NotificationManager.updateBadge();
-      NotificationManager.renderPanel();
     }
   }
 
-  /* ── Demo Data ── */
-  function seedDemoData(user) {
-    const project = ProjectManager.create('Vertex KANBAN Project', 'CMPE314 Software Engineering — Task Management System', '#1a8a7d', user.userId, user.name);
-    if (!project) return;
+  /* ═════════ SHELL (sidebar, topbar, menus) ═════════ */
+  function bindShell() {
+    $('logoutBtn').addEventListener('click', handleLogout);
+    $('searchInput').addEventListener('input', e => BoardRenderer.setSearch(e.target.value));
+    $('filterPriority').addEventListener('change', e => BoardRenderer.setPriorityFilter(e.target.value));
+    $('filterAssignee').addEventListener('change', e => BoardRenderer.setAssigneeFilter(e.target.value));
+    document.querySelectorAll('[data-density]').forEach(btn => btn.addEventListener('click', () => BoardRenderer.setDensity(btn.dataset.density)));
 
-    const today = new Date();
-    const d = (offset) => { const dt = new Date(today); dt.setDate(dt.getDate() + offset); return dt.toISOString().split('T')[0]; };
-
-    const tasks = [
-      { title: 'Requirements Gathering', description: 'Collect and document system requirements from stakeholders', status: 'done', priority: 'high', assignees: ['Berk Elmalı'], dueDate: d(-10) },
-      { title: 'Use Case Analysis', description: 'Create UML use case diagrams for the system', status: 'done', priority: 'high', assignees: ['Berk Elmalı'], dueDate: d(-7) },
-      { title: 'System Architecture Design', description: 'Design the overall system architecture and tech stack', status: 'done', priority: 'critical', assignees: ['Berk Elmalı'], dueDate: d(-5) },
-      { title: 'Database Design', description: 'Design MongoDB schema for tasks, projects, users', status: 'inprogress', priority: 'high', assignees: ['Berk Elmalı'], dueDate: d(2) },
-      { title: 'UI/UX Prototyping', description: 'Create wireframes, mockups, and premium UI designs for the Kanban interface', status: 'inprogress', priority: 'medium', assignees: ['Berk Elmalı'], dueDate: d(3) },
-      { title: 'Frontend Architecture & Kanban Development', description: 'Implement the Kanban board, responsive layout, dynamic filters, and drag-and-drop functionality', status: 'inprogress', priority: 'critical', assignees: ['Berk Elmalı'], dueDate: d(5) },
-      { title: 'Backend API Development', description: 'Build Node.js REST API for task CRUD operations', status: 'todo', priority: 'high', assignees: ['Berk Elmalı'], dueDate: d(7) },
-      { title: 'Setup Dev Environment', description: 'Configure Git, Node.js, MongoDB for the project', status: 'done', priority: 'medium', assignees: ['Berk Elmalı'], dueDate: d(-8) },
-      { title: 'Unit Testing', description: 'Write unit tests for core task management modules', status: 'todo', priority: 'medium', assignees: ['Berk Elmalı'], dueDate: d(10) },
-      { title: 'API Integration', description: 'Connect frontend components with backend REST API endpoints', status: 'todo', priority: 'high', assignees: ['Berk Elmalı'], dueDate: d(12) },
-      { title: 'Bug Fixing & QA', description: 'Fix bugs found during integration and user testing', status: 'todo', priority: 'medium', assignees: ['Berk Elmalı'], dueDate: d(14) },
-      { title: 'Project Documentation', description: 'Write final project report, user manual, and deployment guide', status: 'todo', priority: 'low', assignees: ['Berk Elmalı'], dueDate: d(15) },
-    ];
-
-    tasks.forEach(t => {
-      TaskManager.create({ ...t, projectId: project.id, createdBy: user.name });
+    $('notifBtn').addEventListener('click', toggleNotifPanel);
+    $('notifCloseBtn').addEventListener('click', () => $('notifPanel').classList.remove('open'));
+    $('clearNotifs').addEventListener('click', () => NotificationManager.clearAll());
+    $('menuToggle').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+    $('guideToggle').addEventListener('click', () => $('sidebarGuide').classList.toggle('open'));
+    $('orgSwitcher').addEventListener('click', e => { e.stopPropagation(); showOrgMenu(); });
+    $('shareBtn').addEventListener('click', () => { const pid = ProjectManager.getActive(); if (pid) ShareDialog.open(pid); });
+    $('accountLink').addEventListener('click', () => Router.go('account'));
+    $('demoSwitch').addEventListener('change', e => {
+      const r = AuthManager.switchDemoUser(e.target.value);
+      if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
+      ModalController.closeDetailModal();
+      showAppView();
+      NotificationManager.showToast('info', `You are now ${r.user.name}`);
     });
 
-    ProjectManager.setActive(project.id);
+    $('sidebarNav').addEventListener('click', e => {
+      const add = e.target.closest('[data-new-project]');
+      if (add) { ModalController.openProjectModal(add.dataset.newProject); return; }
+      const orgBtn = e.target.closest('[data-org-action]');
+      if (orgBtn) { orgAction(orgBtn.dataset.orgAction); return; }
+      const share = e.target.closest('[data-share-project]');
+      if (share) { e.preventDefault(); e.stopPropagation(); ShareDialog.open(share.dataset.shareProject); return; }
+      const nav = e.target.closest('[data-nav]');
+      if (nav) { e.preventDefault(); Router.go(nav.dataset.nav, nav.dataset.param || null); }
+    });
+    $('sidebarNav').addEventListener('contextmenu', e => {
+      const item = e.target.closest('[data-project-id]');
+      if (!item) return;
+      e.preventDefault();
+      confirmDeleteProject(item.dataset.projectId);
+    });
+
+    document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !isEditing()) refresh(); }, 0));
+    checkResponsive();
+    window.addEventListener('resize', checkResponsive);
   }
 
-  /* ── Responsive ── */
+  function navItem(view, icon, label, { param = null, count = 0, countCls = '' } = {}) {
+    const route = Router.parse();
+    const active = route.view === view && (view !== 'board' || route.param === param);
+    return `<a class="nav-item${active ? ' active' : ''}" href="${Router.href(view, param)}" data-nav="${view}"${param ? ` data-param="${esc(param)}"` : ''}>
+      <span class="nav-icon">${icon}</span><span class="nav-label">${esc(label)}</span>${count ? `<span class="nav-count ${countCls}">${count}</span>` : ''}</a>`;
+  }
+
+  function projectItem(p) {
+    const route = Router.parse();
+    const active = route.view === 'board' && route.param === p.id;
+    const count = TaskManager.getByProject(p.id).filter(t => t.status !== 'done').length;
+    return `<a class="project-item${active ? ' active' : ''}" href="${Router.href('board', p.id)}" data-nav="board" data-param="${esc(p.id)}" data-project-id="${esc(p.id)}" title="${PermissionGuard.canDeleteProject(p) ? 'Right-click to delete' : ''}">
+      <span class="project-dot" style="background:${esc(p.color)}"></span><span class="project-item-name">${esc(p.name)}</span><span class="project-item-count">${count}</span></a>`;
+  }
+
+  function renderSidebar() {
+    const user = AuthManager.getCurrentUser();
+    if (!user) return;
+    const orgId = user.activeOrgId;
+    const org = OrgManager.getOrg(orgId);
+    const role = PermissionGuard.roleIn(orgId);
+    const lead = PermissionGuard.isLead(orgId);
+
+    // Workspace switcher
+    $('orgSwitcherName').textContent = org ? org.name : 'Personal workspace';
+    $('orgSwitcherRole').textContent = org ? OrgManager.ROLE_LABELS[role] : 'No company';
+    $('orgSwitcherIcon').textContent = org ? Utils.initials(org.name) : '🔒';
+
+    const personal = ProjectManager.getPersonal(user.userId);
+    const shared = ProjectManager.getShared(user.userId);
+    const invitations = InviteManager.pendingFor(user.userId).length;
+    const orgProjects = org ? ProjectManager.getOrgProjects(orgId) : [];
+    const assignedOpen = org ? TaskManager.getAssignedTo(user.userId, orgId).filter(t => t.status !== 'done').length : 0;
+    const toReview = org ? TaskManager.getAwaitingMyReview(orgId).length : 0;
+    const today = PersonalPlanner.getPlan(Utils.dayStr());
+    const todayOpen = today.blocks.filter(b => !b.done).length;
+
+    $('sidebarNav').innerHTML = `
+      ${invitations ? `<a class="invite-banner" href="${Router.href('account')}" data-nav="account">📨 ${invitations} invitation${invitations === 1 ? '' : 's'} waiting <span>Review →</span></a>` : ''}
+      <div class="sidebar-section">
+        <div class="sidebar-section-title">My space <span class="private-tag">🔒 Private</span></div>
+        ${navItem('today', '☀', 'Today', { count: todayOpen })}
+        ${navItem('week', '🗓', 'This week')}
+        <div class="nav-subtitle"><span>Personal boards</span><button class="mini-add" data-new-project="personal" title="New personal board">+</button></div>
+        ${personal.map(projectItem).join('') || '<div class="nav-empty">No personal boards yet</div>'}
+      </div>
+      <div class="sidebar-section">
+        <div class="sidebar-section-title">Shared boards</div>
+        <div class="nav-subtitle"><span>With people you invited</span><button class="mini-add" data-new-project="shared" title="New shared board">+</button></div>
+        ${shared.map(projectItem).join('') || '<div class="nav-empty">Invite anyone by Vertex ID or link, no company needed.</div>'}
+      </div>
+      <div class="sidebar-section">
+        <div class="sidebar-section-title">Company</div>
+        ${org ? `
+          ${navItem('assigned', '📌', 'Assigned to me', { count: assignedOpen })}
+          ${lead ? navItem('review', '✅', 'Needs review', { count: toReview, countCls: toReview ? 'alert' : '' }) : ''}
+          <div class="nav-subtitle"><span>Projects</span>${PermissionGuard.canCreateProject('org', orgId) ? '<button class="mini-add" data-new-project="org" title="New company project">+</button>' : ''}</div>
+          ${orgProjects.map(projectItem).join('') || '<div class="nav-empty">No company projects yet</div>'}`
+        : `<div class="nav-empty">Work with a team: assign tasks, approve work, see workload.</div>
+          <div class="sidebar-cta"><button class="btn btn-primary btn-sm" data-org-action="create">Create company</button><button class="btn btn-ghost btn-sm" data-org-action="join">Join with code</button></div>`}
+      </div>
+      ${lead ? `
+      <div class="sidebar-section">
+        <div class="sidebar-section-title">Management</div>
+        ${navItem('team', '👥', 'Team & hierarchy')}
+        ${navItem('dashboard', '📊', 'Workload')}
+      </div>` : ''}`;
+
+    // Footer
+    const profile = AuthManager.getProfile();
+    $('userName').textContent = user.name;
+    $('userEmail').textContent = profile?.handle ? '@' + profile.handle : user.email;
+    $('accountLink').classList.toggle('active', currentView === 'account');
+    $('userAvatar').textContent = Utils.initials(user.name);
+    $('userAvatar').style.background = Utils.colorFor(user.userId);
+    $('userRole').textContent = org ? OrgManager.ROLE_LABELS[role] : 'Personal';
+    $('userRole').className = `role-badge role-${org ? role : 'personal'}`;
+
+    const demoWrap = $('demoSwitchWrap');
+    if (user.isDemo) {
+      const demoOrg = DataStore.find('orgs', o => o.isDemo)[0];
+      const people = demoOrg ? OrgManager.getMembers(demoOrg.id) : [];
+      $('demoSwitch').innerHTML = people.map(m => `<option value="${esc(m.userId)}" ${m.userId === user.userId ? 'selected' : ''}>${esc(OrgManager.userName(m.userId))} · ${esc(OrgManager.ROLE_LABELS[m.role])}</option>`).join('');
+      demoWrap.hidden = false;
+    } else {
+      demoWrap.hidden = true;
+    }
+  }
+
+  /* ── Workspace menu ── */
+  function showOrgMenu() {
+    closeMenus();
+    const user = AuthManager.getCurrentUser();
+    const memberships = OrgManager.membershipsOf(user.userId);
+    const active = user.activeOrgId;
+    const menu = document.createElement('div');
+    menu.className = 'popover-menu';
+    menu.innerHTML = `
+      <div class="menu-label">Workspaces</div>
+      <button data-switch-org="">🔒 Personal only ${!active ? '<span class="check">✓</span>' : ''}</button>
+      ${memberships.map(({ org, member }) => `<button data-switch-org="${esc(org.id)}"><span class="org-mini" style="background:${Utils.colorFor(org.id)}">${esc(Utils.initials(org.name))}</span>${esc(org.name)} <small>${esc(OrgManager.ROLE_LABELS[member.role])}</small>${org.id === active ? '<span class="check">✓</span>' : ''}</button>`).join('')}
+      <div class="menu-sep"></div>
+      <button data-org-action="create">＋ Create a company</button>
+      <button data-org-action="join">🔑 Join with invite code</button>
+      ${active && PermissionGuard.roleIn(active) !== 'owner' ? '<button class="danger" data-org-action="leave">Leave this company</button>' : ''}`;
+    const rect = $('orgSwitcher').getBoundingClientRect();
+    menu.style.top = `${rect.bottom + 6}px`;
+    menu.style.left = `${rect.left}px`;
+    menu.style.width = `${Math.max(rect.width, 240)}px`;
+    document.body.appendChild(menu);
+    menu.addEventListener('click', e => {
+      const sw = e.target.closest('[data-switch-org]');
+      const act = e.target.closest('[data-org-action]');
+      if (sw) { switchOrg(sw.dataset.switchOrg || null); closeMenus(); }
+      if (act) { closeMenus(); orgAction(act.dataset.orgAction); }
+    });
+    setTimeout(() => document.addEventListener('click', closeMenus, { once: true }), 0);
+  }
+
+  function closeMenus() { document.querySelectorAll('.popover-menu, .context-menu').forEach(m => m.remove()); }
+
+  function switchOrg(orgId) {
+    AuthManager.setActiveOrg(orgId);
+    const { view } = Router.parse();
+    if (view === 'board') {
+      const project = ProjectManager.getById(ProjectManager.getActive());
+      if (project && project.scope === 'org' && project.orgId !== orgId) {
+        const next = ProjectManager.getOrgProjects(orgId)[0] || ProjectManager.getPersonal()[0];
+        Router.go(next ? 'board' : 'today', next ? next.id : null);
+        return;
+      }
+    }
+    if (!orgId && ['assigned', 'review', 'team', 'dashboard'].includes(view)) { Router.go('today'); return; }
+    renderView();
+  }
+
+  async function orgAction(action, targetOrgId = null) {
+    const user = AuthManager.getCurrentUser();
+    if (action === 'create') {
+      const name = await ModalController.prompt({ title: 'Create a company', message: 'You become its owner. Invite people from Team & hierarchy afterwards.', placeholder: 'Company name', okLabel: 'Create', required: true, multiline: false });
+      if (name === null) return;
+      const org = OrgManager.createOrg(name, user.userId);
+      DemoSeeder.seedCompanyStarter(org.id, user.userId);
+      AuthManager.setActiveOrg(org.id);
+      NotificationManager.showToast('member', `${org.name} created. You are the owner.`);
+      Router.go('team');
+    }
+    if (action === 'join') {
+      const code = await ModalController.prompt({ title: 'Join with an invite code', message: 'Company codes start with VX-, board codes with PJ-. You can also paste the whole invite link.', placeholder: 'VX-XXXX-XXXX or PJ-XXXX-XXXX', okLabel: 'Join', required: true, multiline: false });
+      if (code === null) return;
+      const match = code.match(/(VX|PJ)-[A-Z0-9]{4}-[A-Z0-9]{4}/i);
+      const r = InviteManager.acceptCode(match ? match[0] : code);
+      if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
+      goToInviteTarget(r);
+    }
+    if (action === 'leave') {
+      const orgId = targetOrgId || user.activeOrgId;
+      const org = OrgManager.getOrg(orgId);
+      ModalController.showConfirm('Leave company', `Leave ${org?.name}? Your open tasks there go back to your manager. Your personal boards and plans stay with you.`, () => {
+        const r = OrgManager.leaveOrg(orgId);
+        if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
+        if (orgId === AuthManager.getActiveOrgId()) {
+          const next = OrgManager.membershipsOf(user.userId)[0];
+          AuthManager.setActiveOrg(next ? next.org.id : null);
+          Router.go('today');
+        } else renderView();
+      }, 'Leave');
+    }
+  }
+
+  function confirmDeleteProject(projectId) {
+    const project = ProjectManager.getById(projectId);
+    if (!PermissionGuard.canDeleteProject(project)) {
+      NotificationManager.showToast('info', 'Only the owner, or the manager who created it, can delete this project.');
+      return;
+    }
+    ModalController.showConfirm('Delete Project', `Delete "${project.name}"? All of its tasks will be removed.`, () => {
+      const r = ProjectManager.deleteProject(projectId);
+      if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
+      if (Router.parse().param === projectId) Router.go('today');
+    });
+  }
+
+  /* ── Card context menu (rendered on body so cards never clip it) ── */
+  function showCardMenu(e, taskId) {
+    e.stopPropagation();
+    closeMenus();
+    const task = TaskManager.getById(taskId);
+    if (!task) return;
+    const canPlan = task.status !== 'done' && (task.scope === 'personal' || PermissionGuard.isAssignee(task)) && !PersonalPlanner.isPlanned(taskId);
+    const menu = document.createElement('div');
+    menu.className = 'context-menu';
+    menu.innerHTML = `
+      <button data-menu="view">👁️ View details</button>
+      ${PermissionGuard.canEditTask(task) ? '<button data-menu="edit">✏️ Edit</button>' : ''}
+      ${canPlan ? '<button data-menu="plan">☀ Add to today</button>' : ''}
+      ${PermissionGuard.canEditTask(task) ? '<button class="danger" data-menu="delete">🗑️ Delete</button>' : ''}`;
+    document.body.appendChild(menu);
+    const rect = (e.target.closest('button') || e.target).getBoundingClientRect();
+    const width = menu.offsetWidth;
+    menu.style.top = `${Math.min(rect.bottom + 4, window.innerHeight - menu.offsetHeight - 8)}px`;
+    menu.style.left = `${Math.max(8, rect.right - width)}px`;
+    menu.addEventListener('click', ev => {
+      const btn = ev.target.closest('[data-menu]');
+      if (!btn) return;
+      closeMenus();
+      if (btn.dataset.menu === 'view') ModalController.openDetailModal(taskId);
+      if (btn.dataset.menu === 'edit') ModalController.openTaskModal(null, taskId);
+      if (btn.dataset.menu === 'plan') { const r = PersonalPlanner.addTaskToDay(taskId); if (!r.ok) NotificationManager.showToast('info', r.msg); }
+      if (btn.dataset.menu === 'delete') {
+        ModalController.showConfirm('Delete Task', `Delete "${task.title}"? This cannot be undone.`, () => {
+          const r = TaskManager.deleteTask(taskId);
+          if (!r.ok) NotificationManager.showToast('info', r.msg);
+        });
+      }
+    });
+    setTimeout(() => document.addEventListener('click', closeMenus, { once: true }), 0);
+  }
+
+  /** Opens a task from anywhere (notification, toast): switches workspace and board as needed. */
+  function openTask(taskId) {
+    const task = TaskManager.getById(taskId);
+    if (!task || !PermissionGuard.canViewTask(task)) {
+      NotificationManager.showToast('info', 'This task is no longer available.');
+      return;
+    }
+    if (task.scope === 'org' && task.orgId !== AuthManager.getActiveOrgId()) AuthManager.setActiveOrg(task.orgId);
+    Router.go('board', task.projectId);
+    ModalController.openDetailModal(taskId);
+  }
+
+  function toggleNotifPanel() {
+    const panel = $('notifPanel');
+    panel.classList.toggle('open');
+    if (panel.classList.contains('open')) {
+      NotificationManager.renderPanel();
+      NotificationManager.markAllRead();
+    }
+  }
+
   function checkResponsive() {
-    const toggle = document.getElementById('menuToggle');
-    toggle.style.display = window.innerWidth <= 768 ? 'flex' : 'none';
+    $('menuToggle').style.display = window.innerWidth <= 768 ? 'flex' : 'none';
   }
 
-  function escHtml(str) {
-    const d = document.createElement('div');
-    d.textContent = str;
-    return d.innerHTML;
-  }
-
-  return { init, renderSidebar, onProjectSwitch, showCardMenu, viewTask, editTask, confirmDeleteTask };
+  return { init, renderView, renderSidebar, showCardMenu, openTask, orgAction, withFocusPreserved, goToInviteTarget, renderStrength };
 })();
 
 /* ── Bootstrap ── */

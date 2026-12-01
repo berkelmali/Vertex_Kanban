@@ -1,100 +1,155 @@
 /* ═══════════════════════════════════════════
-   MODAL CONTROLLER — Multi-Assignee Tags + Validation
+   MODAL CONTROLLER — Task form, Member picker, Task detail,
+   Approval actions, Comments, Project form, Dialogs
    Vertex KANBAN System
    ═══════════════════════════════════════════ */
 
 const ModalController = (() => {
   let editingTaskId = null;
+  let modalProjectId = null;
   let selectedAssignees = [];
+  let detailTaskId = null;
+  let projectScope = 'personal';
+
+  const $ = id => document.getElementById(id);
+  const esc = Utils.esc;
+  const me = () => AuthManager.getCurrentUser()?.userId;
 
   function init() {
-    document.getElementById('taskModalClose').addEventListener('click', closeTaskModal);
-    document.getElementById('taskModalCancel').addEventListener('click', closeTaskModal);
-    document.getElementById('taskModalSave').addEventListener('click', saveTask);
-    document.getElementById('taskModal').addEventListener('click', e => { if (e.target.id === 'taskModal') closeTaskModal(); });
+    $('taskModalClose').addEventListener('click', closeTaskModal);
+    $('taskModalCancel').addEventListener('click', closeTaskModal);
+    $('taskModalSave').addEventListener('click', saveTask);
+    $('taskModal').addEventListener('click', e => { if (e.target.id === 'taskModal') closeTaskModal(); });
+    $('taskForm').addEventListener('submit', e => { e.preventDefault(); saveTask(); });
 
-    document.getElementById('projectModalClose').addEventListener('click', closeProjectModal);
-    document.getElementById('projectModalCancel').addEventListener('click', closeProjectModal);
-    document.getElementById('projectModalSave').addEventListener('click', saveProject);
-    document.getElementById('projectModal').addEventListener('click', e => { if (e.target.id === 'projectModal') closeProjectModal(); });
+    $('projectModalClose').addEventListener('click', closeProjectModal);
+    $('projectModalCancel').addEventListener('click', closeProjectModal);
+    $('projectModalSave').addEventListener('click', saveProject);
+    $('projectModal').addEventListener('click', e => { if (e.target.id === 'projectModal') closeProjectModal(); });
+    $('projectForm').addEventListener('submit', e => { e.preventDefault(); saveProject(); });
 
-    document.getElementById('detailClose').addEventListener('click', closeDetailModal);
-    document.getElementById('detailDone').addEventListener('click', closeDetailModal);
-    document.getElementById('taskDetailModal').addEventListener('click', e => { if (e.target.id === 'taskDetailModal') closeDetailModal(); });
+    $('detailClose').addEventListener('click', closeDetailModal);
+    $('taskDetailModal').addEventListener('click', e => { if (e.target.id === 'taskDetailModal') closeDetailModal(); });
 
-    document.getElementById('colorPicker').addEventListener('click', e => {
+    $('colorPicker').addEventListener('click', e => {
       const dot = e.target.closest('.color-dot');
       if (!dot) return;
-      document.querySelectorAll('.color-dot').forEach(d => { d.style.borderColor = 'transparent'; d.classList.remove('active'); });
-      dot.style.borderColor = '#fff'; dot.classList.add('active');
+      document.querySelectorAll('.color-dot').forEach(d => d.classList.remove('active'));
+      dot.classList.add('active');
     });
 
-    document.getElementById('confirmCancel').addEventListener('click', closeConfirm);
+    $('confirmCancel').addEventListener('click', closeConfirm);
+    $('promptCancel').addEventListener('click', () => closePrompt(null));
+    $('promptOk').addEventListener('click', submitPrompt);
+    $('promptInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || e.target.classList.contains('single-line'))) {
+        e.preventDefault();
+        submitPrompt();
+      }
+    });
 
-    // Multi-assignee tag input
-    initTagInput();
+    initMemberPicker();
 
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape') { closeTaskModal(); closeProjectModal(); closeDetailModal(); closeConfirm(); document.getElementById('notifPanel').classList.remove('open'); }
+      if (e.key !== 'Escape') return;
+      if ($('promptOverlay').classList.contains('active')) { closePrompt(null); return; }
+      if ($('confirmOverlay').classList.contains('active')) { closeConfirm(); return; }
+      closeTaskModal(); closeProjectModal(); closeDetailModal();
+      $('notifPanel').classList.remove('open');
+      document.querySelectorAll('.context-menu, .popover-menu').forEach(m => m.remove());
     });
   }
 
-  /* ── Multi-Assignee Tag Input ── */
-  function initTagInput() {
-    const input = document.getElementById('assigneeInput');
-    const wrap = document.getElementById('assigneeWrap');
-    const dropdown = document.getElementById('assigneeSuggestionsDropdown');
+  /* ── Member picker (hierarchy-filtered assignees) ── */
+  function pickerProject() { return ProjectManager.getById(modalProjectId); }
 
+  function pickerOptions() {
+    const project = pickerProject();
+    if (!project || project.scope === 'personal') return [];
+    const allowed = new Set(PermissionGuard.assignableForProject(project));
+    selectedAssignees.forEach(id => allowed.add(id)); // keep existing assignees visible when editing
+    const memberInfo = id => {
+      if (project.scope === 'org') {
+        const m = OrgManager.getMember(project.orgId, id);
+        return m && { role: OrgManager.ROLE_LABELS[m.role], jobTitle: m.jobTitle, department: m.department };
+      }
+      const r = ProjectManager.roleOf(project, id);
+      return r && { role: r === 'owner' ? 'Board owner' : ProjectManager.MEMBER_ROLES[r] };
+    };
+    return [...allowed]
+      .map(id => ({ id, name: OrgManager.userName(id), handle: OrgManager.getUser(id)?.handle, member: memberInfo(id) }))
+      .filter(o => o.member)
+      .sort((a, b) => (a.id === me() ? -1 : b.id === me() ? 1 : a.name.localeCompare(b.name)));
+  }
+
+  function initMemberPicker() {
+    const input = $('assigneeInput');
+    const wrap = $('assigneeWrap');
+    const dropdown = $('assigneeSuggestionsDropdown');
+
+    const open = () => renderPickerDropdown(input.value.trim().toLowerCase());
+    input.addEventListener('focus', open);
+    input.addEventListener('input', open);
     input.addEventListener('keydown', e => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        const val = input.value.trim();
-        if (val && !selectedAssignees.includes(val)) {
-          selectedAssignees.push(val);
-          renderTags();
-        }
-        input.value = '';
-        dropdown.classList.remove('open');
+        const first = dropdown.querySelector('.tag-suggestion-item');
+        if (first) addAssignee(first.dataset.userId);
       }
-      if (e.key === 'Backspace' && !input.value && selectedAssignees.length > 0) {
+      if (e.key === 'Backspace' && !input.value && selectedAssignees.length) {
         selectedAssignees.pop();
         renderTags();
       }
     });
-
-    input.addEventListener('input', () => {
-      const val = input.value.trim().toLowerCase();
-      if (!val) { dropdown.classList.remove('open'); return; }
-      const allAssignees = getAllKnownAssignees();
-      const filtered = allAssignees.filter(a => a.toLowerCase().includes(val) && !selectedAssignees.includes(a));
-      if (filtered.length === 0) { dropdown.classList.remove('open'); return; }
-      dropdown.innerHTML = filtered.map(a => `<div class="tag-suggestion-item">${escHtml(a)}</div>`).join('');
-      dropdown.classList.add('open');
-      dropdown.querySelectorAll('.tag-suggestion-item').forEach(item => {
-        item.addEventListener('click', () => {
-          if (!selectedAssignees.includes(item.textContent)) {
-            selectedAssignees.push(item.textContent);
-            renderTags();
-          }
-          input.value = '';
-          dropdown.classList.remove('open');
-          input.focus();
-        });
-      });
+    dropdown.addEventListener('mousedown', e => {
+      const item = e.target.closest('.tag-suggestion-item');
+      if (!item) return;
+      e.preventDefault();
+      addAssignee(item.dataset.userId);
     });
-
     wrap.addEventListener('click', () => input.focus());
-    document.addEventListener('click', e => { if (!wrap.contains(e.target) && !dropdown.contains(e.target)) dropdown.classList.remove('open'); });
+    document.addEventListener('click', e => {
+      if (!wrap.contains(e.target) && !dropdown.contains(e.target)) dropdown.classList.remove('open');
+    });
+  }
+
+  function renderPickerDropdown(query) {
+    const dropdown = $('assigneeSuggestionsDropdown');
+    const project = pickerProject();
+    const options = pickerOptions().filter(o => !selectedAssignees.includes(o.id) && (!query || o.name.toLowerCase().includes(query)));
+    if (!options.length) {
+      dropdown.innerHTML = '<div class="tag-suggestion-empty">No one else you can assign</div>';
+      dropdown.classList.add('open');
+      return;
+    }
+    dropdown.innerHTML = options.map(o => `
+      <div class="tag-suggestion-item" data-user-id="${esc(o.id)}">
+        ${Utils.avatar(o.id, o.name, 'task-avatar')}
+        <div class="suggestion-text">
+          <div>${esc(o.name)}${o.id === me() ? ' <span class="muted">(me)</span>' : ''}</div>
+          <small>${o.handle ? '@' + esc(o.handle) + ' · ' : ''}${esc(o.member.role)}${o.member.jobTitle ? ' · ' + esc(o.member.jobTitle) : ''}${o.member.department ? ' · ' + esc(o.member.department) : ''}</small>
+        </div>
+      </div>`).join('');
+    dropdown.classList.toggle('open', !!project);
+  }
+
+  function addAssignee(userId) {
+    if (!userId || selectedAssignees.includes(userId)) return;
+    selectedAssignees.push(userId);
+    $('assigneeInput').value = '';
+    renderTags();
+    renderPickerDropdown('');
   }
 
   function renderTags() {
-    const wrap = document.getElementById('assigneeWrap');
-    const input = document.getElementById('assigneeInput');
+    const wrap = $('assigneeWrap');
+    const input = $('assigneeInput');
     wrap.querySelectorAll('.assignee-tag').forEach(t => t.remove());
-    selectedAssignees.forEach((name, idx) => {
+    selectedAssignees.forEach((id, idx) => {
       const tag = document.createElement('span');
       tag.className = 'assignee-tag';
-      tag.innerHTML = `${escHtml(name)}<button type="button" data-idx="${idx}">×</button>`;
+      tag.style.background = Utils.colorFor(id);
+      tag.innerHTML = `${esc(OrgManager.userName(id))}<button type="button" aria-label="Remove">×</button>`;
       tag.querySelector('button').addEventListener('click', e => {
         e.stopPropagation();
         selectedAssignees.splice(idx, 1);
@@ -102,170 +157,371 @@ const ModalController = (() => {
       });
       wrap.insertBefore(tag, input);
     });
-    // Clear error if valid
-    if (selectedAssignees.length > 0) document.getElementById('assigneeError').classList.remove('show');
+    if (selectedAssignees.length) $('assigneeError').classList.remove('show');
   }
 
-  function getAllKnownAssignees() {
-    const allTasks = TaskManager.getAll();
-    const set = new Set();
-    allTasks.forEach(t => {
-      if (Array.isArray(t.assignees)) t.assignees.forEach(a => set.add(a));
-      else if (t.assignee) set.add(t.assignee);
-    });
-    return [...set].sort();
-  }
-
-  function updateAssigneeSuggestions() {
-    const filterSelect = document.getElementById('filterAssignee');
-    if (!filterSelect) return;
-    const assignees = getAllKnownAssignees();
-    const currentVal = filterSelect.value;
-    filterSelect.innerHTML = '<option value="">All Members</option>' +
-      assignees.map(a => `<option value="${a}"${a === currentVal ? ' selected' : ''}>${a}</option>`).join('');
-  }
-
-  /* ── Task Modal ── */
+  /* ── Task modal ── */
   function openTaskModal(status, taskId) {
-    editingTaskId = taskId || null;
-    const modal = document.getElementById('taskModal');
-    const title = document.getElementById('taskModalTitle');
-    const saveBtn = document.getElementById('taskModalSave');
+    const task = taskId ? TaskManager.getById(taskId) : null;
+    if (taskId && !task) return;
+    if (task && !PermissionGuard.canEditTask(task)) {
+      NotificationManager.showToast('info', 'Only the person who assigned this task can edit it.');
+      return;
+    }
+    const project = ProjectManager.getById(task ? task.projectId : ProjectManager.getActive());
+    if (!project) { NotificationManager.showToast('info', 'Select a board first.'); return; }
+    if (!task && !PermissionGuard.canCreateTaskIn(project)) { NotificationManager.showToast('info', 'You cannot add tasks to this board.'); return; }
 
-    // Reset errors
-    document.getElementById('dueDateError').classList.remove('show');
-    document.getElementById('assigneeError').classList.remove('show');
+    editingTaskId = taskId || null;
+    modalProjectId = project.id;
+    const isOrg = project.scope === 'org';
+    const team = project.scope !== 'personal';
+
+    $('dueDateError').classList.remove('show');
+    $('assigneeError').classList.remove('show');
     document.querySelectorAll('.form-input.invalid').forEach(el => el.classList.remove('invalid'));
 
-    if (taskId) {
-      const task = TaskManager.getById(taskId);
-      if (!task) return;
-      title.textContent = 'Edit Task';
-      saveBtn.textContent = 'Save Changes';
-      document.getElementById('taskTitle').value = task.title;
-      document.getElementById('taskDesc').value = task.description;
-      document.getElementById('taskPriority').value = task.priority;
-      document.getElementById('taskStatus').value = task.status;
-      document.getElementById('taskDue').value = task.dueDate;
-      document.getElementById('taskReminder').value = task.reminder || '';
-      document.getElementById('taskId').value = task.id;
-      // Load assignees
-      selectedAssignees = Array.isArray(task.assignees) ? [...task.assignees] : (task.assignee ? [task.assignee] : []);
+    $('taskStatus').innerHTML = TaskManager.statusesFor(project)
+      .map(s => `<option value="${s}">${TaskManager.STATUS_LABELS[s]}</option>`).join('');
+    $('taskModalProject').innerHTML = `<span class="project-dot" style="background:${esc(project.color)}"></span>${esc(project.name)} · ${isOrg ? 'Company project' : team ? 'Shared board' : 'Personal board 🔒'}`;
+    $('assigneeGroup').style.display = team ? '' : 'none';
+    $('approvalGroup').style.display = isOrg ? '' : 'none';
+
+    if (task) {
+      $('taskModalTitle').textContent = 'Edit Task';
+      $('taskModalSave').textContent = 'Save Changes';
+      $('taskTitle').value = task.title;
+      $('taskDesc').value = task.description || '';
+      $('taskPriority').value = task.priority;
+      $('taskStatus').value = task.status;
+      $('taskDue').value = task.dueDate || '';
+      $('taskReminder').value = task.reminder || '';
+      $('taskRequiresApproval').checked = !!task.requiresApproval;
+      selectedAssignees = [...(task.assigneeIds || [])];
     } else {
-      title.textContent = 'Create Task';
-      saveBtn.textContent = 'Create Task';
-      document.getElementById('taskForm').reset();
-      document.getElementById('taskStatus').value = status || 'todo';
-      document.getElementById('taskId').value = '';
-      selectedAssignees = [];
+      $('taskModalTitle').textContent = team ? 'Assign a Task' : 'Create Task';
+      $('taskModalSave').textContent = 'Create Task';
+      $('taskForm').reset();
+      $('taskPriority').value = 'medium';
+      $('taskStatus').value = TaskManager.statusesFor(project).includes(status) ? status : 'todo';
+      const lead = isOrg && PermissionGuard.isLead(project.orgId);
+      $('taskRequiresApproval').checked = lead;
+      selectedAssignees = (isOrg && !lead) || project.scope === 'shared' ? [me()] : [];
     }
 
+    if (project.scope === 'shared') $('assigneeHint').textContent = 'Anyone on this board can be assigned.';
+    if (isOrg) {
+      const role = PermissionGuard.roleIn(project.orgId);
+      $('assigneeHint').textContent = role === 'owner' ? 'As the owner you can assign anyone in the company.'
+        : role === 'manager' ? 'You can assign yourself and people on your team.'
+          : 'Employees can only assign tasks to themselves.';
+    }
     renderTags();
-    modal.classList.add('active');
-    setTimeout(() => document.getElementById('taskTitle').focus(), 200);
+    $('taskModal').classList.add('active');
+    setTimeout(() => $('taskTitle').focus(), 200);
   }
 
   function closeTaskModal() {
-    document.getElementById('taskModal').classList.remove('active');
+    $('taskModal').classList.remove('active');
+    $('assigneeSuggestionsDropdown').classList.remove('open');
     editingTaskId = null;
     selectedAssignees = [];
   }
 
+  function flagInvalid(el, errorId) {
+    el.classList.add('invalid');
+    if (errorId) $(errorId).classList.add('show');
+    setTimeout(() => el.classList.remove('invalid'), 1500);
+  }
+
   function saveTask() {
+    const project = pickerProject();
+    if (!project) return;
+    const isOrg = project.scope === 'org';
+    const team = project.scope !== 'personal';
+    const titleInput = $('taskTitle');
+    const dueInput = $('taskDue');
     let valid = true;
-    const titleInput = document.getElementById('taskTitle');
-    const dueInput = document.getElementById('taskDue');
-
-    if (!titleInput.value.trim()) { titleInput.classList.add('invalid'); valid = false; setTimeout(() => titleInput.classList.remove('invalid'), 1500); }
-    if (!dueInput.value) { dueInput.classList.add('invalid'); document.getElementById('dueDateError').classList.add('show'); valid = false; setTimeout(() => { dueInput.classList.remove('invalid'); }, 1500); }
-    if (selectedAssignees.length === 0) { document.getElementById('assigneeError').classList.add('show'); document.getElementById('assigneeWrap').style.borderColor = 'var(--priority-critical)'; valid = false; setTimeout(() => { document.getElementById('assigneeWrap').style.borderColor = ''; }, 1500); }
-
+    if (!titleInput.value.trim()) { flagInvalid(titleInput); valid = false; }
+    if (!dueInput.value) { flagInvalid(dueInput, 'dueDateError'); valid = false; }
+    if (team && !selectedAssignees.length) { flagInvalid($('assigneeWrap'), 'assigneeError'); valid = false; }
     if (!valid) return;
 
-    const projectId = ProjectManager.getActive();
-    if (!projectId) return;
-    const user = AuthManager.getCurrentUser();
-
     const data = {
-      projectId,
-      title: titleInput.value.trim(),
-      description: document.getElementById('taskDesc').value.trim(),
-      priority: document.getElementById('taskPriority').value,
-      status: document.getElementById('taskStatus').value,
-      assignees: [...selectedAssignees],
-      assignee: selectedAssignees[0] || '',
+      projectId: project.id,
+      title: titleInput.value,
+      description: $('taskDesc').value,
+      priority: $('taskPriority').value,
+      status: $('taskStatus').value,
       dueDate: dueInput.value,
-      reminder: document.getElementById('taskReminder').value,
-      createdBy: user ? user.name : 'Unknown'
+      reminder: $('taskReminder').value,
+      assigneeIds: team ? [...selectedAssignees] : [me()],
+      requiresApproval: isOrg && $('taskRequiresApproval').checked
     };
-
-    const taskId = document.getElementById('taskId').value;
-    if (taskId) { TaskManager.update(taskId, data); } else { TaskManager.create(data); }
-
+    const result = editingTaskId ? TaskManager.update(editingTaskId, data) : TaskManager.create(data);
+    if (!result.ok) { NotificationManager.showToast('info', result.msg); return; }
+    if (result.warning) NotificationManager.showToast('info', result.warning);
     closeTaskModal();
-    updateAssigneeSuggestions();
-    BoardRenderer.render();
   }
 
-  /* ── Task Detail Modal ── */
+  /* ── Task detail ── */
+  const ACTIVITY = {
+    comment: { icon: '💬', verb: 'commented' },
+    submit: { icon: '📤', verb: 'sent it for review' },
+    approve: { icon: '✅', verb: 'approved it' },
+    revision: { icon: '🔁', verb: 'requested a revision' },
+    request: { icon: '✋', verb: 'requested a change' }
+  };
+
   function openDetailModal(taskId) {
     const task = TaskManager.getById(taskId);
+    if (!task || !PermissionGuard.canViewTask(task)) {
+      NotificationManager.showToast('info', 'This task is no longer available.');
+      return;
+    }
+    detailTaskId = taskId;
+    renderDetail();
+    $('taskDetailModal').classList.add('active');
+  }
+
+  function isDetailOpen() { return $('taskDetailModal').classList.contains('active'); }
+
+  function refreshDetail() {
+    if (!isDetailOpen() || !detailTaskId) return;
+    const task = TaskManager.getById(detailTaskId);
+    if (!task || !PermissionGuard.canViewTask(task)) { closeDetailModal(); return; }
+    renderDetail();
+  }
+
+  function renderDetail() {
+    const task = TaskManager.getById(detailTaskId);
     if (!task) return;
-    const statusLabels = { todo: 'To Do', inprogress: 'In Progress', done: 'Done' };
-    const priorityLabels = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' };
+    const project = ProjectManager.getById(task.projectId);
+    const isOrg = task.scope === 'org';
+    const team = task.scope !== 'personal';
     const overdue = TaskManager.isOverdue(task);
-    const assignees = Array.isArray(task.assignees) ? task.assignees : (task.assignee ? [task.assignee] : []);
+    const people = ids => (ids || []).map(id => `<span class="person-chip">${Utils.avatar(id, OrgManager.userName(id))}${esc(OrgManager.userName(id))}</span>`).join('');
 
-    document.getElementById('detailTitle').textContent = task.title;
-    document.getElementById('detailBody').innerHTML = `
-      ${task.description ? `<div class="detail-row"><div class="detail-label">Description</div><div class="detail-value desc">${escHtml(task.description)}</div></div>` : ''}
-      <div class="detail-row"><div class="detail-label">Status</div><div class="detail-value"><span class="detail-status s-${task.status}">${statusLabels[task.status]}</span></div></div>
-      <div class="detail-row"><div class="detail-label">Priority</div><div class="detail-value"><span class="task-badge badge-${task.priority}">${priorityLabels[task.priority]}</span></div></div>
-      ${assignees.length ? `<div class="detail-row"><div class="detail-label">Assignees</div><div class="detail-value" style="display:flex;flex-wrap:wrap;gap:6px">${assignees.map(a => `<span class="assignee-tag" style="cursor:default">${escHtml(a)}</span>`).join('')}</div></div>` : ''}
-      ${task.dueDate ? `<div class="detail-row"><div class="detail-label">Due Date</div><div class="detail-value${overdue ? '" style="color:var(--priority-critical);font-weight:600' : ''}">${fmtDate(task.dueDate)}${overdue ? ' (Overdue!)' : ''}</div></div>` : ''}
-      ${task.reminder ? `<div class="detail-row"><div class="detail-label">Reminder</div><div class="detail-value">${fmtDateTime(task.reminder)}</div></div>` : ''}
-      <div class="detail-row"><div class="detail-label">Created</div><div class="detail-value" style="color:var(--text-muted);font-size:12px">By ${escHtml(task.createdBy)} · ${fmtDate(task.createdAt)}</div></div>`;
+    let approvalHtml = '';
+    if (isOrg) {
+      if (task.approvedBy) approvalHtml = `<span class="detail-status s-done">✓ Approved by ${esc(OrgManager.userName(task.approvedBy))}</span> <span class="muted">${Utils.fmtDate(task.approvedAt)}</span>`;
+      else if (task.requiresApproval) approvalHtml = `<span class="detail-status s-inreview">🔒 Required before Done</span>`;
+      else approvalHtml = '<span class="muted">Not required</span>';
+    }
 
-    document.getElementById('detailEdit').onclick = () => { closeDetailModal(); openTaskModal(null, taskId); };
-    document.getElementById('detailDelete').onclick = () => {
-      closeDetailModal();
-      showConfirm('Delete Task', `Delete "${task.title}"?`, () => { TaskManager.deleteTask(taskId); BoardRenderer.render(); App.renderSidebar(); });
-    };
-    document.getElementById('taskDetailModal').classList.add('active');
+    const activity = TaskManager.getComments(task.id);
+    const activityHtml = activity.length ? activity.map(c => {
+      const meta = ACTIVITY[c.kind] || ACTIVITY.comment;
+      return `
+        <div class="activity-item kind-${esc(c.kind)}">
+          ${Utils.avatar(c.userId, OrgManager.userName(c.userId))}
+          <div class="activity-body">
+            <div class="activity-head"><strong>${esc(OrgManager.userName(c.userId))}</strong> ${c.kind === 'comment' ? '' : `<span class="activity-verb">${meta.icon} ${meta.verb}</span>`}<span class="muted"> · ${Utils.timeAgo(c.createdAt)}</span></div>
+            ${c.text ? `<div class="activity-text">${esc(c.text)}</div>` : ''}
+          </div>
+        </div>`;
+    }).join('') : '<div class="muted activity-empty">No activity yet.</div>';
+
+    $('detailTitle').textContent = task.title;
+    $('detailBody').innerHTML = `
+      <div class="detail-project"><span class="project-dot" style="background:${esc(project?.color || '#999')}"></span>${esc(project?.name || 'Unknown project')} <span class="scope-badge ${esc(task.scope)}">${isOrg ? 'Company' : team ? 'Shared' : 'Personal 🔒'}</span></div>
+      ${task.description ? `<div class="detail-row"><div class="detail-label">Description</div><div class="detail-value desc">${esc(task.description)}</div></div>` : ''}
+      <div class="detail-row"><div class="detail-label">Status</div><div class="detail-value"><span class="detail-status s-${esc(task.status)}">${TaskManager.STATUS_LABELS[task.status]}</span>${task.revisionCount ? ` <span class="card-flag flag-revision">↻ Revision ${task.revisionCount}</span>` : ''}</div></div>
+      <div class="detail-row"><div class="detail-label">Priority</div><div class="detail-value"><span class="task-badge badge-${esc(task.priority)}">${TaskManager.PRIORITY_LABELS[task.priority]}</span></div></div>
+      ${team ? `<div class="detail-row"><div class="detail-label">Assignees</div><div class="detail-value people">${people(task.assigneeIds)}</div></div>
+      <div class="detail-row"><div class="detail-label">Assigned by</div><div class="detail-value people">${people([task.assignedBy])}</div></div>` : ''}
+      ${isOrg ? `<div class="detail-row"><div class="detail-label">Approval</div><div class="detail-value">${approvalHtml}</div></div>` : ''}
+      ${task.labels && task.labels.length ? `<div class="detail-row"><div class="detail-label">Labels</div><div class="detail-value">${task.labels.map(l => `<span class="card-flag">${esc(l)}</span>`).join(' ')}</div></div>` : ''}
+      ${task.dueDate ? `<div class="detail-row"><div class="detail-label">Due Date</div><div class="detail-value${overdue ? ' overdue-text' : ''}">${Utils.fmtDate(task.dueDate)}${overdue ? ' (Overdue!)' : ''}</div></div>` : ''}
+      ${task.reminder ? `<div class="detail-row"><div class="detail-label">Reminder</div><div class="detail-value">${Utils.fmtDateTime(task.reminder)}</div></div>` : ''}
+      ${PersonalPlanner.isPlanned(task.id) ? `<div class="detail-row"><div class="detail-label">My plan</div><div class="detail-value">☀ ${esc(PersonalPlanner.describePlacement(task.id))} <span class="muted">(only you see this)</span></div></div>` : ''}
+      <div class="detail-row"><div class="detail-label">Created</div><div class="detail-value muted small">By ${esc(OrgManager.userName(task.createdBy))} · ${Utils.fmtDate(task.createdAt)}</div></div>
+      <div class="activity">
+        <div class="activity-title">Activity & comments</div>
+        <div class="activity-list">${activityHtml}</div>
+        ${PermissionGuard.canComment(task) ? `
+        <div class="activity-composer">
+          <textarea class="form-input" id="commentInput" rows="2" placeholder="${team ? 'Add a progress note or comment…' : 'Add a note…'}"></textarea>
+          <button class="btn btn-primary btn-sm" id="commentPost">Post</button>
+        </div>` : ''}
+      </div>`;
+
+    const post = $('commentPost');
+    if (post) {
+      post.addEventListener('click', () => {
+        const input = $('commentInput');
+        const r = TaskManager.addComment(task.id, input.value);
+        if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
+        input.value = '';
+        input.blur();
+        renderDetail();
+      });
+    }
+    renderDetailActions(task);
   }
 
-  function closeDetailModal() { document.getElementById('taskDetailModal').classList.remove('active'); }
-  function fmtDate(s) { const d = new Date(s); const m = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']; return `${m[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`; }
-  function fmtDateTime(s) { const d = new Date(s); return `${fmtDate(s)} at ${d.getHours().toString().padStart(2,'0')}:${d.getMinutes().toString().padStart(2,'0')}`; }
-  function escHtml(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+  function renderDetailActions(task) {
+    const footer = $('detailFooter');
+    const isOrg = task.scope === 'org';
+    const canReview = PermissionGuard.canReview(task);
+    const buttons = [];
+    const add = (id, label, cls, handler) => buttons.push({ id, label, cls, handler });
 
-  /* ── Project Modal ── */
-  function openProjectModal() {
-    document.getElementById('projectForm').reset();
-    document.querySelectorAll('.color-dot').forEach((d, i) => { d.style.borderColor = i === 0 ? '#fff' : 'transparent'; if (i === 0) d.classList.add('active'); else d.classList.remove('active'); });
-    document.getElementById('projectModal').classList.add('active');
-    setTimeout(() => document.getElementById('projectName').focus(), 200);
+    if (PermissionGuard.canEditTask(task)) {
+      add('delete', '🗑️ Delete', 'btn-danger btn-sm push-left', () => {
+        showConfirm('Delete Task', `Delete "${task.title}"? This cannot be undone.`, () => {
+          const r = TaskManager.deleteTask(task.id);
+          if (!r.ok) NotificationManager.showToast('info', r.msg);
+          closeDetailModal();
+        });
+      });
+      add('edit', '✏️ Edit', 'btn-ghost', () => { closeDetailModal(); openTaskModal(null, task.id); });
+    }
+    if (PermissionGuard.canRequestChange(task)) {
+      add('request', '✋ Request change', 'btn-ghost', async () => {
+        const note = await prompt({ title: 'Request a change', message: 'Ask the person who assigned this task to change the due date, priority or scope.', placeholder: 'e.g. Could we move the deadline to Friday? The API is not ready yet.', okLabel: 'Send request', required: true });
+        if (note === null) return;
+        const r = TaskManager.requestChange(task.id, note);
+        if (!r.ok) NotificationManager.showToast('info', r.msg);
+        renderDetail();
+      });
+    }
+    if ((task.scope === 'personal' || PermissionGuard.isAssignee(task)) && task.status !== 'done' && !PersonalPlanner.isPlanned(task.id)) {
+      add('plan', '☀ Add to today', 'btn-ghost', () => {
+        const r = PersonalPlanner.addTaskToDay(task.id);
+        if (!r.ok) NotificationManager.showToast('info', r.msg);
+        renderDetail();
+      });
+    }
+    if (task.status === 'todo' && PermissionGuard.canMoveTask(task, 'inprogress')) {
+      add('start', '▶ Start', 'btn-ghost', () => runMove(task.id, 'inprogress'));
+    }
+    if (isOrg && PermissionGuard.canSubmitForReview(task) && !canReview && task.status !== 'todo') {
+      add('submit', '📤 Send for review', 'btn-primary', async () => {
+        const note = await prompt({ title: 'Send for review', message: 'Add a short note for your reviewer (optional).', placeholder: 'What did you finish? Anything to check?', okLabel: 'Send for review' });
+        if (note === null) return;
+        const r = TaskManager.submitForReview(task.id, note);
+        if (!r.ok) NotificationManager.showToast('info', r.msg);
+      });
+    }
+    if (task.status === 'inreview' && canReview) {
+      add('revise', '🔁 Request revision', 'btn-ghost', async () => {
+        const note = await prompt({ title: 'Request a revision', message: 'Tell the assignee what needs to change. The task moves back to In Progress.', placeholder: 'e.g. The mobile layout breaks below 380px.', okLabel: 'Request revision', required: true });
+        if (note === null) return;
+        const r = TaskManager.requestRevision(task.id, note);
+        if (!r.ok) NotificationManager.showToast('info', r.msg);
+      });
+      add('approve', '✅ Approve', 'btn-primary', () => {
+        const r = TaskManager.approve(task.id, '');
+        if (!r.ok) NotificationManager.showToast('info', r.msg);
+      });
+    } else if (task.status !== 'done' && task.status !== 'todo' && PermissionGuard.canMoveTask(task, 'done') && !(isOrg && task.requiresApproval && !canReview)) {
+      add('complete', '🏁 Complete', 'btn-primary', () => runMove(task.id, 'done'));
+    }
+    add('close', 'Close', buttons.some(b => b.cls.includes('btn-primary')) ? 'btn-ghost' : 'btn-primary', closeDetailModal);
+
+    footer.innerHTML = buttons.map(b => `<button class="btn ${b.cls}" data-detail-action="${b.id}">${b.label}</button>`).join('');
+    buttons.forEach(b => footer.querySelector(`[data-detail-action="${b.id}"]`).addEventListener('click', b.handler));
   }
-  function closeProjectModal() { document.getElementById('projectModal').classList.remove('active'); }
+
+  function runMove(taskId, status) {
+    const r = TaskManager.moveTask(taskId, status);
+    if (!r.ok) NotificationManager.showToast('info', r.msg);
+  }
+
+  function closeDetailModal() {
+    $('taskDetailModal').classList.remove('active');
+    detailTaskId = null;
+  }
+
+  /* ── Project modal ── */
+  function openProjectModal(scope = 'personal') {
+    const orgId = AuthManager.getActiveOrgId();
+    if (scope === 'org' && !PermissionGuard.canCreateProject('org', orgId)) {
+      NotificationManager.showToast('info', 'Only owners and managers can create company projects.');
+      return;
+    }
+    projectScope = scope;
+    $('projectForm').reset();
+    $('projectModalTitle').textContent = { org: 'New Company Project', shared: 'New Shared Board' }[scope] || 'New Personal Board';
+    $('projectModalScope').textContent = {
+      org: `Visible to members of ${OrgManager.getOrg(orgId)?.name || 'your company'}. Each person sees the tasks their role allows.`,
+      shared: 'Invite people by Vertex ID or with a link once it is created. No company needed.'
+    }[scope] || 'Private: only you can see this board and its tasks.';
+    document.querySelectorAll('.color-dot').forEach((d, i) => d.classList.toggle('active', i === ({ org: 2, shared: 6 }[scope] || 0)));
+    $('projectModal').classList.add('active');
+    setTimeout(() => $('projectName').focus(), 200);
+  }
+
+  function closeProjectModal() { $('projectModal').classList.remove('active'); }
 
   function saveProject() {
-    const nameInput = document.getElementById('projectName');
-    if (!nameInput.value.trim()) { nameInput.classList.add('invalid'); setTimeout(() => nameInput.classList.remove('invalid'), 1500); return; }
-    const user = AuthManager.getCurrentUser();
-    const project = ProjectManager.create(nameInput.value.trim(), document.getElementById('projectDesc').value.trim(), document.querySelector('.color-dot.active')?.dataset.color || '#06b6d4', user.userId, user.name);
-    if (project) { ProjectManager.setActive(project.id); closeProjectModal(); App.renderSidebar(); App.onProjectSwitch(); }
+    const nameInput = $('projectName');
+    if (!nameInput.value.trim()) { flagInvalid(nameInput); return; }
+    const result = ProjectManager.create({
+      name: nameInput.value,
+      description: $('projectDesc').value,
+      color: document.querySelector('.color-dot.active')?.dataset.color || '#1a8a7d',
+      scope: projectScope,
+      orgId: projectScope === 'org' ? AuthManager.getActiveOrgId() : null
+    });
+    if (!result.ok) { NotificationManager.showToast('info', result.msg); return; }
+    closeProjectModal();
+    Router.go('board', result.project.id);
+    if (result.project.scope === 'shared') ShareDialog.open(result.project.id);
   }
 
   /* ── Confirm ── */
   let confirmCb = null;
-  function showConfirm(t, m, cb) {
-    document.getElementById('confirmTitle').textContent = t;
-    document.getElementById('confirmMsg').textContent = m;
+  /** tone: 'danger' (red button) or 'primary' (for positive actions such as accepting an invite). */
+  function showConfirm(title, message, cb, okLabel = 'Delete', tone = 'danger') {
+    $('confirmTitle').textContent = title;
+    $('confirmMsg').textContent = message;
+    $('confirmOk').textContent = okLabel;
+    $('confirmOk').className = `btn ${tone === 'primary' ? 'btn-primary' : 'btn-danger'}`;
     confirmCb = cb;
-    document.getElementById('confirmOverlay').classList.add('active');
-    document.getElementById('confirmOk').onclick = () => { if (confirmCb) confirmCb(); closeConfirm(); };
+    $('confirmOverlay').classList.add('active');
+    $('confirmOk').onclick = () => { const fn = confirmCb; closeConfirm(); if (fn) fn(); };
   }
-  function closeConfirm() { document.getElementById('confirmOverlay').classList.remove('active'); confirmCb = null; }
+  function closeConfirm() { $('confirmOverlay').classList.remove('active'); confirmCb = null; }
 
-  return { init, openTaskModal, closeTaskModal, openProjectModal, closeProjectModal, openDetailModal, closeDetailModal, showConfirm, updateAssigneeSuggestions };
+  /* ── Prompt (returns a Promise<string|null>) ── */
+  let promptResolve = null;
+  let promptRequired = false;
+
+  function prompt({ title, message = '', placeholder = '', okLabel = 'OK', required = false, value = '', multiline = true }) {
+    if (promptResolve) promptResolve(null);
+    $('promptTitle').textContent = title;
+    $('promptMsg').textContent = message;
+    $('promptMsg').style.display = message ? '' : 'none';
+    $('promptOk').textContent = okLabel;
+    const input = $('promptInput');
+    input.value = value;
+    input.placeholder = placeholder;
+    input.rows = multiline ? 3 : 1;
+    input.classList.toggle('single-line', !multiline);
+    $('promptError').classList.remove('show');
+    promptRequired = required;
+    $('promptOverlay').classList.add('active');
+    setTimeout(() => input.focus(), 150);
+    return new Promise(resolve => { promptResolve = resolve; });
+  }
+
+  function submitPrompt() {
+    const value = $('promptInput').value.trim();
+    if (promptRequired && !value) { $('promptError').classList.add('show'); flagInvalid($('promptInput')); return; }
+    closePrompt(value);
+  }
+
+  function closePrompt(value) {
+    $('promptOverlay').classList.remove('active');
+    const resolve = promptResolve;
+    promptResolve = null;
+    if (resolve) resolve(value);
+  }
+
+  return {
+    init, openTaskModal, closeTaskModal, openProjectModal, closeProjectModal, openDetailModal, closeDetailModal,
+    refreshDetail, isDetailOpen, showConfirm, prompt
+  };
 })();

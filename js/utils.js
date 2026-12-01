@@ -1,0 +1,153 @@
+/* ═══════════════════════════════════════════
+   UTILS — Shared helpers (escaping, dates, ids)
+   Vertex KANBAN System
+   ═══════════════════════════════════════════ */
+
+const Utils = (() => {
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const AVATAR_COLORS = ['#1a8a7d', '#e17055', '#0984e3', '#6c5ce7', '#d63384', '#b7791f', '#2f855a', '#c0392b'];
+
+  function uid() {
+    return crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
+  }
+
+  /** Escapes a value for safe insertion into HTML text or attribute context. */
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function pad(n) { return String(n).padStart(2, '0'); }
+
+  /** Local calendar day as YYYY-MM-DD (never UTC-shifted). */
+  function dayStr(date = new Date()) {
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  /** Parses YYYY-MM-DD as a local date (new Date('YYYY-MM-DD') would be UTC midnight). */
+  function parseDay(str) {
+    if (!str) return null;
+    const [y, m, d] = String(str).slice(0, 10).split('-').map(Number);
+    if (!y || !m || !d) return null;
+    return new Date(y, m - 1, d);
+  }
+
+  function addDays(str, n) {
+    const d = parseDay(str);
+    d.setDate(d.getDate() + n);
+    return dayStr(d);
+  }
+
+  /** Monday of the week containing the given day. */
+  function startOfWeek(str) {
+    const d = parseDay(str);
+    const offset = (d.getDay() + 6) % 7;
+    d.setDate(d.getDate() - offset);
+    return dayStr(d);
+  }
+
+  function toDate(value) {
+    if (!value) return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return parseDay(value);
+    const d = new Date(value);
+    return isNaN(d) ? null : d;
+  }
+
+  function fmtShort(value) {
+    const d = toDate(value);
+    return d ? `${MONTHS[d.getMonth()]} ${d.getDate()}` : '';
+  }
+
+  function fmtDate(value) {
+    const d = toDate(value);
+    return d ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}` : '';
+  }
+
+  function fmtDateTime(value) {
+    const d = toDate(value);
+    return d ? `${fmtDate(value)} at ${pad(d.getHours())}:${pad(d.getMinutes())}` : '';
+  }
+
+  function fmtDayLong(str) {
+    const d = parseDay(str);
+    return d ? `${DAYS_LONG[d.getDay()]}, ${MONTHS_LONG[d.getMonth()]} ${d.getDate()}` : '';
+  }
+
+  function dayName(str) {
+    const d = parseDay(str);
+    return d ? DAYS[d.getDay()] : '';
+  }
+
+  function hourLabel(h) { return `${pad(h)}:00`; }
+
+  function timeAgo(iso) {
+    const diff = (Date.now() - new Date(iso)) / 1000;
+    if (diff < 60) return 'Just now';
+    if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+    if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+    return Math.floor(diff / 86400) + 'd ago';
+  }
+
+  function initials(name) {
+    return String(name || '?').trim().split(/\s+/).map(w => w[0] || '').join('').toUpperCase().slice(0, 2) || '?';
+  }
+
+  /** A user's chosen avatar colour, else a stable colour derived from the id. */
+  function colorFor(id) {
+    try {
+      const user = typeof DataStore !== 'undefined' ? DataStore.get('users', id) : null;
+      if (user && user.avatarColor) return user.avatarColor;
+    } catch { /* store not ready yet */ }
+    let h = 0;
+    const s = String(id || '');
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return AVATAR_COLORS[Math.abs(h) % AVATAR_COLORS.length];
+  }
+
+  function avatar(userId, name, cls = 'task-avatar') {
+    return `<div class="${cls}" title="${esc(name)}" style="background:${colorFor(userId)}">${esc(initials(name))}</div>`;
+  }
+
+  function debounce(fn, ms) {
+    let t = null;
+    return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+  }
+
+  /** "Berk Elmalı" → "berk.elmali" (Turkish letters transliterated). */
+  function slugify(str) {
+    const map = { 'ç': 'c', 'ğ': 'g', 'ı': 'i', 'ö': 'o', 'ş': 's', 'ü': 'u' };
+    return String(str || '').toLocaleLowerCase('tr').replace(/[çğıöşü]/g, c => map[c])
+      .normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '').replace(/\.{2,}/g, '.');
+  }
+
+  /** Copies text; falls back to a hidden textarea where the Clipboard API is unavailable. */
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
+    } catch { /* fall through */ }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  /** Link that opens this app with an invite code, e.g. https://host/?invite=PJ-ABCD-EFGH */
+  function inviteLink(code) {
+    return `${location.href.split(/[?#]/)[0]}?invite=${encodeURIComponent(code)}`;
+  }
+
+  return {
+    uid, esc, pad, dayStr, parseDay, addDays, startOfWeek, fmtShort, fmtDate, fmtDateTime,
+    fmtDayLong, dayName, hourLabel, timeAgo, initials, colorFor, avatar, debounce, slugify, copyText, inviteLink,
+    AVATAR_COLORS
+  };
+})();

@@ -1,0 +1,489 @@
+/* ═══════════════════════════════════════════
+   PERSONAL PLANNER — Today (Top 3, Time blocks, To-dos, Notes)
+   and Week calendar
+   Vertex KANBAN System
+
+   Plans belong to one user and are never shown to anyone else,
+   bosses included. A block can link to a company task: the task's
+   status stays in sync with the company board, while the block,
+   its time and the notes stay private.
+   ═══════════════════════════════════════════ */
+
+const PersonalPlanner = (() => {
+  const FIRST_HOUR = 8;
+  const LAST_HOUR = 21; // last block starts 21:00, day ends 22:00
+  const esc = Utils.esc;
+  const $ = id => document.getElementById(id);
+  const me = () => AuthManager.getCurrentUser()?.userId;
+
+  let todayBound = false;
+  let weekBound = false;
+  let currentDate = Utils.dayStr();
+  let currentWeek = Utils.dayStr();
+
+  /* ── Plan storage ── */
+  function planId(date, userId = me()) { return `${userId}_${date}`; }
+
+  function emptyPlan(date) {
+    return { id: planId(date), userId: me(), date, top: [null, null, null], blocks: [], todos: [], notes: '' };
+  }
+
+  function getPlan(date) {
+    const stored = DataStore.get('plans', planId(date));
+    if (!stored || !PermissionGuard.canViewPlan(stored)) return emptyPlan(date);
+    return {
+      ...emptyPlan(date), ...stored,
+      top: [0, 1, 2].map(i => (stored.top || [])[i] || null),
+      blocks: [...(stored.blocks || [])],
+      todos: [...(stored.todos || [])]
+    };
+  }
+
+  function savePlan(plan) {
+    if (plan.userId !== me()) return;
+    DataStore.put('plans', { ...plan, updatedAt: new Date().toISOString() });
+  }
+
+  function myFuturePlans() {
+    const u = me();
+    const today = Utils.dayStr();
+    return DataStore.find('plans', p => p.userId === u && p.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  function isPlanned(taskId) {
+    return myFuturePlans().some(p => (p.blocks || []).some(b => b.taskId === taskId) || (p.top || []).some(t => t && t.taskId === taskId));
+  }
+
+  function describePlacement(taskId) {
+    const today = Utils.dayStr();
+    for (const p of myFuturePlans()) {
+      const when = p.date === today ? 'Today' : Utils.fmtDayLong(p.date);
+      const block = (p.blocks || []).find(b => b.taskId === taskId);
+      if (block) return `${when} at ${Utils.hourLabel(block.hour)}`;
+      if ((p.top || []).some(t => t && t.taskId === taskId)) return `${when} · Top 3 focus`;
+    }
+    return '';
+  }
+
+  function nextFreeHour(plan, date) {
+    const isToday = date === Utils.dayStr();
+    const start = isToday ? Math.min(LAST_HOUR, Math.max(FIRST_HOUR, new Date().getHours() + 1)) : FIRST_HOUR;
+    const taken = new Set(plan.blocks.map(b => b.hour));
+    for (let h = start; h <= LAST_HOUR; h++) if (!taken.has(h)) return h;
+    for (let h = FIRST_HOUR; h < start; h++) if (!taken.has(h)) return h;
+    return start;
+  }
+
+  function canPlanTask(task) {
+    if (!task || !PermissionGuard.canViewTask(task)) return false;
+    return task.scope === 'personal' ? task.createdBy === me() : PermissionGuard.isAssignee(task);
+  }
+
+  /** "Add to my plan" bridge from a board/assigned task into the private timeline. */
+  function addTaskToDay(taskId, date = Utils.dayStr(), hour = null) {
+    const task = TaskManager.getById(taskId);
+    if (!canPlanTask(task)) return { ok: false, msg: 'You can only plan tasks that are assigned to you' };
+    const plan = getPlan(date);
+    const existing = plan.blocks.find(b => b.taskId === taskId);
+    let placed;
+    if (existing) {
+      if (hour === null) return { ok: false, msg: `Already in your plan at ${Utils.hourLabel(existing.hour)}` };
+      existing.hour = hour;
+      placed = hour;
+    } else {
+      placed = hour === null ? nextFreeHour(plan, date) : hour;
+      plan.blocks.push({ id: Utils.uid(), hour: placed, title: task.title, taskId, done: false });
+    }
+    savePlan(plan);
+    const when = date === Utils.dayStr() ? 'today' : Utils.fmtShort(date);
+    NotificationManager.showToast('created', `"${task.title}" planned for ${when} at ${Utils.hourLabel(placed)}`);
+    return { ok: true, hour: placed };
+  }
+
+  /** Personal tasks you own; shared-board and active-company tasks assigned to you. */
+  function isMine(t, u, orgId) {
+    if (t.scope === 'personal') return t.createdBy === u;
+    if (!(t.assigneeIds || []).includes(u) || !PermissionGuard.canViewTask(t)) return false;
+    return t.scope === 'shared' || t.orgId === orgId;
+  }
+
+  function scopeLabel(t) { return t.scope === 'org' ? 'Company' : t.scope === 'shared' ? 'Shared' : 'Personal'; }
+
+  /** Tasks the user can pull into the plan: own personal tasks + team tasks assigned to them. */
+  function plannableTasks() {
+    const u = me();
+    const orgId = AuthManager.getActiveOrgId();
+    return TaskManager.getAll()
+      .filter(t => t.status !== 'done')
+      .filter(t => isMine(t, u, orgId))
+      .sort((a, b) => {
+        const ao = TaskManager.isOverdue(a) ? 0 : 1;
+        const bo = TaskManager.isOverdue(b) ? 0 : 1;
+        if (ao !== bo) return ao - bo;
+        return (a.dueDate || '9999').localeCompare(b.dueDate || '9999');
+      });
+  }
+
+  /* ═════════ TODAY VIEW ═════════ */
+  function renderToday(date) {
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) currentDate = date;
+    const el = $('viewToday');
+    if (!el) return;
+    bindToday();
+
+    const plan = getPlan(currentDate);
+    const today = Utils.dayStr();
+    const isToday = currentDate === today;
+    const nowHour = new Date().getHours();
+    const doneBlocks = plan.blocks.filter(b => b.done).length;
+
+    const focusHtml = plan.top.map((slot, i) => {
+      const task = slot && slot.taskId ? TaskManager.getById(slot.taskId) : null;
+      const filled = !!(slot && (slot.text || slot.taskId));
+      const label = task ? task.title : (slot ? slot.text : '');
+      return `
+        <div class="focus-slot${filled ? ' filled' : ''}${slot && slot.done ? ' done' : ''}" data-drop-focus="${i}">
+          <span class="focus-num">${i + 1}</span>
+          ${filled ? `<input type="checkbox" class="plan-check" data-plan-action="toggle-focus" data-index="${i}" ${slot.done ? 'checked' : ''} aria-label="Mark focus ${i + 1} done">` : ''}
+          ${slot && slot.taskId
+            ? `<button class="focus-linked" data-plan-action="open-task" data-task-id="${esc(slot.taskId)}">${esc(label || 'Deleted task')}${task ? ` <span class="detail-status s-${esc(task.status)}">${TaskManager.STATUS_LABELS[task.status]}</span>` : ''}</button>`
+            : `<input class="focus-input" data-focus-key="focus-${i}" data-focus-input="${i}" value="${esc(label)}" placeholder="${['What must get done today?', 'Second most important…', 'Third…'][i]}" maxlength="120">`}
+          ${filled ? `<button class="icon-btn" data-plan-action="clear-focus" data-index="${i}" title="Clear">×</button>` : ''}
+        </div>`;
+    }).join('');
+
+    const hoursHtml = [];
+    for (let h = FIRST_HOUR; h <= LAST_HOUR; h++) {
+      const blocks = plan.blocks.filter(b => b.hour === h);
+      const cls = isToday ? (h === nowHour ? ' is-now' : h < nowHour ? ' is-past' : '') : '';
+      hoursHtml.push(`
+        <div class="hour-row${cls}">
+          <div class="hour-label">${Utils.hourLabel(h)}</div>
+          <div class="hour-slot" data-drop-hour="${h}">
+            ${blocks.map(renderBlock).join('')}
+            <button class="hour-add" data-plan-action="add-block" data-hour="${h}">+ Add</button>
+          </div>
+        </div>`);
+    }
+
+    const tasks = plannableTasks();
+    const tasksHtml = tasks.length ? tasks.slice(0, 15).map(t => {
+      const project = ProjectManager.getById(t.projectId);
+      const planned = plan.blocks.some(b => b.taskId === t.id);
+      return `
+        <div class="plan-task ${esc(t.scope)}${planned ? ' planned' : ''}" draggable="true" data-task-id="${esc(t.id)}">
+          <span class="plan-task-dot" style="background:${esc(project?.color || '#999')}"></span>
+          <div class="plan-task-main">
+            <div class="plan-task-title">${esc(t.title)}</div>
+            <div class="plan-task-meta">
+              <span class="scope-tag ${esc(t.scope)}">${scopeLabel(t)}</span>
+              ${t.dueDate ? `<span class="${TaskManager.isOverdue(t) ? 'overdue-text' : ''}">Due ${Utils.fmtShort(t.dueDate)}</span>` : ''}
+              ${planned ? '<span>· planned</span>' : ''}
+            </div>
+          </div>
+          ${planned ? '' : `<button class="icon-btn" data-plan-action="quick-plan" data-task-id="${esc(t.id)}" title="Add at next free hour">+</button>`}
+        </div>`;
+    }).join('') : '<div class="muted small">Nothing open. Tasks assigned to you and your personal tasks show up here.</div>';
+
+    const todosHtml = plan.todos.map(t => `
+      <label class="todo-item${t.done ? ' done' : ''}">
+        <input type="checkbox" class="plan-check" data-plan-action="toggle-todo" data-id="${esc(t.id)}" ${t.done ? 'checked' : ''}>
+        <span>${esc(t.text)}</span>
+        <button class="icon-btn" data-plan-action="remove-todo" data-id="${esc(t.id)}" title="Remove">×</button>
+      </label>`).join('');
+
+    el.innerHTML = `
+      <div class="planner">
+        <div class="planner-head">
+          <div>
+            <div class="private-eyebrow">🔒 Private · only you can see this page</div>
+            <h2>${isToday ? 'Today · ' : ''}${esc(Utils.fmtDayLong(currentDate))}</h2>
+            <div class="muted small">${plan.blocks.length} time block${plan.blocks.length === 1 ? '' : 's'} planned · ${doneBlocks} done</div>
+          </div>
+          <div class="planner-nav">
+            <button class="btn btn-ghost btn-sm" data-plan-nav="${Utils.addDays(currentDate, -1)}" aria-label="Previous day">‹</button>
+            <button class="btn btn-ghost btn-sm" data-plan-nav="${today}" ${isToday ? 'disabled' : ''}>Today</button>
+            <button class="btn btn-ghost btn-sm" data-plan-nav="${Utils.addDays(currentDate, 1)}" aria-label="Next day">›</button>
+          </div>
+        </div>
+
+        <section class="focus3">
+          <div class="section-title">Top 3 focus <span class="muted small">Type, or drag a task here</span></div>
+          <div class="focus-grid">${focusHtml}</div>
+        </section>
+
+        <div class="planner-grid">
+          <section class="timeline">
+            <div class="section-title">Time blocks <span class="muted small">08:00 – 22:00 · drag tasks onto an hour</span></div>
+            <div class="hours">${hoursHtml.join('')}</div>
+          </section>
+          <aside class="planner-side">
+            <div class="side-card">
+              <div class="section-title">My open tasks <span class="muted small">${tasks.length}</span></div>
+              <div class="plan-task-list">${tasksHtml}</div>
+            </div>
+            <div class="side-card">
+              <div class="section-title">Private to-dos</div>
+              <div class="todo-list">${todosHtml}</div>
+              <input class="form-input todo-input" data-focus-key="todo-input" data-plan-todo-input placeholder="Add a to-do and press Enter" maxlength="160">
+            </div>
+            <div class="side-card">
+              <div class="section-title">Notes</div>
+              <textarea class="form-input plan-notes" data-focus-key="plan-notes" data-plan-notes rows="5" placeholder="Thoughts, blockers, wins…">${esc(plan.notes)}</textarea>
+            </div>
+          </aside>
+        </div>
+      </div>`;
+  }
+
+  function renderBlock(b) {
+    const task = b.taskId ? TaskManager.getById(b.taskId) : null;
+    const project = task ? ProjectManager.getById(task.projectId) : null;
+    const title = task ? task.title : b.title;
+    const linkCls = b.taskId ? (task ? ` linked-${task.scope}` : ' linked-missing') : '';
+    return `
+      <div class="plan-block${b.done ? ' done' : ''}${linkCls}" draggable="true" data-block-id="${esc(b.id)}">
+        <input type="checkbox" class="plan-check" data-plan-action="toggle-block" data-id="${esc(b.id)}" ${b.done ? 'checked' : ''} aria-label="Mark block done">
+        <div class="plan-block-main">
+          <div class="plan-block-title">${esc(title)}${b.taskId && !task ? ' <span class="muted">(task deleted)</span>' : ''}</div>
+          ${task ? `<div class="plan-block-meta"><span class="detail-status s-${esc(task.status)}">${TaskManager.STATUS_LABELS[task.status]}</span>${esc(project?.name || '')}</div>` : ''}
+        </div>
+        ${task ? `<button class="icon-btn" data-plan-action="open-task" data-task-id="${esc(task.id)}" title="Open task">↗</button>` : ''}
+        <button class="icon-btn" data-plan-action="remove-block" data-id="${esc(b.id)}" title="Remove">×</button>
+      </div>`;
+  }
+
+  function rerenderToday() {
+    App.withFocusPreserved($('viewToday'), () => renderToday());
+  }
+
+  function mutate(fn) {
+    const plan = getPlan(currentDate);
+    if (fn(plan) === false) return;
+    savePlan(plan);
+    rerenderToday();
+  }
+
+  function bindToday() {
+    if (todayBound) return;
+    const el = $('viewToday');
+    if (!el) return;
+    todayBound = true;
+
+    el.addEventListener('click', e => {
+      const nav = e.target.closest('[data-plan-nav]');
+      if (nav) { Router.go('today', nav.dataset.planNav); return; }
+      const btn = e.target.closest('[data-plan-action]');
+      if (!btn || btn.tagName === 'INPUT') return;
+      const action = btn.dataset.planAction;
+      if (action === 'open-task') { ModalController.openDetailModal(btn.dataset.taskId); return; }
+      if (action === 'quick-plan') { addTaskToDay(btn.dataset.taskId, currentDate); rerenderToday(); return; }
+      if (action === 'remove-block') { mutate(p => { p.blocks = p.blocks.filter(b => b.id !== btn.dataset.id); }); return; }
+      if (action === 'remove-todo') { e.preventDefault(); mutate(p => { p.todos = p.todos.filter(t => t.id !== btn.dataset.id); }); return; }
+      if (action === 'clear-focus') { mutate(p => { p.top[Number(btn.dataset.index)] = null; }); return; }
+      if (action === 'add-block') { openInlineAdd(btn); }
+    });
+
+    el.addEventListener('change', e => {
+      const t = e.target;
+      const action = t.dataset.planAction;
+      if (action === 'toggle-block') mutate(p => { const b = p.blocks.find(x => x.id === t.dataset.id); if (b) b.done = t.checked; });
+      if (action === 'toggle-todo') mutate(p => { const x = p.todos.find(y => y.id === t.dataset.id); if (x) x.done = t.checked; });
+      if (action === 'toggle-focus') mutate(p => { const s = p.top[Number(t.dataset.index)]; if (s) s.done = t.checked; });
+      if (t.dataset.focusInput !== undefined) {
+        const i = Number(t.dataset.focusInput);
+        mutate(p => {
+          const text = t.value.trim();
+          p.top[i] = text ? { text, taskId: null, done: p.top[i]?.done || false } : null;
+        });
+      }
+    });
+
+    el.addEventListener('keydown', e => {
+      const t = e.target;
+      if (t.dataset.planTodoInput !== undefined && e.key === 'Enter') {
+        e.preventDefault();
+        const text = t.value.trim();
+        if (!text) return;
+        mutate(p => { p.todos.push({ id: Utils.uid(), text, done: false }); });
+      }
+      if (t.dataset.focusInput !== undefined && e.key === 'Enter') { e.preventDefault(); t.blur(); }
+    });
+
+    const saveNotes = Utils.debounce(value => {
+      const plan = getPlan(currentDate);
+      plan.notes = value;
+      savePlan(plan);
+    }, 400);
+    el.addEventListener('input', e => { if (e.target.dataset.planNotes !== undefined) saveNotes(e.target.value); });
+
+    /* Drag & drop: tasks/blocks → hours or Top 3 */
+    el.addEventListener('dragstart', e => {
+      const task = e.target.closest?.('.plan-task');
+      const block = e.target.closest?.('.plan-block');
+      if (task) { e.dataTransfer.setData('application/x-vertex-task', task.dataset.taskId); e.dataTransfer.effectAllowed = 'copyMove'; }
+      else if (block) { e.dataTransfer.setData('application/x-vertex-block', block.dataset.blockId); e.dataTransfer.effectAllowed = 'move'; }
+      else return;
+      el.classList.add('is-dragging');
+    });
+    el.addEventListener('dragend', () => {
+      el.classList.remove('is-dragging');
+      el.querySelectorAll('.drop-target').forEach(x => x.classList.remove('drop-target'));
+    });
+    el.addEventListener('dragover', e => {
+      const zone = e.target.closest?.('[data-drop-hour], [data-drop-focus]');
+      const types = [...(e.dataTransfer?.types || [])];
+      if (!zone || !(types.includes('application/x-vertex-task') || types.includes('application/x-vertex-block'))) return;
+      e.preventDefault();
+      el.querySelectorAll('.drop-target').forEach(x => { if (x !== zone) x.classList.remove('drop-target'); });
+      zone.classList.add('drop-target');
+    });
+    el.addEventListener('dragleave', e => {
+      const zone = e.target.closest?.('[data-drop-hour], [data-drop-focus]');
+      if (zone && !zone.contains(e.relatedTarget)) zone.classList.remove('drop-target');
+    });
+    el.addEventListener('drop', e => {
+      const zone = e.target.closest?.('[data-drop-hour], [data-drop-focus]');
+      if (!zone) return;
+      e.preventDefault();
+      const taskId = e.dataTransfer.getData('application/x-vertex-task');
+      const blockId = e.dataTransfer.getData('application/x-vertex-block');
+      if (zone.dataset.dropHour !== undefined) {
+        const hour = Number(zone.dataset.dropHour);
+        if (taskId) {
+          const r = addTaskToDay(taskId, currentDate, hour);
+          if (!r.ok) NotificationManager.showToast('info', r.msg);
+          rerenderToday();
+        } else if (blockId) {
+          mutate(p => { const b = p.blocks.find(x => x.id === blockId); if (!b) return false; b.hour = hour; });
+        }
+      } else {
+        const i = Number(zone.dataset.dropFocus);
+        mutate(p => {
+          if (taskId) {
+            const task = TaskManager.getById(taskId);
+            if (!canPlanTask(task)) return false;
+            p.top[i] = { text: task.title, taskId, done: false };
+          } else if (blockId) {
+            const b = p.blocks.find(x => x.id === blockId);
+            if (!b) return false;
+            p.top[i] = { text: b.title, taskId: b.taskId || null, done: b.done };
+          }
+        });
+      }
+    });
+  }
+
+  function openInlineAdd(button) {
+    const hour = Number(button.dataset.hour);
+    const input = document.createElement('input');
+    input.className = 'form-input hour-inline-input';
+    input.placeholder = `What's at ${Utils.hourLabel(hour)}? Enter to add`;
+    input.maxLength = 120;
+    button.replaceWith(input);
+    input.focus();
+    let done = false;
+    const finish = save => {
+      if (done) return;
+      done = true;
+      const text = input.value.trim();
+      if (save && text) {
+        mutate(p => { p.blocks.push({ id: Utils.uid(), hour, title: text, taskId: null, done: false }); });
+      } else {
+        rerenderToday();
+      }
+    };
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      if (e.key === 'Escape') { e.stopPropagation(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+  }
+
+  /* ═════════ WEEK VIEW ═════════ */
+  function renderWeek(anchor) {
+    if (anchor && /^\d{4}-\d{2}-\d{2}$/.test(anchor)) currentWeek = anchor;
+    const el = $('viewWeek');
+    if (!el) return;
+    bindWeek();
+
+    const start = Utils.startOfWeek(currentWeek);
+    const today = Utils.dayStr();
+    const days = Array.from({ length: 7 }, (_, i) => Utils.addDays(start, i));
+    const end = days[6];
+    const u = me();
+    const orgId = AuthManager.getActiveOrgId();
+    const tasks = TaskManager.getAll().filter(t => t.status !== 'done' && t.dueDate && isMine(t, u, orgId));
+
+    // In the current week, unfinished overdue work rolls forward onto today instead of
+    // staying on (and being repeated from) the day it was due.
+    const rollToToday = today >= start && today <= end;
+    const cols = days.map(date => {
+      const plan = getPlan(date);
+      const blocks = [...plan.blocks].sort((a, b) => a.hour - b.hour);
+      let due = rollToToday && date < today ? [] : tasks.filter(t => t.dueDate === date);
+      if (date === today) due = [...tasks.filter(t => t.dueDate < today), ...due];
+      const companyDue = due.filter(t => t.scope === 'org').length;
+      const busy = companyDue >= 3 || (companyDue >= 1 && blocks.length >= 8);
+      const items = [
+        ...blocks.map(b => {
+          const task = b.taskId ? TaskManager.getById(b.taskId) : null;
+          return `<div class="wk-item wk-block${b.done ? ' done' : ''}${task ? ' ' + esc(task.scope) : ''}" ${task ? `data-week-task="${esc(task.id)}"` : ''}>
+            <span class="wk-time">${Utils.hourLabel(b.hour)}</span><span class="wk-title">${esc(task ? task.title : b.title)}</span></div>`;
+        }),
+        ...due.map(t => {
+          const overdue = TaskManager.isOverdue(t);
+          return `<div class="wk-item wk-task ${esc(t.scope)}${overdue ? ' overdue' : ''}" data-week-task="${esc(t.id)}">
+            <span class="wk-dot"></span><span class="wk-title">${esc(t.title)}</span>
+            <span class="wk-sub">${overdue ? `Overdue · was due ${Utils.fmtShort(t.dueDate)}` : `Due · ${esc(ProjectManager.getById(t.projectId)?.name || '')}`}</span></div>`;
+        })
+      ];
+      return `
+        <div class="week-day${date === today ? ' is-today' : ''}${date < today ? ' is-past' : ''}">
+          <button class="week-day-head" data-week-open="${date}" title="Open day planner">
+            <span>${Utils.dayName(date)}</span><strong>${Utils.parseDay(date).getDate()}</strong>
+            ${busy ? '<span class="busy-badge" title="Several company deadlines on a busy day">⚠ Busy</span>' : ''}
+          </button>
+          <div class="week-items">${items.join('') || '<div class="wk-empty">Free</div>'}</div>
+          <button class="wk-plan-btn" data-week-open="${date}">Plan day →</button>
+        </div>`;
+    }).join('');
+
+    el.innerHTML = `
+      <div class="planner week">
+        <div class="planner-head">
+          <div>
+            <div class="private-eyebrow">🔒 Private · only you can see this page</div>
+            <h2>Week of ${Utils.fmtShort(start)} – ${Utils.fmtShort(end)}, ${Utils.parseDay(end).getFullYear()}</h2>
+            <div class="week-legend">
+              <span><i class="lg personal"></i>Personal</span><span><i class="lg shared"></i>Shared board</span><span><i class="lg org"></i>Company deadline</span>
+              <span><i class="lg overdue"></i>Overdue</span><span><i class="lg block"></i>Time block</span>
+            </div>
+          </div>
+          <div class="planner-nav">
+            <button class="btn btn-ghost btn-sm" data-week-nav="${Utils.addDays(start, -7)}" aria-label="Previous week">‹</button>
+            <button class="btn btn-ghost btn-sm" data-week-nav="${today}" ${today >= start && today <= end ? 'disabled' : ''}>This week</button>
+            <button class="btn btn-ghost btn-sm" data-week-nav="${Utils.addDays(start, 7)}" aria-label="Next week">›</button>
+          </div>
+        </div>
+        <div class="week-grid">${cols}</div>
+      </div>`;
+  }
+
+  function bindWeek() {
+    if (weekBound) return;
+    const el = $('viewWeek');
+    if (!el) return;
+    weekBound = true;
+    el.addEventListener('click', e => {
+      const nav = e.target.closest('[data-week-nav]');
+      if (nav) { Router.go('week', nav.dataset.weekNav); return; }
+      const open = e.target.closest('[data-week-open]');
+      if (open) { Router.go('today', open.dataset.weekOpen); return; }
+      const task = e.target.closest('[data-week-task]');
+      if (task) ModalController.openDetailModal(task.dataset.weekTask);
+    });
+  }
+
+  return { getPlan, addTaskToDay, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
+})();
