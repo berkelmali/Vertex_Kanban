@@ -10,8 +10,17 @@
 </head>
 <body>
 
+  <!-- ═══════════ BOOT (cloud connection) ═══════════ -->
+  <div class="boot-overlay" id="bootOverlay" role="status" aria-live="polite">
+    <div class="boot-card">
+      <img src="logokanban.png" alt="" width="56" height="56">
+      <div class="boot-spinner" aria-hidden="true"></div>
+      <div id="bootText">Loading…</div>
+    </div>
+  </div>
+
   <!-- ═══════════ AUTH VIEW ═══════════ -->
-  <div class="auth-view active" id="authView">
+  <div class="auth-view" id="authView">
     <div class="auth-bg"></div>
     <div class="auth-container">
       <div class="auth-card">
@@ -29,7 +38,7 @@
         <form class="auth-form" id="loginForm">
           <div class="recent-accounts" id="recentAccounts" hidden></div>
           <div class="form-group">
-            <label for="loginEmail">Email or Vertex ID</label>
+            <label for="loginEmail" id="loginEmailLabel">Email or Vertex ID</label>
             <input type="text" class="form-input" id="loginEmail" placeholder="you@example.com or @your.id" required autocomplete="username" autocapitalize="off" spellcheck="false">
           </div>
           <div class="form-group">
@@ -40,6 +49,7 @@
             </div>
           </div>
           <div class="form-error" id="loginError"></div>
+          <label class="keep-signed-in" hidden><input type="checkbox" id="loginKeep" checked> Keep me signed in on this device</label>
           <button type="submit" class="btn btn-primary btn-block">Sign In</button>
         </form>
 
@@ -96,12 +106,14 @@
             <div class="field-hint" id="regInviteHint"></div>
           </div>
           <div class="form-error" id="regError"></div>
+          <label class="keep-signed-in" hidden><input type="checkbox" id="regKeep" checked> Keep me signed in on this device</label>
           <button type="submit" class="btn btn-primary btn-block">Create Account</button>
         </form>
 
         <div class="auth-divider"><span>or</span></div>
         <button class="btn btn-ghost btn-block" id="demoBtn" type="button">✨ Explore the demo company</button>
-        <p class="auth-footnote">The demo creates sample people on this device only. Switch between the owner, managers and employees from the sidebar.</p>
+        <p class="auth-footnote" id="authFootnote">The demo creates sample people on this device only. Switch between the owner, managers and employees from the sidebar.</p>
+        <button class="link-btn back-to-cloud" id="backToCloud" type="button" hidden>← Back to cloud sign-in</button>
       </div>
     </div>
   </div>
@@ -153,6 +165,7 @@
         </div>
       </div>
       <div class="sidebar-footer">
+        <div class="mode-row"><span class="mode-pill" id="modePill" hidden></span></div>
         <div class="demo-switch" id="demoSwitchWrap" hidden>
           <label for="demoSwitch">Demo · view as</label>
           <select id="demoSwitch"></select>
@@ -425,8 +438,11 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Scripts (order matters: each module only uses ones loaded before it at call time) -->
+  <script src="js/firebase-config.js"></script>
+  <script src="js/backend.js"></script>
   <script src="js/utils.js"></script>
   <script src="js/storage.js"></script>
+  <script src="js/cloud.js"></script>
   <script src="js/auth.js"></script>
   <script src="js/org.js"></script>
   <script src="js/invites.js"></script>

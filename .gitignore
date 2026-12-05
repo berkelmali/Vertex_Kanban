@@ -1,0 +1,5 @@
+# Firebase emulator / CLI logs
+*-debug.log
+ui-debug.log
+# Local tooling
+node_modules/

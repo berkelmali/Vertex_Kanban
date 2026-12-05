@@ -19,6 +19,8 @@ const AccountView = (() => {
     const companies = OrgManager.membershipsOf(user.id);
     const shared = ProjectManager.getShared(user.id);
     const color = Utils.colorFor(user.id);
+    const cloud = Backend.isCloud();
+    const email = cloud ? AuthManager.getCurrentUser().email : user.email;
 
     const inviteRows = invites.map(inv => {
       const d = InviteManager.describe(inv);
@@ -78,7 +80,7 @@ const AccountView = (() => {
                 <div class="input-prefix"><span>@</span><input class="form-input" id="accHandle" data-focus-key="acc-handle" value="${esc(user.handle)}" maxlength="21" autocapitalize="off" spellcheck="false"></div>
                 <div class="field-status" id="accHandleStatus"></div>
               </div>
-              <div class="form-group"><label for="accEmail">Email</label><input class="form-input" id="accEmail" data-focus-key="acc-email" type="email" value="${esc(user.email)}"></div>
+              <div class="form-group"><label for="accEmail">Email</label><input class="form-input" id="accEmail" data-focus-key="acc-email" type="email" value="${esc(email)}" ${cloud ? 'readonly' : ''}>${cloud ? '<div class="field-hint">Your sign-in email. Only you can see it.</div>' : ''}</div>
               <div class="form-group">
                 <label>Avatar colour</label>
                 <div class="color-picker" id="accColors">
@@ -145,13 +147,15 @@ const AccountView = (() => {
       return;
     }
     if (action === 'accept' || action === 'decline') {
-      r = InviteManager.respond(el.dataset.id, action === 'accept');
+      el.disabled = true;
+      r = await InviteManager.respond(el.dataset.id, action === 'accept');
+      el.disabled = false;
       if (r.ok && !r.declined) { App.goToInviteTarget(r); return; }
       if (r.ok) NotificationManager.showToast('info', 'Invitation declined');
     }
     if (action === 'join-code') {
       const code = $('accCode').value;
-      r = InviteManager.acceptCode(code);
+      r = await InviteManager.acceptCode(code);
       if (r.ok) { App.goToInviteTarget(r); return; }
     }
     if (action === 'open-org') { AuthManager.setActiveOrg(el.dataset.id); Router.go('assigned'); return; }
@@ -196,7 +200,7 @@ const AccountView = (() => {
     el.addEventListener('submit', async e => {
       e.preventDefault();
       if (e.target.id === 'profileForm') {
-        const r = AuthManager.updateProfile({ name: $('accName').value, handle: $('accHandle').value, email: $('accEmail').value, avatarColor: pickedColor || null });
+        const r = await AuthManager.updateProfile({ name: $('accName').value, handle: $('accHandle').value, email: $('accEmail').value, avatarColor: pickedColor || null });
         if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
         document.activeElement?.blur();
         NotificationManager.showToast('info', `Profile saved · @${r.user.handle}`);

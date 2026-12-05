@@ -805,6 +805,22 @@ body:not([data-view="board"]) .board-tools{display:none}
   .account-grid{grid-template-columns:1fr}
 }
 
+/* ═══════════════ CLOUD / LOCAL MODE ═══════════════ */
+.boot-overlay{position:fixed;inset:0;z-index:3000;display:none;align-items:center;justify-content:center;background:var(--bg-deep)}
+.boot-overlay.active{display:flex}
+.boot-card{display:flex;flex-direction:column;align-items:center;gap:14px;color:var(--text-secondary);font-size:14px;font-weight:600}
+.boot-card img{border-radius:12px;object-fit:contain}
+.boot-spinner{width:26px;height:26px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent-cyan);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.keep-signed-in{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-secondary);cursor:pointer}
+.keep-signed-in input{accent-color:var(--accent-cyan);width:15px;height:15px}
+.keep-signed-in[hidden]{display:none}
+.back-to-cloud{display:block;margin:8px auto 0;font-size:12.5px}
+.mode-row{display:flex;justify-content:flex-start;padding:0 4px 8px}
+.mode-pill{font-size:10.5px;font-weight:700;letter-spacing:.3px;padding:2px 9px;border-radius:999px;cursor:help}
+.mode-pill.cloud{background:rgba(26,138,125,0.22);color:#8fd3c7}
+.mode-pill.local{background:rgba(245,158,11,0.16);color:#f5c26b}
+
 /* ═══════════════ RESPONSIVE ═══════════════ */
 @media(max-width:1280px){
   .search-box{width:170px}

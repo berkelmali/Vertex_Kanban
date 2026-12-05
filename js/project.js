@@ -22,6 +22,15 @@ const ProjectManager = (() => {
 
   function byDate(a, b) { return a.createdAt.localeCompare(b.createdAt); }
 
+  /** members plus the id lists the cloud rules and queries use (memberIds, editorIds). */
+  function memberFields(members) {
+    return {
+      members,
+      memberIds: members.map(m => m.userId),
+      editorIds: members.filter(m => m.role === 'editor').map(m => m.userId)
+    };
+  }
+
   /* ── Membership (personal / shared boards) ── */
   function membersOf(project) {
     if (!project || project.scope === 'org') return [];
@@ -63,7 +72,7 @@ const ProjectManager = (() => {
       scope,
       orgId: scope === 'org' ? orgId : null,
       ownerId: user.userId,
-      members: [],
+      ...memberFields([]),
       name: name.trim().slice(0, 80),
       description: description.trim(),
       color,
@@ -79,7 +88,7 @@ const ProjectManager = (() => {
     if (project.scope === 'shared') return { ok: true, project };
     if (project.scope !== 'personal') return fail('Company projects are shared through the company');
     DataStore.find('tasks', t => t.projectId === projectId).forEach(t => DataStore.update('tasks', t.id, { scope: 'shared' }));
-    return { ok: true, project: DataStore.update('projects', projectId, { scope: 'shared', members: project.members || [] }) };
+    return { ok: true, project: DataStore.update('projects', projectId, { scope: 'shared', ...memberFields(project.members || []) }) };
   }
 
   /** Back to private, once nobody else has access. */
@@ -98,6 +107,7 @@ const ProjectManager = (() => {
    */
   function addMember(projectId, userId, role = 'editor', { viaInvite = false } = {}) {
     let project = getById(projectId);
+    if (project && project.scope === 'org') return fail('This board cannot be shared this way');
     if (!project || project.scope === 'org') return fail('This board cannot be shared this way');
     if (!viaInvite && !PermissionGuard.canManageProjectMembers(project)) return fail('Only the board owner can add people');
     if (!MEMBER_ROLES[role]) role = 'editor';
@@ -108,7 +118,7 @@ const ProjectManager = (() => {
     }
     project = DataStore.update('projects', projectId, {
       scope: 'shared',
-      members: [...(project.members || []), { userId, role, addedAt: now() }]
+      ...memberFields([...(project.members || []), { userId, role, addedAt: now() }])
     });
     NotificationManager.notify([project.ownerId], {
       type: 'member', projectId, link: Router.href('board', projectId),
@@ -121,18 +131,22 @@ const ProjectManager = (() => {
     const project = getById(projectId);
     if (!PermissionGuard.canManageProjectMembers(project)) return fail('Only the board owner can change roles');
     if (!MEMBER_ROLES[role]) return fail('Unknown role');
-    DataStore.update('projects', projectId, { members: (project.members || []).map(m => m.userId === userId ? { ...m, role } : m) });
+    DataStore.update('projects', projectId, memberFields((project.members || []).map(m => m.userId === userId ? { ...m, role } : m)));
     NotificationManager.notify([userId], { type: 'role', projectId, link: Router.href('board', projectId), text: `made you ${MEMBER_ROLES[role]} on "${project.name}"` });
     return { ok: true };
   }
 
-  /** Removes a member; open tasks only they were assigned to go back to the owner. Done tasks keep their history. */
+  /**
+   * Removes a member; open tasks only they were assigned to go back to the owner.
+   * Done tasks keep their history. Tasks are updated first: once someone has left
+   * they can no longer write to the board.
+   */
   function detach(project, userId) {
-    DataStore.update('projects', project.id, { members: (project.members || []).filter(m => m.userId !== userId) });
     DataStore.find('tasks', t => t.projectId === project.id && t.status !== 'done' && (t.assigneeIds || []).includes(userId)).forEach(t => {
       const rest = t.assigneeIds.filter(id => id !== userId);
       DataStore.update('tasks', t.id, { assigneeIds: rest.length ? rest : [project.ownerId] });
     });
+    DataStore.update('projects', project.id, memberFields((project.members || []).filter(m => m.userId !== userId)));
   }
 
   function removeMember(projectId, userId) {
@@ -181,6 +195,6 @@ const ProjectManager = (() => {
 
   return {
     MEMBER_ROLES, getAll, getById, getPersonal, getShared, getOrgProjects, getVisible, create, deleteProject,
-    getActive, setActive, membersOf, roleOf, makeShared, makePrivate, addMember, setMemberRole, removeMember, leave
+    getActive, setActive, membersOf, roleOf, makeShared, makePrivate, addMember, setMemberRole, removeMember, leave, memberFields
   };
 })();

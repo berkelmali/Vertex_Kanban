@@ -4,12 +4,16 @@
 
    Two kinds of invite, for companies (type 'org') and boards
    (type 'project'):
-   • Link invites carry a code (VX-… company, PJ-… board). Anyone
-     with the link can join until it expires or is revoked:
-     index.html?invite=PJ-ABCD-EFGH
+   • Link invites carry a code (VX-… company, PJ-… board) that is
+     also the document id. Anyone with the link can join until it
+     expires or is revoked: index.html?invite=PJ-ABCD-EFGH
    • Direct invitations are addressed to one person by Vertex ID
      (@username). They show up in that person's notifications and
      account page, where they accept or decline.
+
+   Invites carry the target's name, owner and inviter so people who
+   are not members yet (and cannot read the board or company in
+   cloud mode) still see what they are joining.
    ═══════════════════════════════════════════ */
 
 const InviteManager = (() => {
@@ -29,14 +33,23 @@ const InviteManager = (() => {
     return code;
   }
 
+  function normalizeCode(code) {
+    const m = String(code || '').toUpperCase().match(/(VX|PJ)-[A-Z0-9]{4}-[A-Z0-9]{4}/);
+    return m ? m[0] : String(code || '').trim().toUpperCase();
+  }
+
   function typeOf(inv) { return inv.type || 'org'; }
 
   function targetOf(inv) {
     return typeOf(inv) === 'project' ? ProjectManager.getById(inv.projectId) : OrgManager.getOrg(inv.orgId);
   }
 
+  function expiresAt(inv) { return inv.expiresAtMs || (inv.expiresAt ? new Date(inv.expiresAt).getTime() : Infinity); }
+
+  /** Not revoked or expired. In local mode the target must still exist; in cloud mode the server decides. */
   function isLive(inv) {
-    return !!inv && !inv.revoked && (!inv.expiresAt || new Date(inv.expiresAt) > new Date()) && !!targetOf(inv);
+    if (!inv || inv.revoked || expiresAt(inv) <= Date.now()) return false;
+    return !!targetOf(inv) || (DataStore.adapterName !== 'local' && !!inv.targetName);
   }
 
   function roleLabel(inv) {
@@ -47,21 +60,25 @@ const InviteManager = (() => {
   function describe(inv) {
     const target = targetOf(inv);
     const kind = typeOf(inv) === 'project' ? 'board' : 'company';
-    return {
-      kind,
-      name: target ? target.name : 'a deleted ' + kind,
-      role: roleLabel(inv),
-      inviter: OrgManager.userName(inv.createdBy),
-      text: `${OrgManager.userName(inv.createdBy)} invited you to the ${kind} "${target ? target.name : ''}" as ${roleLabel(inv)}`
-    };
+    const name = target ? target.name : inv.targetName || `a ${kind}`;
+    const inviter = OrgManager.getUser(inv.createdBy)?.name || inv.inviterName || 'Someone';
+    return { kind, name, role: roleLabel(inv), inviter, text: `${inviter} invited you to the ${kind} "${name}" as ${roleLabel(inv)}` };
   }
 
-  /** A live link invite by its code (company or board). */
+  /** A live link invite by its code (company or board), from what is loaded. */
   function findByCode(code) {
-    const normalized = String(code || '').trim().toUpperCase();
+    const normalized = normalizeCode(code);
     if (!normalized) return null;
-    const inv = DataStore.find('invites', i => i.code === normalized && !i.targetUserId)[0];
-    return isLive(inv) ? inv : null;
+    const inv = DataStore.get('invites', normalized) || DataStore.find('invites', i => i.code === normalized && !i.targetUserId)[0];
+    return inv && !inv.targetUserId && isLive(inv) ? inv : null;
+  }
+
+  /** Loads a link invite by code if needed (cloud mode reads it from the server). */
+  async function lookupCode(code) {
+    const normalized = normalizeCode(code);
+    if (!normalized) return null;
+    if (!findByCode(normalized)) await DataStore.fetch('invites', normalized);
+    return findByCode(normalized);
   }
 
   /** Whether a user already has what the invite would give them. */
@@ -71,21 +88,46 @@ const InviteManager = (() => {
       : !!OrgManager.getMember(inv.orgId, userId);
   }
 
-  function apply(inv, userId) {
+  /**
+   * Gives `userId` what the invite promises. In cloud mode this waits until the
+   * server has confirmed the membership (the joiner cannot read the target before).
+   */
+  async function apply(inv, userId) {
     if (typeOf(inv) === 'project') {
+      if (DataStore.supports('joinProject') && !ProjectManager.getById(inv.projectId)) {
+        const member = { userId, role: ProjectManager.MEMBER_ROLES[inv.role] ? inv.role : 'editor', addedAt: now() };
+        try {
+          await DataStore.remote('joinProject', { projectId: inv.projectId, member, inviteId: inv.id });
+        } catch (e) {
+          return fail(CloudBackend.messageFor(e));
+        }
+        const arrived = await DataStore.waitFor('projects', inv.projectId);
+        NotificationManager.notify([inv.ownerId || inv.createdBy], {
+          type: 'member', projectId: inv.projectId, link: Router.href('board', inv.projectId),
+          text: `joined your board "${inv.targetName || ''}" as ${roleLabel(inv)}`
+        });
+        const project = ProjectManager.getById(inv.projectId) || { id: inv.projectId, name: inv.targetName, scope: 'shared' };
+        return arrived ? { ok: true, kind: 'project', project } : fail('Joined, but the board is taking a while to load. Refresh in a moment.');
+      }
       const r = ProjectManager.addMember(inv.projectId, userId, inv.role, { viaInvite: true });
       return r.ok ? { ok: true, kind: 'project', project: r.project, already: !!r.already } : r;
     }
     const r = OrgManager.addMemberFromInvite(inv, userId);
-    return r.ok ? { ok: true, kind: 'org', org: r.org, projectId: inv.projectId || null, already: !!r.already } : r;
+    if (!r.ok) return r;
+    if (DataStore.adapterName !== 'local' && !r.already) {
+      const arrived = await DataStore.waitFor('orgs', inv.orgId);
+      if (!arrived) return fail('The server did not confirm the membership. The invite may have expired.');
+    }
+    return { ok: true, kind: 'org', org: OrgManager.getOrg(inv.orgId) || r.org, projectId: inv.projectId || null, already: !!r.already };
   }
 
   /** Accepts a link invite for `userId` (the signed-in user by default). */
-  function acceptCode(code, userId = me()) {
-    const inv = findByCode(code);
+  async function acceptCode(code, userId = me()) {
+    const inv = await lookupCode(code);
     if (!inv) return fail('This invite link is invalid, revoked or expired');
-    const result = apply(inv, userId);
-    if (result.ok && !result.already) DataStore.update('invites', inv.id, { uses: (inv.uses || 0) + 1 });
+    const already = alreadyIn(inv, userId);
+    const result = await apply(inv, userId);
+    if (result.ok && !already && !result.already) DataStore.update('invites', inv.id, { uses: (inv.uses || 0) + 1 });
     return result;
   }
 
@@ -95,11 +137,14 @@ const InviteManager = (() => {
     if (!PermissionGuard.canManageProjectMembers(project)) return fail('Only the board owner can create invite links');
     const shared = ProjectManager.makeShared(projectId);
     if (!shared.ok) return shared;
+    const code = genCode('PJ');
+    const expires = Date.now() + LINK_DAYS * 86400000;
     const invite = DataStore.insert('invites', {
-      type: 'project', projectId, orgId: null, code: genCode('PJ'), targetUserId: null,
+      id: code, type: 'project', projectId, orgId: null, code, targetUserId: null,
       role: ProjectManager.MEMBER_ROLES[role] ? role : 'editor',
+      targetName: project.name, inviterName: OrgManager.userName(me()), ownerId: project.ownerId,
       createdBy: me(), createdAt: now(),
-      expiresAt: new Date(Date.now() + LINK_DAYS * 86400000).toISOString(),
+      expiresAt: new Date(expires).toISOString(), expiresAtMs: expires,
       revoked: false, uses: 0
     });
     return { ok: true, invite };
@@ -120,7 +165,7 @@ const InviteManager = (() => {
   function revoke(inviteId) {
     const inv = DataStore.get('invites', inviteId);
     if (!canManage(inv) && inv?.createdBy !== me()) return fail('You cannot revoke this invite');
-    DataStore.update('invites', inviteId, { revoked: true, status: inv.targetUserId ? 'cancelled' : inv.status });
+    DataStore.update('invites', inviteId, inv.targetUserId ? { revoked: true, status: 'cancelled' } : { revoked: true });
     return { ok: true };
   }
 
@@ -144,7 +189,8 @@ const InviteManager = (() => {
       if (!shared.ok) return shared;
       invite = {
         type: 'project', projectId: project.id, orgId: null,
-        role: ProjectManager.MEMBER_ROLES[target.role] ? target.role : 'editor'
+        role: ProjectManager.MEMBER_ROLES[target.role] ? target.role : 'editor',
+        targetName: project.name, ownerId: project.ownerId
       };
     } else {
       const org = OrgManager.getOrg(target.orgId);
@@ -154,13 +200,16 @@ const InviteManager = (() => {
       invite = {
         type: 'org', orgId: org.id, projectId: target.projectId || null,
         role: ['manager', 'employee'].includes(target.role) ? target.role : 'employee',
-        managerId: OrgManager.getMember(org.id, target.managerId) ? target.managerId : org.ownerId
+        managerId: OrgManager.getMember(org.id, target.managerId) ? target.managerId : org.ownerId,
+        targetName: org.name, ownerId: org.ownerId
       };
     }
+    const expires = Date.now() + DIRECT_DAYS * 86400000;
     const saved = DataStore.insert('invites', {
       ...invite, code: null, targetUserId: user.id, status: 'pending',
+      inviterName: OrgManager.userName(me()),
       createdBy: me(), createdAt: now(),
-      expiresAt: new Date(Date.now() + DIRECT_DAYS * 86400000).toISOString(),
+      expiresAt: new Date(expires).toISOString(), expiresAtMs: expires,
       revoked: false, uses: 0
     });
     const d = describe(saved);
@@ -181,7 +230,7 @@ const InviteManager = (() => {
       (projectId ? i.projectId === projectId && typeOf(i) === 'project' : typeOf(i) === 'org' && i.orgId === orgId));
   }
 
-  function respond(inviteId, accept) {
+  async function respond(inviteId, accept) {
     const inv = DataStore.get('invites', inviteId);
     if (!inv || inv.targetUserId !== me() || inv.status !== 'pending') return fail('This invitation is no longer available');
     if (!isLive(inv)) return fail('This invitation has expired');
@@ -191,14 +240,14 @@ const InviteManager = (() => {
       NotificationManager.notify([inv.createdBy], { type: 'info', text: `declined your invitation to "${d.name}"` });
       return { ok: true, declined: true };
     }
-    const result = apply(inv, me());
+    const result = await apply(inv, me());
     if (!result.ok) return result;
     DataStore.update('invites', inviteId, { status: 'accepted', respondedAt: now() });
     return result;
   }
 
   return {
-    genCode, findByCode, describe, alreadyIn, acceptCode, createProjectLink, listLinks, revoke,
+    genCode, normalizeCode, findByCode, lookupCode, describe, alreadyIn, acceptCode, createProjectLink, listLinks, revoke,
     inviteByHandle, pendingFor, pendingForTarget, respond
   };
 })();

@@ -1,0 +1,13 @@
+{
+  "name": "vertex-kanban-rules-tests",
+  "private": true,
+  "type": "module",
+  "description": "Security rule tests for firestore.rules (run against the Firestore emulator).",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-vertex-rules \"node rules.test.mjs\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.4.0"
+  }
+}

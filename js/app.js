@@ -17,19 +17,110 @@ const App = (() => {
   /* ═════════ BOOT ═════════ */
   const PENDING_INVITE_KEY = 'vertex_pending_invite';
 
-  function init() {
-    DataStore.init(LocalAdapter);
-    AuthManager.ensureHandles();
+  const DEMO_AFTER_RELOAD = 'vertex_open_demo';
+  let authFlowActive = false;   // a login/sign-up handler will show the app itself
+  let connected = null;         // cloud: resolves once the signed-in user's data is loaded
+  let resolveConnected = null;
+
+  async function init() {
     captureInviteFromUrl();
     ModalController.init();
     bindAuth();
     bindShell();
     Router.init(renderView);
-    DataStore.subscribe(onStoreChange);
 
+    let mode = Backend.preferredMode();
+    if (mode === 'cloud') {
+      showBoot('Connecting to Vertex cloud…');
+      try {
+        await CloudBackend.start(Backend.firebaseSettings());
+      } catch (e) {
+        console.error('[cloud] Firebase could not start', e);
+        mode = 'local';
+        Backend.setActive('local', 'Could not reach Firebase, so this tab runs in local mode.');
+      }
+    }
+    if (mode === 'cloud') Backend.setActive('cloud');
+    DataStore.init(mode === 'cloud' ? CloudBackend.adapter : LocalAdapter);
+    DataStore.subscribe(onStoreChange);
+    applyModeUi();
+
+    if (mode === 'cloud') {
+      CloudBackend.adapter.onError(msg => NotificationManager.showToast('info', `Not saved: ${msg}`));
+      resetConnected();
+      const pending = sessionStorage.getItem(PENDING_INVITE_KEY);
+      if (pending) await InviteManager.lookupCode(pending);
+      CloudBackend.onAuth(handleAuthState);
+      return;
+    }
+
+    AuthManager.ensureHandles();
+    if (sessionStorage.getItem(DEMO_AFTER_RELOAD)) {
+      sessionStorage.removeItem(DEMO_AFTER_RELOAD);
+      await enterDemo();
+      return;
+    }
     const user = AuthManager.getCurrentUser();
     if (user) showAppView();
     else showAuthView();
+    if (Backend.fallbackReason) NotificationManager.showToast('info', Backend.fallbackReason);
+  }
+
+  function showBoot(text) {
+    $('bootText').textContent = text;
+    $('bootOverlay').classList.add('active');
+  }
+  function hideBoot() { $('bootOverlay').classList.remove('active'); }
+
+  function resetConnected() {
+    connected = new Promise(resolve => { resolveConnected = resolve; });
+  }
+
+  /** Cloud mode: Firebase reports who is signed in (on load, after login, sign-up and sign-out). */
+  async function handleAuthState(authUser) {
+    if (!authUser) {
+      AuthManager.clearCloudUser();
+      CloudBackend.adapter.disconnect();
+      resetConnected();
+      hideBoot();
+      if (!authFlowActive) showAuthView();
+      return;
+    }
+    if (!authFlowActive) showBoot('Loading your workspace…');
+    await AuthManager.whenRegistered();
+    if (CloudBackend.currentAuthUser()?.uid !== authUser.uid) return; // sign-up was rolled back
+    await CloudBackend.adapter.connect(authUser.uid);
+    await AuthManager.ensureCloudProfile(authUser);
+    await DataStore.waitFor('users', authUser.uid, 4000);
+    AuthManager.setCloudUser(authUser);
+    hideBoot();
+    resolveConnected();
+    if (!authFlowActive) showAppView();
+  }
+
+  /** Labels and controls that differ between local and cloud mode. */
+  function applyModeUi() {
+    const cloud = Backend.isCloud();
+    document.body.dataset.backend = cloud ? 'cloud' : 'local';
+    $('loginEmailLabel').textContent = cloud ? 'Email' : 'Email or Vertex ID';
+    $('loginEmail').placeholder = cloud ? 'you@example.com' : 'you@example.com or @your.id';
+    document.querySelectorAll('.keep-signed-in').forEach(el => { el.hidden = !cloud; });
+    $('demoBtn').textContent = cloud ? '✨ Try the demo company (on this device)' : '✨ Explore the demo company';
+    $('authFootnote').textContent = cloud
+      ? 'Your account and boards are stored in the cloud. The demo runs separately in this browser only.'
+      : 'The demo creates sample people on this device only. Switch between the owner, managers and employees from the sidebar.';
+    const pill = $('modePill');
+    pill.hidden = false;
+    if (cloud) {
+      pill.textContent = Backend.usesEmulator() ? '☁ Cloud · emulator' : '☁ Cloud';
+      pill.className = 'mode-pill cloud';
+      pill.title = 'Your data syncs through Firebase, across devices.';
+    } else {
+      pill.textContent = Backend.cloudAvailable() ? '💻 Local demo' : '💻 Local mode';
+      pill.className = 'mode-pill local';
+      pill.title = 'Data is stored only in this browser. Invites and shared boards work between accounts in this browser, not across devices.';
+    }
+    $('backToCloud').hidden = cloud || !Backend.cloudAvailable();
   }
 
   /* ═════════ INVITE LINKS ═════════ */
@@ -68,22 +159,23 @@ const App = (() => {
   }
 
   /** Signed-in user opened an invite link: ask before joining. */
-  function handlePendingInvite() {
-    const pending = pendingInvite();
-    if (!pending) return;
+  async function handlePendingInvite() {
+    const code = sessionStorage.getItem(PENDING_INVITE_KEY);
+    if (!code) return;
     clearPendingInvite();
     const user = AuthManager.getCurrentUser();
-    if (!pending.invite) {
-      NotificationManager.showToast('info', `The invite ${pending.code} is invalid, revoked or expired.`);
+    const invite = await InviteManager.lookupCode(code);
+    if (!invite) {
+      NotificationManager.showToast('info', `The invite ${code} is invalid, revoked or expired.`);
       return;
     }
-    if (InviteManager.alreadyIn(pending.invite, user.userId)) {
-      goToInviteTarget(InviteManager.acceptCode(pending.code));
+    if (InviteManager.alreadyIn(invite, user.userId)) {
+      goToInviteTarget(await InviteManager.acceptCode(code));
       return;
     }
-    const d = InviteManager.describe(pending.invite);
-    ModalController.showConfirm(`Join the ${d.kind} "${d.name}"?`, `${d.text}. You are signed in as ${user.name}.`, () => {
-      const r = InviteManager.acceptCode(pending.code);
+    const d = InviteManager.describe(invite);
+    ModalController.showConfirm(`Join the ${d.kind} "${d.name}"?`, `${d.text}. You are signed in as ${user.name}.`, async () => {
+      const r = await InviteManager.acceptCode(code);
       if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
       goToInviteTarget(r);
     }, 'Accept & join', 'primary');
@@ -98,6 +190,7 @@ const App = (() => {
     $('loginForm').addEventListener('submit', handleLogin);
     $('registerForm').addEventListener('submit', handleRegister);
     $('demoBtn').addEventListener('click', enterDemo);
+    $('backToCloud').addEventListener('click', () => { Backend.useCloudInThisTab(); location.reload(); });
     document.querySelectorAll('input[name="accountType"]').forEach(r => r.addEventListener('change', syncAccountType));
     $('regInviteCode').addEventListener('input', syncAccountType);
 
@@ -140,14 +233,29 @@ const App = (() => {
     });
   }
 
-  function showRegHandleStatus() {
+  let handleCheckSeq = 0;
+  const checkHandleSoon = Utils.debounce(async (v, seq) => {
+    const check = await AuthManager.checkHandle(v);
+    if (seq === handleCheckSeq) paintHandleStatus(check);
+  }, 300);
+
+  function paintHandleStatus(check) {
     const status = $('regHandleStatus');
-    const v = $('regHandle').value;
-    if (!v) { status.textContent = 'This is your unique name in Vertex; people use it to invite you.'; status.className = 'field-status'; return; }
-    const check = AuthManager.validateHandle(v);
     status.innerHTML = check.ok ? `✓ @${esc(check.handle)} is available`
       : `${esc(check.msg)}${check.suggestion ? ` — <button type="button" class="link-btn" data-use-handle="${esc(check.suggestion)}">use @${esc(check.suggestion)}</button>` : ''}`;
     status.className = `field-status ${check.ok ? 'ok' : 'bad'}`;
+  }
+
+  function showRegHandleStatus() {
+    const status = $('regHandleStatus');
+    const v = $('regHandle').value;
+    const seq = ++handleCheckSeq;
+    if (!v) { status.textContent = 'This is your unique name in Vertex; people use it to invite you.'; status.className = 'field-status'; return; }
+    const local = AuthManager.validateHandle(v);
+    if (!Backend.isCloud() || !local.ok) { paintHandleStatus(local); return; }
+    status.textContent = 'Checking…';
+    status.className = 'field-status';
+    checkHandleSoon(v, seq);
   }
 
   /** Fills a strength meter (shared by sign-up and the account page). */
@@ -218,6 +326,15 @@ const App = (() => {
     return document.querySelector('input[name="accountType"]:checked')?.value || 'personal';
   }
 
+  const codeLookups = new Set();
+
+  /** The future manager's name, when it is known before signing in. */
+  function reportsToName(invite) {
+    const known = OrgManager.getUser(invite.managerId);
+    if (known) return known.name;
+    return invite.managerId === invite.createdBy ? invite.inviterName : '';
+  }
+
   function syncAccountType() {
     const type = accountType();
     $('regOrgGroup').classList.toggle('hidden', type !== 'create');
@@ -225,11 +342,22 @@ const App = (() => {
     $('regOrgName').required = type === 'create';
     $('regInviteCode').required = type === 'join';
     const hint = $('regInviteHint');
-    const invite = type === 'join' ? InviteManager.findByCode($('regInviteCode').value) : null;
-    if (!invite) { hint.textContent = type === 'join' && $('regInviteCode').value.length >= 12 ? 'No active invite with this code.' : 'Company codes start with VX-, board codes with PJ-.'; return; }
+    const code = $('regInviteCode').value;
+    const invite = type === 'join' ? InviteManager.findByCode(code) : null;
+    if (!invite) {
+      const complete = /^(VX|PJ)-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code.trim().toUpperCase());
+      if (type === 'join' && complete && DataStore.adapterName !== 'local' && !codeLookups.has(code)) {
+        codeLookups.add(code);
+        hint.textContent = 'Checking the code…';
+        InviteManager.lookupCode(code).then(() => { if ($('regInviteCode').value === code) syncAccountType(); });
+        return;
+      }
+      hint.textContent = type === 'join' && code.length >= 12 ? 'No active invite with this code.' : 'Company codes start with VX-, board codes with PJ-.';
+      return;
+    }
     const d = InviteManager.describe(invite);
     hint.textContent = (invite.type || 'org') === 'org'
-      ? `You'll join ${d.name} as ${d.role}, reporting to ${OrgManager.userName(invite.managerId)}.`
+      ? `You'll join ${d.name} as ${d.role}${reportsToName(invite) ? `, reporting to ${reportsToName(invite)}` : ''}.`
       : `You'll join the board "${d.name}" as ${d.role}.`;
   }
 
@@ -242,9 +370,15 @@ const App = (() => {
   function handleLogin(e) {
     e.preventDefault();
     withBusy(e.target, async () => {
-      const result = await AuthManager.login($('loginEmail').value, $('loginPassword').value);
-      if (result.ok) showAppView(true);
-      else $('loginError').textContent = result.msg;
+      authFlowActive = true;
+      try {
+        const result = await AuthManager.login($('loginEmail').value, $('loginPassword').value, $('loginKeep').checked);
+        if (!result.ok) { $('loginError').textContent = result.msg; return; }
+        if (Backend.isCloud()) await connected;
+        showAppView(true);
+      } finally {
+        authFlowActive = false;
+      }
     });
   }
 
@@ -253,17 +387,27 @@ const App = (() => {
     withBusy(e.target, async () => {
       if ($('regPassword').value !== $('regPassword2').value) { $('regError').textContent = 'Passwords do not match'; return; }
       const mode = accountType();
-      const result = await AuthManager.register({
-        name: $('regName').value,
-        handle: $('regHandle').value,
-        email: $('regEmail').value,
-        password: $('regPassword').value,
-        mode,
-        orgName: $('regOrgName').value,
-        inviteCode: $('regInviteCode').value
-      });
-      if (!result.ok) { $('regError').textContent = result.msg; return; }
+      authFlowActive = true;
+      let result;
+      try {
+        result = await AuthManager.register({
+          name: $('regName').value,
+          handle: $('regHandle').value,
+          email: $('regEmail').value,
+          password: $('regPassword').value,
+          mode,
+          orgName: $('regOrgName').value,
+          inviteCode: $('regInviteCode').value,
+          keepSignedIn: $('regKeep').checked
+        });
+        if (!result.ok) { $('regError').textContent = result.msg; return; }
+        if (Backend.isCloud()) await connected;
+        Object.assign(result, await AuthManager.completeSignup({ mode, orgName: $('regOrgName').value, inviteCode: $('regInviteCode').value }));
+      } finally {
+        authFlowActive = false;
+      }
       if (mode === 'join') clearPendingInvite();
+      if (mode === 'join' && result.joined && !result.joined.ok) NotificationManager.showToast('info', result.joined.msg);
       // The sample board helps solo sign-ups; people joining a team start from what they were invited to.
       const starter = mode === 'personal' ? DemoSeeder.seedStarterBoard(result.user.id) : null;
       if (mode === 'create' && result.orgId) {
@@ -288,6 +432,12 @@ const App = (() => {
   }
 
   async function enterDemo() {
+    if (Backend.isCloud()) {
+      Backend.useLocalInThisTab();
+      sessionStorage.setItem(DEMO_AFTER_RELOAD, '1');
+      location.reload();
+      return;
+    }
     const btn = $('demoBtn');
     btn.disabled = true;
     try {
@@ -302,13 +452,13 @@ const App = (() => {
     }
   }
 
-  function handleLogout() {
-    AuthManager.logout();
+  async function handleLogout() {
     NotificationManager.stopReminderChecker();
     ModalController.closeDetailModal();
     ShareDialog.close();
     $('notifPanel').classList.remove('open');
-    showAuthView();
+    await AuthManager.logout();
+    if (!Backend.isCloud()) showAuthView(); // cloud: the sign-in listener shows the form
   }
 
   /* ═════════ VIEWS ═════════ */
@@ -446,7 +596,8 @@ const App = (() => {
     const user = AuthManager.getCurrentUser();
     if (!user || !$('appView').classList.contains('active')) return;
 
-    if (!DataStore.get('users', user.userId)) { handleLogout(); return; }
+    // Local mode: the account was deleted in another tab. (Cloud sign-out is reported by Firebase.)
+    if (!Backend.isCloud() && !DataStore.get('users', user.userId)) { handleLogout(); return; }
     if (user.activeOrgId && !OrgManager.getMember(user.activeOrgId, user.userId)) {
       const name = OrgManager.getOrg(user.activeOrgId)?.name || 'the company';
       const next = OrgManager.membershipsOf(user.userId)[0];
@@ -692,8 +843,7 @@ const App = (() => {
     if (action === 'join') {
       const code = await ModalController.prompt({ title: 'Join with an invite code', message: 'Company codes start with VX-, board codes with PJ-. You can also paste the whole invite link.', placeholder: 'VX-XXXX-XXXX or PJ-XXXX-XXXX', okLabel: 'Join', required: true, multiline: false });
       if (code === null) return;
-      const match = code.match(/(VX|PJ)-[A-Z0-9]{4}-[A-Z0-9]{4}/i);
-      const r = InviteManager.acceptCode(match ? match[0] : code);
+      const r = await InviteManager.acceptCode(code);
       if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
       goToInviteTarget(r);
     }

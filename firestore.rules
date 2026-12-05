@@ -1,0 +1,202 @@
+rules_version = '2';
+
+// ═══════════════════════════════════════════
+// Vertex KANBAN — Firestore security rules
+//
+// The browser app checks permissions to hide what you cannot do;
+// these rules are the real boundary. They enforce who can read
+// which documents and who may write them:
+//   • users/handles     public profile + unique Vertex ID
+//   • orgs/members      company membership (member id = orgId_userId)
+//   • invites           links (id = code) and invitations by Vertex ID
+//   • projects          personal / shared / company boards
+//   • projects/*/tasks  tasks; company tasks list who may see them
+//   • plans             private day plans, owner only
+//   • notifications     per recipient
+// Finer workflow rules (who may approve) are checked in the app.
+// ═══════════════════════════════════════════
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    // Paths need one $(…) per segment: a single interpolated 'a/b' would be one escaped segment.
+    function memberPath(orgId, userId) { return /databases/$(database)/documents/members/$(orgId + '_' + userId); }
+    function orgPath(orgId) { return /databases/$(database)/documents/orgs/$(orgId); }
+    function invitePath(inviteId) { return /databases/$(database)/documents/invites/$(inviteId); }
+    function projectPath(pid) { return /databases/$(database)/documents/projects/$(pid); }
+    function isMember(orgId) { return signedIn() && exists(memberPath(orgId, uid())); }
+    function orgRole(orgId) { return get(memberPath(orgId, uid())).data.role; }
+    function isLead(orgId) { return isMember(orgId) && orgRole(orgId) in ['owner', 'manager']; }
+    function isOrgOwner(orgId) { return signedIn() && get(orgPath(orgId)).data.ownerId == uid(); }
+    function changedOnly(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+
+    // Live invite that the signed-in user may use (by link, or addressed to them).
+    function usableInvite(inviteId) {
+      let inv = get(invitePath(inviteId)).data;
+      return inv.revoked == false
+        && inv.expiresAtMs > request.time.toMillis()
+        && (inv.targetUserId == null || inv.targetUserId == uid())
+        && (inv.targetUserId == null || inv.status == 'pending');
+    }
+
+    // ── Profiles & Vertex IDs ──
+    match /users/{userId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && uid() == userId
+        && request.resource.data.keys().hasOnly(['id', 'name', 'handle', 'avatarColor', 'lastOrgId', 'createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60;
+    }
+
+    match /handles/{handle} {
+      allow get: if true;                       // availability check on the sign-up form
+      allow create: if signedIn() && request.resource.data.uid == uid()
+        && handle.matches('^[a-z][a-z0-9._]{2,19}$');
+      allow delete: if signedIn() && resource.data.uid == uid();
+    }
+
+    // ── Companies ──
+    match /orgs/{orgId} {
+      allow read: if isMember(orgId);
+      allow create: if signedIn() && request.resource.data.ownerId == uid();
+      allow update: if signedIn() && resource.data.ownerId == uid()
+        && request.resource.data.ownerId == resource.data.ownerId;
+    }
+
+    match /members/{memberId} {
+      allow read: if signedIn() && (resource.data.userId == uid() || isMember(resource.data.orgId));
+      allow create: if signedIn()
+        && request.resource.data.userId == uid()
+        && memberId == request.resource.data.orgId + '_' + uid()
+        && (
+          // the founder's own membership, written right after the company
+          (request.resource.data.role == 'owner'
+            && getAfter(orgPath(request.resource.data.orgId)).data.ownerId == uid())
+          // joining through an invite for this company and role
+          || (request.resource.data.role in ['manager', 'employee']
+            && usableInvite(request.resource.data.inviteId)
+            && get(invitePath(request.resource.data.inviteId)).data.type == 'org'
+            && get(invitePath(request.resource.data.inviteId)).data.orgId == request.resource.data.orgId
+            && get(invitePath(request.resource.data.inviteId)).data.role == request.resource.data.role)
+        );
+      allow update: if isOrgOwner(resource.data.orgId)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.orgId == resource.data.orgId
+        && (resource.data.role == 'owner') == (request.resource.data.role == 'owner');
+      allow delete: if signedIn() && resource.data.role != 'owner'
+        && (isOrgOwner(resource.data.orgId) || resource.data.userId == uid());
+    }
+
+    // ── Invites ──
+    match /invites/{inviteId} {
+      allow get: if true;                       // link invites are looked up by their code
+      allow list: if signedIn() && (resource.data.targetUserId == uid() || resource.data.createdBy == uid());
+      allow create: if signedIn() && request.resource.data.createdBy == uid()
+        && request.resource.data.revoked == false
+        && (
+          (request.resource.data.type == 'project'
+            && get(projectPath(request.resource.data.projectId)).data.ownerId == uid())
+          || (request.resource.data.type == 'org' && isOrgOwner(request.resource.data.orgId))
+        );
+      allow update: if signedIn() && (
+        resource.data.createdBy == uid()
+        || (resource.data.targetUserId == uid() && changedOnly(['status', 'respondedAt']))
+        || (resource.data.targetUserId == null && changedOnly(['uses']) && request.resource.data.uses == resource.data.uses + 1)
+      );
+      allow delete: if signedIn() && resource.data.createdBy == uid();
+    }
+
+    // ── Boards ──
+    function boardOf(pid) { return get(projectPath(pid)).data; }
+    function seesBoard(p) {
+      return (p.scope != 'org' && (p.ownerId == uid() || uid() in p.get('memberIds', [])))
+        || (p.scope == 'org' && isMember(p.orgId));
+    }
+    function writesBoard(p) {
+      return (p.scope != 'org' && (p.ownerId == uid() || uid() in p.get('editorIds', [])))
+        || (p.scope == 'org' && isMember(p.orgId));
+    }
+    // Company tasks are visible to the people listed in visibleTo
+    // (assignees, assigner, the owner and managers above the assignees).
+    function seesTask(p, t) {
+      return (p.scope != 'org' && seesBoard(p))
+        || (p.scope == 'org' && isMember(p.orgId) && uid() in t.get('visibleTo', []));
+    }
+
+    match /projects/{pid} {
+      // Company boards are listed by orgId; the rule relies only on that field so the query can be proven.
+      allow read: if signedIn() && (
+        resource.data.ownerId == uid()
+        || uid() in resource.data.get('memberIds', [])
+        || (resource.data.get('orgId', null) is string && isMember(resource.data.orgId))
+      );
+      allow create: if signedIn() && request.resource.data.ownerId == uid()
+        && (request.resource.data.scope != 'org' || isLead(request.resource.data.orgId));
+      allow update: if signedIn() && (
+        resource.data.ownerId == uid()
+        || (resource.data.scope == 'org' && isOrgOwner(resource.data.orgId))
+        // join a shared board with an invite: add only yourself
+        || (changedOnly(['scope', 'members', 'memberIds', 'editorIds', 'joinInviteId'])
+          && request.resource.data.scope == 'shared'
+          && usableInvite(request.resource.data.joinInviteId)
+          && get(invitePath(request.resource.data.joinInviteId)).data.projectId == pid
+          && request.resource.data.memberIds.toSet().difference(resource.data.get('memberIds', []).toSet()) == [uid()].toSet()
+          && resource.data.get('memberIds', []).toSet().difference(request.resource.data.memberIds.toSet()).size() == 0)
+        // leave a shared board: remove only yourself
+        || (changedOnly(['members', 'memberIds', 'editorIds'])
+          && uid() in resource.data.get('memberIds', [])
+          && resource.data.memberIds.toSet().difference(request.resource.data.memberIds.toSet()) == [uid()].toSet()
+          && request.resource.data.memberIds.toSet().difference(resource.data.memberIds.toSet()).size() == 0)
+      );
+      allow delete: if signedIn() && (resource.data.ownerId == uid()
+        || (resource.data.scope == 'org' && isOrgOwner(resource.data.orgId)));
+
+      match /tasks/{tid} {
+        allow read: if signedIn() && seesTask(boardOf(pid), resource.data);
+        allow create: if signedIn() && writesBoard(boardOf(pid))
+          && request.resource.data.projectId == pid
+          && request.resource.data.createdBy == uid()
+          && (boardOf(pid).scope != 'org' || uid() in request.resource.data.visibleTo);
+        allow update: if signedIn() && seesTask(boardOf(pid), resource.data)
+          && request.resource.data.projectId == pid
+          && (writesBoard(boardOf(pid)) || uid() in resource.data.assigneeIds);
+        allow delete: if signedIn() && seesTask(boardOf(pid), resource.data)
+          && (resource.data.createdBy == uid()
+            || boardOf(pid).ownerId == uid()
+            || (boardOf(pid).scope == 'org' && isOrgOwner(boardOf(pid).orgId)));
+      }
+
+      match /comments/{cid} {
+        allow read: if signedIn() && seesTask(boardOf(pid), resource.data);
+        allow create: if signedIn() && seesTask(boardOf(pid), request.resource.data)
+          && request.resource.data.projectId == pid
+          && request.resource.data.userId == uid();
+        allow update: if signedIn() && seesTask(boardOf(pid), resource.data) && changedOnly(['visibleTo']);
+        // Comments are removed before their task (author, board owner, company owner or the task's creator).
+        allow delete: if signedIn() && seesTask(boardOf(pid), resource.data) && (
+          resource.data.userId == uid()
+          || boardOf(pid).ownerId == uid()
+          || (boardOf(pid).scope == 'org' && isOrgOwner(boardOf(pid).orgId))
+          || get(/databases/$(database)/documents/projects/$(pid)/tasks/$(resource.data.taskId)).data.createdBy == uid());
+      }
+    }
+
+    // ── Private planning ──
+    match /plans/{planId} {
+      allow read, delete: if signedIn() && resource.data.userId == uid();
+      allow create, update: if signedIn() && request.resource.data.userId == uid()
+        && planId == uid() + '_' + request.resource.data.date;
+    }
+
+    // ── Notifications ──
+    match /notifications/{nid} {
+      allow read, delete: if signedIn() && resource.data.recipientId == uid();
+      allow update: if signedIn() && resource.data.recipientId == uid() && changedOnly(['read']);
+      allow create: if signedIn() && (
+        request.resource.data.actorId == uid()
+        || (request.resource.data.recipientId == uid() && request.resource.data.actorId == null)
+      );
+    }
+  }
+}

@@ -67,7 +67,57 @@ const TaskManager = (() => {
   }
 
   function addActivity(taskId, kind, text = '') {
-    return DataStore.insert('comments', { taskId, userId: me(), kind, text: String(text || '').trim(), createdAt: now() });
+    const task = getById(taskId);
+    return DataStore.insert('comments', {
+      taskId,
+      projectId: task ? task.projectId : null,
+      // Company comments are visible to the same people as their task.
+      visibleTo: task && task.scope === 'org' ? [...(task.visibleTo || computeVisibleTo(task))] : [],
+      userId: me(),
+      kind,
+      text: String(text || '').trim(),
+      createdAt: now()
+    });
+  }
+
+  /* ── Who may see a company task ──
+     The assignees, whoever created / assigned it, the company owner and every
+     manager above an assignee. Stored on the task (visibleTo) so the cloud
+     security rules and queries can use it; recomputed when assignees or
+     reporting lines change. */
+  function computeVisibleTo(task) {
+    if (!task || task.scope !== 'org') return [];
+    const owner = OrgManager.getOrg(task.orgId)?.ownerId;
+    const ids = [task.createdBy, task.assignedBy, owner, ...(task.assigneeIds || [])];
+    (task.assigneeIds || []).forEach(a => ids.push(...OrgManager.managerChain(task.orgId, a)));
+    return [...new Set(ids.filter(Boolean))].sort();
+  }
+
+  function sameList(a, b) {
+    const x = [...(a || [])].sort();
+    const y = [...(b || [])].sort();
+    return x.length === y.length && x.every((v, i) => v === y[i]);
+  }
+
+  /** Writes a task's visibleTo (and its comments') when it changed. */
+  function syncVisibility(task) {
+    if (!task || task.scope !== 'org') return;
+    const next = computeVisibleTo(task);
+    if (!sameList(next, task.visibleTo)) DataStore.update('tasks', task.id, { visibleTo: next });
+    DataStore.find('comments', c => c.taskId === task.id && !sameList(c.visibleTo, next))
+      .forEach(c => DataStore.update('comments', c.id, { visibleTo: next }));
+  }
+
+  /** After reporting lines change: managers gain (or lose) sight of their team's tasks. */
+  function refreshOrgVisibility(orgId) {
+    getAll().filter(t => t.orgId === orgId && t.scope === 'org').forEach(syncVisibility);
+  }
+
+  /** Low-level reassignment used when people leave; keeps visibility in step. */
+  function setAssignees(taskId, assigneeIds) {
+    const task = DataStore.update('tasks', taskId, { assigneeIds, updatedAt: now() });
+    syncVisibility(task);
+    return task;
   }
 
   function cleanAssignees(project, requested, existing = []) {
@@ -119,6 +169,7 @@ const TaskManager = (() => {
     if (task.status === 'done') task.completedAt = now();
     if (task.status === 'inreview') task.submittedAt = now();
 
+    if (isOrg) task.visibleTo = computeVisibleTo(task);
     const saved = DataStore.insert('tasks', task);
     if (team) notify(assigneeIds, 'assigned', saved, 'assigned you');
     NotificationManager.showToast('created', `Task "${saved.title}" created`);
@@ -150,7 +201,8 @@ const TaskManager = (() => {
       patch.assigneeIds = next;
     }
 
-    const updated = DataStore.update('tasks', id, patch);
+    let updated = DataStore.update('tasks', id, patch);
+    if (patch.assigneeIds) { syncVisibility(updated); updated = getById(id); }
     if (task.scope !== 'personal') {
       if (added.length) notify(added, 'assigned', updated, 'assigned you');
       notify(watchers(updated).filter(w => !added.includes(w)), 'updated', updated, 'updated');
@@ -310,6 +362,7 @@ const TaskManager = (() => {
     STATUS_LABELS, PRIORITY_LABELS, STATUSES, statusesFor,
     getAll, getById, getVisible, getByProject, getAssignedTo, getAwaitingMyReview,
     create, update, moveTask, submitForReview, approve, requestRevision, requestChange,
-    addComment, getComments, deleteTask, deleteByProject, isOverdue, isDueSoon, watchers
+    addComment, getComments, deleteTask, deleteByProject, isOverdue, isDueSoon, watchers,
+    computeVisibleTo, refreshOrgVisibility, setAssignees
   };
 })();

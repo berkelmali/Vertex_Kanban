@@ -64,9 +64,13 @@ const OrgManager = (() => {
   }
 
   /* ── Organization lifecycle ── */
+  /** Membership documents use a fixed id so access checks can look them up directly. */
+  function memberId(orgId, userId) { return `${orgId}_${userId}`; }
+
   function createOrg(name, ownerId, extra = {}) {
     const org = DataStore.insert('orgs', { name: name.trim(), ownerId, createdAt: now(), ...extra });
     DataStore.insert('members', {
+      id: memberId(org.id, ownerId),
       orgId: org.id,
       userId: ownerId,
       role: 'owner',
@@ -95,17 +99,25 @@ const OrgManager = (() => {
     if (!['manager', 'employee'].includes(role)) role = 'employee';
     const org = getOrg(orgId);
     const reportsTo = managerId && getMember(orgId, managerId) ? managerId : org.ownerId;
+    const code = InviteManager.genCode('VX');
+    const expires = Date.now() + INVITE_DAYS * 86400000;
     const invite = DataStore.insert('invites', {
+      id: code, // links are looked up by their code
       type: 'org',
       orgId,
       projectId: projectId || null,
-      code: InviteManager.genCode('VX'),
+      code,
       targetUserId: null,
       role,
       managerId: reportsTo,
+      // Shown to people who are not members yet (they cannot read the company itself).
+      targetName: org.name,
+      inviterName: userName(me()),
+      ownerId: org.ownerId,
       createdBy: me(),
       createdAt: now(),
-      expiresAt: new Date(Date.now() + INVITE_DAYS * 86400000).toISOString(),
+      expiresAt: new Date(expires).toISOString(),
+      expiresAtMs: expires,
       revoked: false,
       uses: 0
     });
@@ -126,19 +138,23 @@ const OrgManager = (() => {
 
   /** Adds a person to a company from an accepted invite (link or by Vertex ID). */
   function addMemberFromInvite(inv, userId) {
-    const org = getOrg(inv.orgId);
+    // In cloud mode a future member cannot read the company yet; the invite carries what we need.
+    const org = getOrg(inv.orgId) || (inv.targetName && inv.ownerId ? { id: inv.orgId, name: inv.targetName, ownerId: inv.ownerId } : null);
     if (!org) return { ok: false, msg: 'This company no longer exists' };
     if (getMember(org.id, userId)) return { ok: true, org, member: getMember(org.id, userId), already: true };
     // The invite's manager may have left or been demoted since the invite was made.
     const invited = getMember(org.id, inv.managerId);
-    const managerId = invited && (invited.role === 'owner' || invited.role === 'manager') ? inv.managerId : org.ownerId;
+    const known = getOrg(inv.orgId);
+    const managerId = !known || (invited && (invited.role === 'owner' || invited.role === 'manager')) ? inv.managerId || org.ownerId : org.ownerId;
     const manager = getMember(org.id, managerId);
     const role = ['manager', 'employee'].includes(inv.role) ? inv.role : 'employee';
     const member = DataStore.insert('members', {
+      id: memberId(org.id, userId),
       orgId: org.id,
       userId,
       role,
       managerId,
+      inviteId: inv.id,
       // New people inherit their manager's department (the owner's "Leadership" is not inherited).
       department: managerId !== org.ownerId && manager ? manager.department || '' : '',
       jobTitle: '',
@@ -178,6 +194,7 @@ const OrgManager = (() => {
       directReports(orgId, userId).forEach(r => DataStore.update('members', r.id, { managerId: member.managerId }));
     }
     DataStore.update('members', member.id, { role });
+    TaskManager.refreshOrgVisibility(orgId);
     NotificationManager.notify([userId], { type: 'role', orgId, text: `changed your role to ${ROLE_LABELS[role]}` });
     return { ok: true };
   }
@@ -197,6 +214,7 @@ const OrgManager = (() => {
       return { ok: false, msg: 'Pick the owner or a manager outside this person\'s own team' };
     }
     DataStore.update('members', member.id, { managerId });
+    TaskManager.refreshOrgVisibility(orgId);
     NotificationManager.notify([userId], { type: 'role', orgId, text: `set your manager to ${userName(managerId)}` });
     return { ok: true };
   }
@@ -220,11 +238,13 @@ const OrgManager = (() => {
     const successor = member.managerId || org.ownerId;
     directReports(orgId, userId).forEach(r => DataStore.update('members', r.id, { managerId: successor }));
     // Finished work keeps its original assignee, so history and "done" stats stay true.
+    // Tasks are updated before the membership goes away (afterwards the person may no longer write them).
     DataStore.find('tasks', t => t.orgId === orgId && t.status !== 'done' && (t.assigneeIds || []).includes(userId)).forEach(t => {
       const rest = t.assigneeIds.filter(id => id !== userId);
-      DataStore.update('tasks', t.id, { assigneeIds: rest.length ? rest : [successor] });
+      TaskManager.setAssignees(t.id, rest.length ? rest : [successor]);
     });
     DataStore.remove('members', member.id);
+    if (PermissionGuard.canManageOrg(orgId)) TaskManager.refreshOrgVisibility(orgId);
   }
 
   function removeMember(orgId, userId) {
@@ -238,6 +258,7 @@ const OrgManager = (() => {
   function leaveOrg(orgId) {
     const uid = me();
     if (getRole(orgId, uid) === 'owner') return { ok: false, msg: 'The owner cannot leave the company' };
+    if (directReports(orgId, uid).length) return { ok: false, msg: 'Ask the owner to move your team to another manager before you leave' };
     const org = getOrg(orgId);
     const managerId = getMember(orgId, uid)?.managerId;
     detachMember(orgId, uid);
@@ -248,7 +269,7 @@ const OrgManager = (() => {
   return {
     ROLE_LABELS, getOrg, getUser, userName, getMembers, getMember, getRole, membershipsOf,
     managerChain, isAncestor, subtree, directReports, possibleManagers,
-    createOrg, renameOrg, createInvite, listInvites, revokeInvite, findInvite, joinWithCode, addMemberFromInvite,
+    memberId, createOrg, renameOrg, createInvite, listInvites, revokeInvite, findInvite, joinWithCode, addMemberFromInvite,
     setRole, setManager, updateProfile, removeMember, leaveOrg
   };
 })();

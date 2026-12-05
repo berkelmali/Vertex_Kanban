@@ -13,17 +13,20 @@
    ────────────────
      name                       'local' | 'firebase' | …
      load(collection) → doc[]   initial snapshot of a collection
-     write(collection, allDocs, upserts, deletedIds)
+     write(collection, allDocs, upserts, deletedIds, patches)
                                 persist a change (local adapters may
                                 rewrite the whole collection, remote
-                                adapters use upserts / deletedIds)
+                                adapters use upserts / patches by id /
+                                deletedIds)
      watch(callback(collection))
                                 call back whenever a collection was
                                 changed by someone else
+     fetchDoc(collection, id)   optional: read one document on demand
+     remote(op, args)           optional: server-side operations
 
-   A Firestore adapter maps each collection to a Firestore
-   collection, fills the cache from onSnapshot and calls the watch
-   callback from the same listener, so the UI layer stays as is.
+   CloudAdapter (cloud.js) fills its collections from Firestore live
+   queries and calls the watch callback from the same listeners, so
+   the UI layer stays the same in local and cloud mode.
    ═══════════════════════════════════════════ */
 
 const LocalAdapter = (() => {
@@ -65,7 +68,7 @@ const DataStore = (() => {
   function init(selectedAdapter) {
     adapter = selectedAdapter || LocalAdapter;
     COLLECTIONS.forEach(reload);
-    LegacyMigration.run();
+    if (adapter.name === 'local') LegacyMigration.run();
     adapter.watch(collection => {
       if (!COLLECTIONS.includes(collection)) return;
       reload(collection);
@@ -109,7 +112,8 @@ const DataStore = (() => {
     if (!current) return null;
     const record = { ...current, ...patch, id };
     cache[collection].set(id, record);
-    persist(collection, [record], []);
+    const { id: _ignored, ...changes } = patch;
+    persist(collection, [record], [], new Map([[id, changes]]));
     return record;
   }
 
@@ -132,9 +136,9 @@ const DataStore = (() => {
     return ids.length;
   }
 
-  function persist(collection, upserts, deletedIds) {
+  function persist(collection, upserts, deletedIds, patches = null) {
     try {
-      adapter.write(collection, all(collection), upserts, deletedIds);
+      adapter.write(collection, all(collection), upserts, deletedIds, patches);
     } catch (e) {
       console.error('[DataStore] write failed', e);
       if (typeof NotificationManager !== 'undefined') {
@@ -170,8 +174,30 @@ const DataStore = (() => {
     return () => listeners.delete(fn);
   }
 
+  /** Reads one document the live queries do not cover (e.g. an invite by code). */
+  async function fetch(collection, id) {
+    if (!id) return null;
+    if (get(collection, id)) return get(collection, id);
+    if (!adapter.fetchDoc) return null;
+    await adapter.fetchDoc(collection, id);
+    reload(collection);
+    return get(collection, id);
+  }
+
+  /** Resolves true once a document shows up in the cache (or false after `ms`). */
+  function waitFor(collection, id, ms = 8000) {
+    if (get(collection, id)) return Promise.resolve(true);
+    return new Promise(resolve => {
+      const stop = subscribe(() => { if (get(collection, id)) { stop(); clearTimeout(timer); resolve(true); } });
+      const timer = setTimeout(() => { stop(); resolve(!!get(collection, id)); }, ms);
+    });
+  }
+
+  function supports(op) { return !!(adapter && adapter.remote && adapter.name !== 'local' && op); }
+  function remote(op, args) { return adapter.remote(op, args); }
+
   return {
-    init, all, find, get, insert, update, put, remove, removeWhere, subscribe,
+    init, all, find, get, insert, update, put, remove, removeWhere, subscribe, fetch, waitFor, supports, remote,
     get adapterName() { return adapter ? adapter.name : 'none'; }
   };
 })();

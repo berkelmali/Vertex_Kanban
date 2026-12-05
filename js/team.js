@@ -70,7 +70,7 @@ const TeamView = (() => {
       const managers = OrgManager.possibleManagers(orgId, m.userId);
       return `
         <tr data-member="${esc(m.userId)}">
-          <td><div class="member-cell">${Utils.avatar(m.userId, name)}<div><div>${esc(name)}${m.userId === me() ? ' <span class="muted">(me)</span>' : ''}</div><small class="muted">@${esc(user?.handle || '')} · ${esc(user?.email || '')}</small></div></div></td>
+          <td><div class="member-cell">${Utils.avatar(m.userId, name)}<div><div>${esc(name)}${m.userId === me() ? ' <span class="muted">(me)</span>' : ''}</div><small class="muted">@${esc(user?.handle || '')}${user?.email ? ' · ' + esc(user.email) : ''}</small></div></div></td>
           <td>${editable ? `<select class="filter-select" data-team-field="role">
               <option value="employee" ${m.role === 'employee' ? 'selected' : ''}>Employee</option>
               <option value="manager" ${m.role === 'manager' ? 'selected' : ''}>Manager</option></select>`

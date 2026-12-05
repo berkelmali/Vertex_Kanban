@@ -21,7 +21,8 @@ It supports solo users and whole companies: an owner can assign work down an Own
 - **☀ Private Personal Planning**: *Today* (Top 3 focus, hourly time blocks 08:00–22:00, private to-dos, notes) and *This week* calendar. Drag company tasks onto your timeline; their status stays in sync while your plan stays visible only to you — bosses included.
 - **📈 Team Workload Dashboard**: Active, in-review, overdue and recently done work per person, with quick reassignment.
 - **🔔 Targeted Notifications**: Every notification has a recipient: "assigned you", "sent for review", "approved", "requested a revision", comments and change requests. Clicking one opens the task. Text from other users is always escaped.
-- **👥 Live Multi-User on One Device**: Sessions are per browser tab, and tabs sync instantly — sign in as the boss in one tab and as an employee in another to watch assignments and approvals arrive live.
+- **☁ Cloud Sync with Firebase**: With Firebase configured, accounts use Firebase Authentication and all data lives in Cloud Firestore, so the boss and employees work together from their own devices in real time. Firestore security rules enforce who can read and change what (hierarchy, private plans, board roles, invites). Without configuration the app runs in **local mode** in the browser.
+- **👥 Live Multi-User on One Device**: In local mode, sessions are per browser tab and tabs sync instantly — sign in as the boss in one tab and as an employee in another to watch assignments and approvals arrive live.
 - **🔍 Real-Time Search & Filters**, **⏰ Reminders & Overdue Alerts**, **🔐 Salted SHA-256 passwords** (older accounts are upgraded on their next login).
 
 ---
@@ -33,6 +34,7 @@ Vanilla HTML5, CSS3 and ES6+ JavaScript with no build step. Modules follow the *
 | Module | Responsibility |
 | :--- | :--- |
 | `DataStore` + `LocalAdapter` (`storage.js`) | In-memory cache, persistence adapter, change events, cross-tab sync, one-time migration of v1 data |
+| `Backend` (`backend.js`), `CloudBackend` (`cloud.js`) | Chooses local or cloud mode per tab; Firebase Auth sign-in and the Firestore adapter (live queries, optimistic writes, invite lookups) |
 | `AuthManager` (`auth.js`) | Accounts, Vertex ID, sign-in by email or ID, per-tab sessions, active company, profile & password |
 | `OrgManager` (`org.js`) | Companies, members, reporting lines, company invite links |
 | `InviteManager` (`invites.js`) | Invite links (`VX-…` company, `PJ-…` board) and invitations by Vertex ID, accept/decline |
@@ -45,7 +47,7 @@ Vanilla HTML5, CSS3 and ES6+ JavaScript with no build step. Modules follow the *
 | `ShareDialog` (`share.js`), `AccountView` (`account.js`) | Sharing a board or company project; the My account page |
 | `Router`, `App` | Hash routes (`#/board/:id`, `#/today`, `#/week`, `#/assigned`, `#/review`, `#/team`, `#/dashboard`, `#/account`) and bootstrapping |
 
-**Backend-ready:** an adapter only has to implement `load`, `write` and `watch`. A Firebase (Firestore + Auth) adapter can fill the cache from `onSnapshot` and the UI stays unchanged. The same permission rules must then also be enforced server-side with Firestore security rules.
+**Two backends, one UI:** `DataStore` talks to an adapter (`load`, `write`, `watch`). `LocalAdapter` uses `localStorage`; the Firestore adapter in `cloud.js` fills the same cache from live queries, so every view works the same in both modes. The permission matrix is enforced twice: in `PermissionGuard` (to hide what you cannot do) and in `firestore.rules` (the real boundary). Workflow details such as who may approve are checked in the app.
 
 ### 🔑 Permission Matrix
 
@@ -210,34 +212,63 @@ Demo accounts sign in with their Vertex ID (for example `@deniz.arslan`, `@can.o
 
 ---
 
-## 💻 Running & Deploying Locally
+## 💻 Running Locally
 
-Vertex Kanban is built as an ultra-fast, zero-dependency client-side application. No database installations or heavy server runtimes are required.
+Vertex Kanban is a zero-build client-side application.
 
-### 🔌 Direct Launch
-Simply open `index.html` in any modern web browser (Chrome, Firefox, Edge, Safari) to run the application immediately.
+- **Quickest:** open `index.html` in a browser. It runs in **local mode** (data in this browser).
+- **Recommended:** serve the folder, e.g. `python -m http.server 8000` or `npx http-server -p 8000`, then open `http://localhost:8000`. Cloud mode needs this (it loads the Firebase SDK as ES modules, which browsers block on `file://`).
 
-### 🌐 Using a Local Development Server
-To experience the full functionality of premium features (such as module resolution, asset loading, and persistent browser configurations) without CORS issues, it is recommended to run a lightweight server:
+### 💾 Local mode data
+- Data lives in `localStorage` under keys prefixed with `vx2:`. Data from earlier versions (`vertex_*` keys) is migrated once and left in place; accounts created before Vertex IDs existed get one automatically.
+- Invites and shared boards work between accounts in the same browser profile (each tab can be a different person), not across devices.
+- To reset, clear the site data in Developer Tools or run `localStorage.clear()`.
 
-**Option A: Python HTTP Server (Built-in)**
+---
+
+## ☁ Cloud Mode (Firebase)
+
+Firebase's free Spark plan covers everything Vertex uses (Authentication + Cloud Firestore).
+
+### 1. Set up the Firebase project (once)
+1. In the [Firebase Console](https://console.firebase.google.com), open the project (here `vertex-kanban`).
+2. **Authentication → Sign-in method →** enable **Email/Password**.
+3. **Authentication → Settings → Authorized domains →** add the domain you deploy to (for example `vertex-kanban.vercel.app`). `localhost` is allowed by default.
+4. **Firestore Database → Create database** (production mode, a region near your users).
+5. **Project settings → Your apps →** add a **Web** app if there is none and copy its config.
+
+### 2. Connect the app
+Fill `apiKey` and `appId` in [`js/firebase-config.js`](js/firebase-config.js). These values identify the project and are not secrets; the security rules protect the data. While they hold placeholders, the app stays in local mode.
+
+### 3. Deploy the security rules
 ```bash
-# Python 3
-python -m http.server 8000
+npm install -g firebase-tools
+firebase login
+firebase deploy --only firestore:rules
 ```
-Then navigate to `http://localhost:8000` in your browser.
+Without this step Firestore keeps its default rules, which block the app.
 
-**Option B: Node.js http-server (NPM)**
+### 4. Host it
+Any static host works (Vercel as today, or `firebase deploy --only hosting`). The sidebar shows **☁ Cloud** when a tab is connected and **💻 Local mode** otherwise.
+
+### How it behaves
+- **Accounts:** sign up with email + password; the Vertex ID (`@username`) is reserved in Firestore so it stays unique. In cloud mode you sign in with your **email**; the Vertex ID is how teammates find and invite you (it is never mapped back to an email publicly).
+- **Keep me signed in:** checked keeps you signed in on the device; unchecked signs you out when the tab closes (handy for testing two accounts in two tabs).
+- **Invite links** (`?invite=VX-…` / `?invite=PJ-…`) can be opened before signing in: the page shows who invited you to what, then signs you up and joins.
+- **The demo** always runs in local mode in that tab ("Back to cloud sign-in" returns).
+- **Offline / blocked SDK:** if Firebase cannot load, the tab falls back to local mode and says so.
+
+### Testing against the Firebase Emulator Suite
+No real project or login needed:
 ```bash
-# Run instantly with npx
-npx http-server -p 8000
+firebase emulators:start --project demo-vertex --only auth,firestore
 ```
-Then navigate to `http://localhost:8000` in your browser.
+Open the app with `?emulator=1` (e.g. `http://localhost:8000/?emulator=1`). The security rules have their own tests:
+```bash
+cd tests/rules && npm install
+node rules.test.mjs          # with the emulators running, or: npm test
+```
 
-### 💾 Data Persistence & Clearing
-- Data lives in `localStorage` under keys prefixed with `vx2:` (`users`, `orgs`, `members`, `invites`, `projects`, `tasks`, `comments`, `plans`, `notifications`). Data from earlier versions (`vertex_*` keys) is migrated once on first load and left in place; accounts created before Vertex IDs existed get one automatically.
-- Because storage is local, invites and shared boards work between accounts in the same browser profile (each tab can be a different person). Sharing across devices needs the cloud adapter (planned: Firebase), which can keep the same Vertex ID and invite model.
-- To reset everything, open Developer Tools (F12) → **Application/Storage** → **Clear Site Data**, or run `localStorage.clear()` in the Console.
 ---
 
 ## 📄 License & Contact

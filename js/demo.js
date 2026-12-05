@@ -22,11 +22,14 @@ const DemoSeeder = (() => {
   const day = offset => Utils.addDays(Utils.dayStr(), offset);
 
   function task(fields) {
-    return DataStore.insert('tasks', {
+    const record = {
       description: '', labels: [], requiresApproval: false, approvedBy: null, approvedAt: null,
       submittedAt: null, revisionCount: 0, reminder: '', priority: 'medium',
       createdAt: iso(6), updatedAt: iso(0, 2), ...fields
-    });
+    };
+    // Company tasks list who may see them (the cloud rules require it).
+    if (record.scope === 'org') record.visibleTo = TaskManager.computeVisibleTo(record);
+    return DataStore.insert('tasks', record);
   }
 
   function comment(taskId, userId, kind, text, hoursAgo) {
