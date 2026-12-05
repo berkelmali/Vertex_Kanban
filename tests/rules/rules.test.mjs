@@ -131,6 +131,22 @@ await check('a private board stays private', () => assertFails(getDoc(doc(db('em
 console.log('Invites, plans, notifications');
 await check('anyone with the code can read a link invite', () => assertSucceeds(getDoc(doc(db(null), 'invites', 'PJ-AAAA-BBBB'))));
 await check('nobody can list all invites', () => assertFails(getDocs(collection(db('emp2'), 'invites'))));
+await check('an existing invite code cannot be taken over by someone else', () => assertFails(setDoc(doc(db('mgr'), 'invites', 'PJ-AAAA-BBBB'), {
+  id: 'PJ-AAAA-BBBB', code: 'PJ-AAAA-BBBB', type: 'project', projectId: 'hack', role: 'editor', targetUserId: null,
+  createdBy: 'mgr', revoked: false, expiresAtMs: future, uses: 0
+})));
+await check('nobody creates invites for a board they do not own', () => assertFails(setDoc(doc(db('emp2'), 'invites', 'PJ-EMP2-EMP2'), {
+  id: 'PJ-EMP2-EMP2', code: 'PJ-EMP2-EMP2', type: 'project', projectId: 'hack', role: 'editor', targetUserId: null,
+  createdBy: 'emp2', revoked: false, expiresAtMs: future, uses: 0
+})));
+await check('employees cannot create company invites', () => assertFails(setDoc(doc(db('emp'), 'invites', 'VX-EMPL-EMPL'), {
+  id: 'VX-EMPL-EMPL', code: 'VX-EMPL-EMPL', type: 'org', orgId: 'acme', role: 'manager', targetUserId: null,
+  createdBy: 'emp', revoked: false, expiresAtMs: future, uses: 0
+})));
+await check('the board owner can create a new invite code', () => assertSucceeds(setDoc(doc(db('emp'), 'invites', 'PJ-NEW0-NEW0'), {
+  id: 'PJ-NEW0-NEW0', code: 'PJ-NEW0-NEW0', type: 'project', projectId: 'hack', role: 'viewer', targetUserId: null,
+  createdBy: 'emp', revoked: false, expiresAtMs: future, uses: 0
+})));
 await check('a joiner can only increase the use count', () => assertFails(updateDoc(doc(db('mgr'), 'invites', 'PJ-AAAA-BBBB'), { role: 'viewer' })));
 await check('personal plans are private, even from the boss', () => assertFails(getDoc(doc(db('owner'), 'plans', 'emp_2026-12-01'))));
 await check('you can read your own plan', () => assertSucceeds(getDoc(doc(db('emp'), 'plans', 'emp_2026-12-01'))));

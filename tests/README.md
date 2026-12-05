@@ -1,0 +1,62 @@
+# Vertex Kanban tests
+
+Two suites, both runnable from the project root.
+
+## 1. Management use cases (`tests/app`)
+
+Runs the real app modules (the same files `index.html` loads) in local mode inside Node. No install, no browser.
+
+```bash
+node tests/app/usecases.test.mjs
+```
+
+| ID | Use case |
+| :--- | :--- |
+| UC-A1 | Sign-up suggests a Vertex ID from the name (Turkish letters transliterated) |
+| UC-A2 | Duplicate email, taken / reserved / malformed Vertex IDs are refused |
+| UC-A3 | Sign in with email or @Vertex ID; wrong password refused |
+| UC-A4 | Renaming a Vertex ID frees the old one |
+| UC-B1 | Company invite link: `VX-` code, stored under the code |
+| UC-B2 | Every board link gets its own `PJ-` code; codes differ across boards |
+| UC-B3 | 600 links across boards and a company are all unique |
+| UC-B4 | Codes are found case-insensitively and inside a pasted link |
+| UC-B5 | A board code joins only its own board, with the link's role |
+| UC-B6 | Revoked and expired codes are refused; the use count only counts new members |
+| UC-B7 | Invitation by Vertex ID: only the invited person can accept; no self / duplicate / unknown |
+| UC-B8 | Declining notifies the inviter and gives no access |
+| UC-B9 | Company link sets role and manager; a project link lands on the project |
+| UC-C1 | Owner assigns anyone, a manager their team, an employee only themselves |
+| UC-C2 | Reporting lines cannot loop; employees cannot be managers |
+| UC-C3 | Demoting a manager moves the team up and updates who sees their tasks |
+| UC-C4 | Removing a member: open tasks go to their manager, done tasks stay |
+| UC-C5 | A manager with a team cannot leave; an employee can |
+| UC-C6 | Only owner / managers create company projects; deletion rights |
+| UC-D1 | Employees can only assign themselves |
+| UC-D2 | Approval flow: Done → In Review → approve, or revision with a note |
+| UC-D3 | `visibleTo` = assignee + assigner + owner + managers above |
+| UC-D4 | Colleagues do not see each other's tasks; managers see their team |
+| UC-D5 | Assignees request changes instead of editing |
+| UC-E1 | Sharing turns a board and its tasks into shared ones |
+| UC-E2 | Editors add and assign; viewers only move their own tasks |
+| UC-E3 | Leaving returns open tasks to the owner; private again only when empty |
+| UC-E4 | Only the board owner manages people and links |
+| UC-F1 | Day plans are private, even from the owner |
+| UC-F2 | Notifications reach only their recipient |
+| UC-G1 | Sample company "Örnek Yazılım": invite → project → tasks → approval / revision |
+
+Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
+(no `0/O`, `1/I`), about 10¹² combinations per prefix; a new code is checked against existing ones and
+regenerated on a clash. In cloud mode the code is also the document id, and the security rules stop
+anyone from taking over an existing code.
+
+## 2. Security rules (`tests/rules`)
+
+Checks `firestore.rules` against the Firestore emulator (needs Java and the Firebase CLI).
+
+```bash
+cd tests/rules
+npm install
+npm test        # starts the emulator, runs the tests, stops it
+```
+
+With the emulator already running (`firebase emulators:start --only firestore`), `node rules.test.mjs` is enough.

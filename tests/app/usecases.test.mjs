@@ -1,0 +1,428 @@
+/*
+ * Use-case tests for the Vertex management system (local mode, real app code).
+ *   node tests/app/usecases.test.mjs
+ * Each test name starts with its use-case id (see tests/README.md).
+ */
+import { newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD } from './harness.mjs';
+
+const CODE_RE = /^(VX|PJ)-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+
+/** Company: Olga (owner) → Mert (manager) → Can, Zeynep (employees); Ece reports to Olga. */
+async function company() {
+  const w = newWorld();
+  const { orgId } = await signUp(w, 'Olga Owner', 'olga@t.io', { mode: 'create', orgName: 'Acme' });
+  const mgrLink = w.OrgManager.createInvite(orgId, { role: 'manager' }).invite.code;
+  await signUp(w, 'Mert Manager', 'mert@t.io', { mode: 'join', inviteCode: mgrLink });
+  await as(w, 'olga@t.io');
+  const empLink = w.OrgManager.createInvite(orgId, { role: 'employee', managerId: id(w, 'mert.manager') }).invite.code;
+  const toOlga = w.OrgManager.createInvite(orgId, { role: 'employee' }).invite.code;
+  await signUp(w, 'Can Employee', 'can@t.io', { mode: 'join', inviteCode: empLink });
+  await signUp(w, 'Zeynep Employee', 'zeynep@t.io', { mode: 'join', inviteCode: empLink });
+  await signUp(w, 'Ece Employee', 'ece@t.io', { mode: 'join', inviteCode: toOlga });
+  await as(w, 'olga@t.io');
+  const project = w.ProjectManager.create({ name: 'Website', scope: 'org', orgId }).project;
+  return { w, orgId, project };
+}
+
+/* ═════════ A. Accounts and Vertex ID ═════════ */
+group('A. Accounts and Vertex ID');
+
+await test('UC-A1 sign-up suggests a Vertex ID from a Turkish name', async () => {
+  const w = newWorld();
+  await signUp(w, 'Çağla Şenyiğit', 'cagla@t.io');
+  eq(w.AuthManager.getProfile().handle, 'cagla.senyigit');
+});
+
+await test('UC-A2 duplicate email, taken / reserved / malformed IDs are refused', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const dupEmail = await w.AuthManager.register({ name: 'Ada Two', email: 'ADA@t.io', password: PASSWORD });
+  ok(!dupEmail.ok && /already registered/.test(dupEmail.msg), dupEmail.msg);
+  const taken = w.AuthManager.validateHandle('ada.lovelace');
+  ok(!taken.ok && taken.suggestion === 'ada.lovelace2', JSON.stringify(taken));
+  ok(!w.AuthManager.validateHandle('admin').ok, 'reserved ID accepted');
+  ok(!w.AuthManager.validateHandle('9lives').ok, 'ID starting with a digit accepted');
+  ok(!w.AuthManager.validateHandle('a..b').ok, 'double dot accepted');
+  ok(!w.AuthManager.validateHandle('ab').ok, 'too short accepted');
+});
+
+await test('UC-A3 sign in with email or @Vertex ID; wrong password refused', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  await w.AuthManager.logout();
+  ok((await w.AuthManager.login('ada@t.io', PASSWORD)).ok, 'email login failed');
+  await w.AuthManager.logout();
+  ok((await w.AuthManager.login('@ada.lovelace', PASSWORD)).ok, 'Vertex ID login failed');
+  await w.AuthManager.logout();
+  ok(!(await w.AuthManager.login('ada@t.io', 'wrong-pass')).ok, 'wrong password accepted');
+});
+
+await test('UC-A4 renaming a Vertex ID frees the old one', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  ok((await w.AuthManager.updateProfile({ handle: 'countess.ada' })).ok, 'rename failed');
+  await signUp(w, 'Another Ada', 'ada2@t.io', { handle: 'ada.lovelace' });
+  eq(w.AuthManager.getProfile().handle, 'ada.lovelace');
+});
+
+/* ═════════ B. Invite codes ═════════ */
+group('B. Invite codes');
+
+await test('UC-B1 company link: VX- code, stored under the code itself', async () => {
+  const { w, orgId } = await company();
+  const inv = w.OrgManager.createInvite(orgId, { role: 'employee' }).invite;
+  ok(CODE_RE.test(inv.code) && inv.code.startsWith('VX-'), inv.code);
+  eq(inv.id, inv.code, 'document id should be the code');
+  eq([inv.targetName, inv.ownerId === w.OrgManager.getOrg(orgId).ownerId], ['Acme', true]);
+});
+
+await test('UC-B2 every board link gets its own code; codes differ across boards', async () => {
+  const w = newWorld();
+  await signUp(w, 'Bora Owner', 'bora@t.io');
+  const a = w.ProjectManager.create({ name: 'Board A', scope: 'personal' }).project;
+  const b = w.ProjectManager.create({ name: 'Board B', scope: 'personal' }).project;
+  const codes = [
+    w.InviteManager.createProjectLink(a.id, 'editor').invite.code,
+    w.InviteManager.createProjectLink(a.id, 'viewer').invite.code,
+    w.InviteManager.createProjectLink(b.id, 'editor').invite.code
+  ];
+  ok(codes.every(c => CODE_RE.test(c) && c.startsWith('PJ-')), codes.join(', '));
+  eq(new Set(codes).size, 3, 'codes are not unique');
+  eq(w.InviteManager.listLinks({ projectId: a.id }).length, 2);
+  eq(w.ProjectManager.getById(a.id).scope, 'shared', 'creating a link should share the board');
+});
+
+await test('UC-B3 600 links across 3 boards and a company are all unique', async () => {
+  const { w, orgId } = await company();
+  const boards = [1, 2, 3].map(n => w.ProjectManager.create({ name: `Board ${n}`, scope: 'personal' }).project);
+  const codes = [];
+  for (let i = 0; i < 150; i++) {
+    boards.forEach(b => codes.push(w.InviteManager.createProjectLink(b.id, 'viewer').invite.code));
+    codes.push(w.OrgManager.createInvite(orgId, { role: 'employee' }).invite.code);
+  }
+  eq(codes.length, 600);
+  eq(new Set(codes).size, 600, 'duplicate code generated');
+  ok(codes.every(c => CODE_RE.test(c)), 'a code has the wrong format');
+});
+
+await test('UC-B4 codes are found case-insensitively and inside pasted links', async () => {
+  const { w, orgId } = await company();
+  const code = w.OrgManager.createInvite(orgId, { role: 'employee' }).invite.code;
+  ok(w.InviteManager.findByCode(code.toLowerCase()), 'lower-case code not found');
+  ok(w.InviteManager.findByCode(`http://localhost:8765/?invite=${code}`), 'code inside a link not found');
+  ok(!w.InviteManager.findByCode('VX-NOPE-NOPE'), 'unknown code found');
+});
+
+await test('UC-B5 a board code joins only its own board, with the link role', async () => {
+  const w = newWorld();
+  await signUp(w, 'Bora Owner', 'bora@t.io');
+  const a = w.ProjectManager.create({ name: 'Board A', scope: 'personal' }).project;
+  const b = w.ProjectManager.create({ name: 'Board B', scope: 'personal' }).project;
+  const viewerCode = w.InviteManager.createProjectLink(a.id, 'viewer').invite.code;
+  w.InviteManager.createProjectLink(b.id, 'editor');
+  const joined = await signUp(w, 'Ida Invited', 'ida@t.io', { mode: 'join', inviteCode: viewerCode });
+  ok(joined.joined.ok, joined.joined.msg);
+  eq([w.ProjectManager.roleOf(w.ProjectManager.getById(a.id)), w.ProjectManager.roleOf(w.ProjectManager.getById(b.id))], ['viewer', null]);
+});
+
+await test('UC-B6 revoked and expired codes are refused; uses count new members only', async () => {
+  const w = newWorld();
+  await signUp(w, 'Bora Owner', 'bora@t.io');
+  const board = w.ProjectManager.create({ name: 'Board', scope: 'personal' }).project;
+  const live = w.InviteManager.createProjectLink(board.id, 'editor').invite;
+  const revoked = w.InviteManager.createProjectLink(board.id, 'editor').invite;
+  const expired = w.InviteManager.createProjectLink(board.id, 'editor').invite;
+  w.InviteManager.revoke(revoked.id);
+  w.DataStore.update('invites', expired.id, { expiresAtMs: Date.now() - 1000, expiresAt: new Date(Date.now() - 1000).toISOString() });
+  ok(!w.InviteManager.findByCode(revoked.code), 'revoked code still works');
+  ok(!w.InviteManager.findByCode(expired.code), 'expired code still works');
+  await signUp(w, 'First Joiner', 'j1@t.io', { mode: 'join', inviteCode: live.code });
+  const again = await w.InviteManager.acceptCode(live.code);
+  ok(again.ok && again.already, 'second accept by the same person should be a no-op');
+  await signUp(w, 'Second Joiner', 'j2@t.io', { mode: 'join', inviteCode: live.code });
+  eq(w.DataStore.get('invites', live.id).uses, 2, 'use count');
+});
+
+await test('UC-B7 invitation by Vertex ID: only the invited person can accept', async () => {
+  const w = newWorld();
+  await signUp(w, 'Tara Target', 'tara@t.io');
+  await signUp(w, 'Omar Other', 'omar@t.io');
+  await signUp(w, 'Bora Owner', 'bora@t.io');
+  const board = w.ProjectManager.create({ name: 'Board', scope: 'personal' }).project;
+  ok(!w.InviteManager.inviteByHandle('@bora.owner', { type: 'project', projectId: board.id }).ok, 'could invite yourself');
+  ok(!w.InviteManager.inviteByHandle('@nobody.here', { type: 'project', projectId: board.id }).ok, 'unknown ID accepted');
+  const inv = w.InviteManager.inviteByHandle('@tara.target', { type: 'project', projectId: board.id, role: 'editor' });
+  ok(inv.ok, inv.msg);
+  ok(!w.InviteManager.inviteByHandle('@tara.target', { type: 'project', projectId: board.id }).ok, 'duplicate invitation accepted');
+  await as(w, 'omar@t.io');
+  ok(!(await w.InviteManager.respond(inv.invite.id, true)).ok, 'someone else accepted the invitation');
+  await as(w, 'tara@t.io');
+  eq(w.InviteManager.pendingFor().length, 1, 'pending invitations for Tara');
+  ok((await w.InviteManager.respond(inv.invite.id, true)).ok, 'Tara could not accept');
+  eq(w.ProjectManager.roleOf(w.ProjectManager.getById(board.id)), 'editor');
+});
+
+await test('UC-B8 declining notifies the inviter and gives no access', async () => {
+  const w = newWorld();
+  await signUp(w, 'Tara Target', 'tara@t.io');
+  await signUp(w, 'Bora Owner', 'bora@t.io');
+  const board = w.ProjectManager.create({ name: 'Board', scope: 'personal' }).project;
+  const inv = w.InviteManager.inviteByHandle('tara.target', { type: 'project', projectId: board.id }).invite;
+  await as(w, 'tara@t.io');
+  ok((await w.InviteManager.respond(inv.id, false)).declined, 'decline failed');
+  eq(w.ProjectManager.roleOf(w.ProjectManager.getById(board.id)), null);
+  await as(w, 'bora@t.io');
+  ok(w.NotificationManager.mine().some(n => /declined/.test(n.text)), 'inviter not told');
+});
+
+await test('UC-B9 company link sets role and manager; project link lands on the project', async () => {
+  const { w, orgId, project } = await company();
+  const projLink = w.OrgManager.createInvite(orgId, { role: 'employee', managerId: id(w, 'mert.manager'), projectId: project.id }).invite.code;
+  const r = await signUp(w, 'New Hire', 'new@t.io', { mode: 'join', inviteCode: projLink });
+  eq([r.joined.projectId, w.OrgManager.getRole(orgId, id(w, 'new.hire'))], [project.id, 'employee']);
+  eq(w.OrgManager.getMember(orgId, id(w, 'new.hire')).managerId, id(w, 'mert.manager'));
+});
+
+/* ═════════ C. Hierarchy and management ═════════ */
+group('C. Hierarchy and management');
+
+await test('UC-C1 who may assign whom (owner all, manager own team, employee self)', async () => {
+  const { w, orgId } = await company();
+  const names = ids => ids.map(x => w.OrgManager.userName(x).split(' ')[0]).sort();
+  eq(names(w.PermissionGuard.assignableUserIds(orgId)), ['Can', 'Ece', 'Mert', 'Olga', 'Zeynep']);
+  await as(w, 'mert@t.io');
+  eq(names(w.PermissionGuard.assignableUserIds(orgId)), ['Can', 'Mert', 'Zeynep']);
+  await as(w, 'can@t.io');
+  eq(names(w.PermissionGuard.assignableUserIds(orgId)), ['Can']);
+});
+
+await test('UC-C2 reporting lines cannot form a loop; employees cannot be managers', async () => {
+  const { w, orgId } = await company();
+  ok(!w.OrgManager.setManager(orgId, id(w, 'mert.manager'), id(w, 'can.employee')).ok, 'loop accepted');
+  ok(!w.OrgManager.setManager(orgId, id(w, 'ece.employee'), id(w, 'zeynep.employee')).ok, 'employee accepted as manager');
+  ok(w.OrgManager.setManager(orgId, id(w, 'ece.employee'), id(w, 'mert.manager')).ok, 'valid move refused');
+});
+
+await test('UC-C3 demoting a manager moves the team up and updates who sees their tasks', async () => {
+  const { w, orgId, project } = await company();
+  const t = w.TaskManager.create({ projectId: project.id, title: 'Can task', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')] }).task;
+  ok(t.visibleTo.includes(id(w, 'mert.manager')), 'manager should see report task');
+  ok(w.OrgManager.setRole(orgId, id(w, 'mert.manager'), 'employee').ok, 'demotion failed');
+  eq(w.OrgManager.getMember(orgId, id(w, 'can.employee')).managerId, id(w, 'olga.owner'));
+  ok(!w.TaskManager.getById(t.id).visibleTo.includes(id(w, 'mert.manager')), 'former manager still in visibleTo');
+});
+
+await test('UC-C4 removing a member: open tasks move to their manager, done tasks stay', async () => {
+  const { w, orgId, project } = await company();
+  const can = id(w, 'can.employee');
+  const open = w.TaskManager.create({ projectId: project.id, title: 'Open', dueDate: '2026-12-20', assigneeIds: [can] }).task;
+  const done = w.TaskManager.create({ projectId: project.id, title: 'Done', dueDate: '2026-12-20', assigneeIds: [can], status: 'done' }).task;
+  ok(!w.OrgManager.removeMember(orgId, id(w, 'olga.owner')).ok, 'owner removed');
+  ok(w.OrgManager.removeMember(orgId, can).ok, 'remove failed');
+  eq(w.TaskManager.getById(open.id).assigneeIds, [id(w, 'mert.manager')]);
+  eq(w.TaskManager.getById(done.id).assigneeIds, [can]);
+  await as(w, 'mert@t.io');
+  ok(!w.OrgManager.removeMember(orgId, id(w, 'zeynep.employee')).ok, 'manager removed a member');
+});
+
+await test('UC-C5 a manager with a team cannot leave; an employee can', async () => {
+  const { w, orgId } = await company();
+  await as(w, 'mert@t.io');
+  ok(!w.OrgManager.leaveOrg(orgId).ok, 'manager with reports left');
+  await as(w, 'ece@t.io');
+  ok(w.OrgManager.leaveOrg(orgId).ok, 'employee could not leave');
+  ok(!w.OrgManager.getMember(orgId, id(w, 'ece.employee')), 'still a member');
+});
+
+await test('UC-C6 only owner/managers create company projects; deletion rights', async () => {
+  const { w, orgId } = await company();
+  await as(w, 'can@t.io');
+  ok(!w.ProjectManager.create({ name: 'Nope', scope: 'org', orgId }).ok, 'employee created a company project');
+  await as(w, 'mert@t.io');
+  const mine = w.ProjectManager.create({ name: 'Team board', scope: 'org', orgId }).project;
+  ok(mine, 'manager could not create a company project');
+  await as(w, 'can@t.io');
+  ok(!w.ProjectManager.deleteProject(mine.id).ok, 'employee deleted a project');
+  await as(w, 'olga@t.io');
+  ok(w.ProjectManager.deleteProject(mine.id).ok, 'owner could not delete');
+});
+
+/* ═════════ D. Tasks, approval, visibility ═════════ */
+group('D. Tasks, approval, visibility');
+
+await test('UC-D1 employees can only assign themselves', async () => {
+  const { w, project } = await company();
+  await as(w, 'can@t.io');
+  const r = w.TaskManager.create({ projectId: project.id, title: 'x', dueDate: '2026-12-20', assigneeIds: [id(w, 'zeynep.employee')] });
+  ok(!r.ok, 'assigned a colleague');
+  const self = w.TaskManager.create({ projectId: project.id, title: 'mine', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee'), id(w, 'zeynep.employee')] });
+  eq(self.task.assigneeIds, [id(w, 'can.employee')], 'colleague should be dropped');
+});
+
+await test('UC-D2 approval flow: Done → In Review → approve / revision with note', async () => {
+  const { w, project } = await company();
+  await as(w, 'mert@t.io');
+  const t = w.TaskManager.create({ projectId: project.id, title: 'Pricing', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')], requiresApproval: true }).task;
+  await as(w, 'can@t.io');
+  ok(w.NotificationManager.mine().some(n => n.type === 'assigned'), 'assignee not notified');
+  w.TaskManager.moveTask(t.id, 'inprogress');
+  w.TaskManager.moveTask(t.id, 'done');
+  eq(w.TaskManager.getById(t.id).status, 'inreview', 'should wait for approval');
+  await as(w, 'mert@t.io');
+  ok(w.NotificationManager.mine().some(n => n.type === 'submitted'), 'reviewer not notified');
+  ok(!w.TaskManager.requestRevision(t.id, '').ok, 'revision without a note');
+  ok(w.TaskManager.requestRevision(t.id, 'Fix totals').ok, 'revision failed');
+  eq(w.TaskManager.getById(t.id).status, 'inprogress');
+  await as(w, 'can@t.io');
+  w.TaskManager.submitForReview(t.id, 'fixed');
+  await as(w, 'mert@t.io');
+  ok(w.TaskManager.approve(t.id).ok, 'approve failed');
+  eq([w.TaskManager.getById(t.id).status, w.TaskManager.getById(t.id).approvedBy], ['done', id(w, 'mert.manager')]);
+  await as(w, 'can@t.io');
+  ok(!w.TaskManager.moveTask(t.id, 'inprogress').ok, 'approved task reopened by assignee');
+});
+
+await test('UC-D3 visibleTo = assignee + assigner + owner + managers above', async () => {
+  const { w, project } = await company();
+  const t = w.TaskManager.create({ projectId: project.id, title: 'x', dueDate: '2026-12-20', assigneeIds: [id(w, 'zeynep.employee')] }).task;
+  const who = t.visibleTo.map(x => w.OrgManager.userName(x).split(' ')[0]).sort();
+  eq(who, ['Mert', 'Olga', 'Zeynep']);
+});
+
+await test('UC-D4 colleagues do not see each other’s tasks; managers see their team', async () => {
+  const { w, project } = await company();
+  const t = w.TaskManager.create({ projectId: project.id, title: 'Zeynep only', dueDate: '2026-12-20', assigneeIds: [id(w, 'zeynep.employee')] }).task;
+  await as(w, 'can@t.io');
+  ok(!w.PermissionGuard.canViewTask(w.TaskManager.getById(t.id)), 'colleague can see it');
+  await as(w, 'ece@t.io');
+  ok(!w.PermissionGuard.canViewTask(w.TaskManager.getById(t.id)), 'other team can see it');
+  await as(w, 'mert@t.io');
+  ok(w.PermissionGuard.canViewTask(w.TaskManager.getById(t.id)), 'manager cannot see it');
+});
+
+await test('UC-D5 assignees request changes instead of editing', async () => {
+  const { w, project } = await company();
+  const t = w.TaskManager.create({ projectId: project.id, title: 'Spec', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')] }).task;
+  await as(w, 'can@t.io');
+  ok(!w.TaskManager.update(t.id, { dueDate: '2027-01-01' }).ok, 'assignee edited the due date');
+  ok(w.TaskManager.requestChange(t.id, 'Need one more week').ok, 'request failed');
+  await as(w, 'olga@t.io');
+  ok(w.NotificationManager.mine().some(n => n.type === 'request'), 'assigner not told');
+});
+
+/* ═════════ E. Shared boards ═════════ */
+group('E. Shared boards');
+
+async function sharedBoard() {
+  const w = newWorld();
+  await signUp(w, 'Vera Viewer', 'vera@t.io');
+  await signUp(w, 'Emre Editor', 'emre@t.io');
+  await signUp(w, 'Bora Owner', 'bora@t.io');
+  const board = w.ProjectManager.create({ name: 'Side project', scope: 'personal' }).project;
+  const seed = w.TaskManager.create({ projectId: board.id, title: 'Seed', dueDate: '2026-12-20' }).task;
+  const ed = w.InviteManager.createProjectLink(board.id, 'editor').invite.code;
+  const vi = w.InviteManager.createProjectLink(board.id, 'viewer').invite.code;
+  await as(w, 'emre@t.io'); await w.InviteManager.acceptCode(ed);
+  await as(w, 'vera@t.io'); await w.InviteManager.acceptCode(vi);
+  await as(w, 'bora@t.io');
+  return { w, board, seed };
+}
+
+await test('UC-E1 sharing turns the board and its tasks into shared ones', async () => {
+  const { w, board, seed } = await sharedBoard();
+  eq([w.ProjectManager.getById(board.id).scope, w.TaskManager.getById(seed.id).scope], ['shared', 'shared']);
+  eq(w.ProjectManager.getById(board.id).memberIds.length, 2);
+  eq(w.ProjectManager.getById(board.id).editorIds, [id(w, 'emre.editor')]);
+});
+
+await test('UC-E2 editors add and assign; viewers only move their own tasks', async () => {
+  const { w, board } = await sharedBoard();
+  await as(w, 'emre@t.io');
+  const t = w.TaskManager.create({ projectId: board.id, title: 'For Vera', dueDate: '2026-12-20', assigneeIds: [id(w, 'vera.viewer')] });
+  ok(t.ok, t.msg);
+  await as(w, 'vera@t.io');
+  ok(!w.TaskManager.create({ projectId: board.id, title: 'x', dueDate: '2026-12-20' }).ok, 'viewer created a task');
+  ok(!w.TaskManager.update(t.task.id, { title: 'hacked' }).ok, 'viewer edited a task');
+  ok(w.TaskManager.moveTask(t.task.id, 'inprogress').ok, 'viewer could not move own task');
+});
+
+await test('UC-E3 leaving returns open tasks to the owner; private only when empty', async () => {
+  const { w, board } = await sharedBoard();
+  const t = w.TaskManager.create({ projectId: board.id, title: 'Emre work', dueDate: '2026-12-20', assigneeIds: [id(w, 'emre.editor')] }).task;
+  ok(!w.ProjectManager.makePrivate(board.id).ok, 'made private with members');
+  await as(w, 'emre@t.io');
+  ok(w.ProjectManager.leave(board.id).ok, 'leave failed');
+  eq(w.TaskManager.getById(t.id).assigneeIds, [id(w, 'bora.owner')]);
+  await as(w, 'bora@t.io');
+  ok(w.ProjectManager.removeMember(board.id, id(w, 'vera.viewer')).ok, 'remove failed');
+  ok(w.ProjectManager.makePrivate(board.id).ok, 'could not make private when empty');
+});
+
+await test('UC-E4 only the board owner manages people', async () => {
+  const { w, board } = await sharedBoard();
+  await as(w, 'emre@t.io');
+  ok(!w.ProjectManager.removeMember(board.id, id(w, 'vera.viewer')).ok, 'editor removed a member');
+  ok(!w.InviteManager.createProjectLink(board.id, 'editor').ok, 'editor created an invite link');
+});
+
+/* ═════════ F. Privacy ═════════ */
+group('F. Privacy');
+
+await test('UC-F1 day plans are private, even from the owner', async () => {
+  const { w } = await company();
+  await as(w, 'can@t.io');
+  const plan = w.PersonalPlanner.getPlan('2026-12-10');
+  plan.notes = 'secret';
+  w.DataStore.put('plans', { ...plan });
+  await as(w, 'olga@t.io');
+  eq(w.PersonalPlanner.getPlan('2026-12-10').notes, '', 'owner sees Can’s plan');
+  ok(!w.PermissionGuard.canViewPlan(w.DataStore.get('plans', `${id(w, 'can.employee')}_2026-12-10`)), 'canViewPlan allowed it');
+});
+
+await test('UC-F2 notifications reach only their recipient', async () => {
+  const { w, project } = await company();
+  w.TaskManager.create({ projectId: project.id, title: 'For Can', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')] });
+  await as(w, 'zeynep@t.io');
+  ok(!w.NotificationManager.mine().some(n => n.taskTitle === 'For Can'), 'Zeynep got Can’s notification');
+});
+
+/* ═════════ G. Sample company project ═════════ */
+group('G. Sample: "Örnek Yazılım" mobile app project');
+
+await test('UC-G1 a company runs a project from invite to approval', async () => {
+  const w = newWorld();
+  const { orgId } = await signUp(w, 'Selin Kaya', 'selin@ornek.io', { mode: 'create', orgName: 'Örnek Yazılım A.Ş.' });
+  const leadCode = w.OrgManager.createInvite(orgId, { role: 'manager' }).invite.code;
+  await signUp(w, 'Kerem Aydın', 'kerem@ornek.io', { mode: 'join', inviteCode: leadCode });
+  await as(w, 'selin@ornek.io');
+  const devCode = w.OrgManager.createInvite(orgId, { role: 'employee', managerId: id(w, 'kerem.aydin') }).invite.code;
+  await signUp(w, 'Ayşe Demir', 'ayse@ornek.io', { mode: 'join', inviteCode: devCode });
+  await signUp(w, 'Burak Şahin', 'burak@ornek.io', { mode: 'join', inviteCode: devCode });
+
+  await as(w, 'kerem@ornek.io');
+  const app = w.ProjectManager.create({ name: 'Mobil Uygulama v1', scope: 'org', orgId, color: '#0984e3' }).project;
+  const mk = (title, who, extra = {}) => w.TaskManager.create({ projectId: app.id, title, dueDate: '2026-12-15', assigneeIds: [id(w, who)], requiresApproval: true, ...extra }).task;
+  const login = mk('Giriş ekranı', 'ayse.demir', { priority: 'high' });
+  const api = mk('API bağlantısı', 'burak.sahin', { priority: 'critical' });
+  mk('Ayarlar sayfası', 'ayse.demir', { priority: 'low' });
+
+  await as(w, 'ayse@ornek.io');
+  w.TaskManager.moveTask(login.id, 'inprogress');
+  w.TaskManager.submitForReview(login.id, 'Tasarım tamam');
+  await as(w, 'burak@ornek.io');
+  w.TaskManager.moveTask(api.id, 'inprogress');
+  w.TaskManager.moveTask(api.id, 'done'); // needs approval → In Review
+  await as(w, 'kerem@ornek.io');
+  ok(w.TaskManager.approve(login.id, 'Harika').ok, 'approve failed');
+  ok(w.TaskManager.requestRevision(api.id, 'Hata yönetimi eksik').ok, 'revision failed');
+
+  const board = s => w.TaskManager.getByProject(app.id).filter(t => t.status === s).map(t => t.title);
+  eq({ todo: board('todo'), inprogress: board('inprogress'), inreview: board('inreview'), done: board('done') },
+    { todo: ['Ayarlar sayfası'], inprogress: ['API bağlantısı'], inreview: [], done: ['Giriş ekranı'] });
+  eq(w.OrgManager.getMembers(orgId).map(m => `${w.OrgManager.userName(m.userId)}:${m.role}`),
+    ['Selin Kaya:owner', 'Kerem Aydın:manager', 'Ayşe Demir:employee', 'Burak Şahin:employee']);
+  await as(w, 'burak@ornek.io');
+  eq(w.TaskManager.getByProject(app.id).map(t => t.title), ['API bağlantısı'], 'Burak should only see his task');
+});
+
+process.exit(summary() ? 1 : 0);

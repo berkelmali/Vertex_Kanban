@@ -263,11 +263,16 @@ No real project or login needed:
 ```bash
 firebase emulators:start --project demo-vertex --only auth,firestore
 ```
-Open the app with `?emulator=1` (e.g. `http://localhost:8000/?emulator=1`). The security rules have their own tests:
-```bash
-cd tests/rules && npm install
-node rules.test.mjs          # with the emulators running, or: npm test
-```
+Open the app with `?emulator=1` (e.g. `http://localhost:8000/?emulator=1`).
+
+---
+
+## ✅ Tests
+
+- **Management use cases** (31 scenarios: accounts, invite codes, hierarchy, approval, shared boards, privacy, a sample company project): `node tests/app/usecases.test.mjs` — no install needed.
+- **Security rules** (44 checks against the Firestore emulator): `cd tests/rules && npm install && npm test`.
+
+The full list of use cases is in [tests/README.md](tests/README.md).
 
 ---
 
