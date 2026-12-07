@@ -907,7 +907,8 @@ const App = (() => {
     closeMenus();
     const task = TaskManager.getById(taskId);
     if (!task) return;
-    const canPlan = task.status !== 'done' && (task.scope === 'personal' || PermissionGuard.isAssignee(task)) && !PersonalPlanner.isPlanned(taskId);
+    const planned = PersonalPlanner.isPlanned(taskId);
+    const canPlan = task.status !== 'done' && (task.scope === 'personal' || PermissionGuard.isAssignee(task)) && !planned;
     const canDel = PermissionGuard.canDelegate(task);
     const menu = document.createElement('div');
     menu.className = 'context-menu';
@@ -916,6 +917,7 @@ const App = (() => {
       ${PermissionGuard.canEditTask(task) ? '<button data-menu="edit">✏️ Edit</button>' : ''}
       ${canDel ? `<button data-menu="delegate">↳ ${task.scope === 'org' ? 'Delegate a piece' : 'Split sub-task'}</button>` : ''}
       ${canPlan ? '<button data-menu="plan">☀ Add to today</button>' : ''}
+      ${planned ? '<button data-menu="unplan">☀ Remove from my plan</button>' : ''}
       ${PermissionGuard.canEditTask(task) ? '<button class="danger" data-menu="delete">🗑️ Delete</button>' : ''}`;
     document.body.appendChild(menu);
     const rect = (e.target.closest('button') || e.target).getBoundingClientRect();
@@ -930,6 +932,7 @@ const App = (() => {
       if (btn.dataset.menu === 'edit') ModalController.openTaskModal(null, taskId);
       if (btn.dataset.menu === 'delegate') ModalController.openTaskModal('todo', null, { parentTaskId: taskId });
       if (btn.dataset.menu === 'plan') { const r = PersonalPlanner.addTaskToDay(taskId); if (!r.ok) NotificationManager.showToast('info', r.msg); }
+      if (btn.dataset.menu === 'unplan') { const r = PersonalPlanner.removeTaskFromPlan(taskId); if (!r.ok) NotificationManager.showToast('info', r.msg); }
       if (btn.dataset.menu === 'delete') {
         ModalController.showConfirm('Delete Task', `Delete "${task.title}"? This cannot be undone.`, () => {
           const r = TaskManager.deleteTask(taskId);

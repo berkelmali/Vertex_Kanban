@@ -466,6 +466,12 @@ const ModalController = (() => {
         if (!r.ok) NotificationManager.showToast('info', r.msg);
         renderDetail();
       });
+    } else if (PersonalPlanner.isPlanned(task.id)) {
+      add('unplan', '☀ Remove from my plan', 'btn-ghost', () => {
+        const r = PersonalPlanner.removeTaskFromPlan(task.id);
+        if (!r.ok) NotificationManager.showToast('info', r.msg);
+        renderDetail();
+      });
     }
     if (task.status === 'todo' && PermissionGuard.canMoveTask(task, 'inprogress')) {
       add('start', '▶ Start', 'btn-ghost', () => runMove(task.id, 'inprogress'));

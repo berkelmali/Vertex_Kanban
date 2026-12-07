@@ -48,6 +48,13 @@ node tests/app/usecases.test.mjs
 | UC-H3 | Roll-up stats, delegate activity log, and all-pieces-done notification |
 | UC-H4 | Renaming parent syncs `parentTitle`; deleting parent unlinks children |
 | UC-H5 | Shared/personal board task splitting respects Editor/Viewer roles |
+| UC-I1 | ☀ Today shows an Undo toast; Undo removes exactly that block, and only once |
+| UC-I2 | Undo keeps everything else changed in the plan meanwhile (other blocks, notes, to-dos) |
+| UC-I3 | Moving a planned task to another hour can be undone |
+| UC-I4 | "Remove from my plan" clears every day and Top 3; Undo puts all of it back |
+| UC-I5 | The Today list "−" removes one day only and leaves Top 3 |
+| UC-I6 | An undo never touches another person's plan |
+| UC-I7 | A stale undo reports it instead of guessing |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source

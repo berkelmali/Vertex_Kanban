@@ -11,13 +11,14 @@ const NotificationManager = (() => {
   const MAX_PER_USER = 100;
   const ICONS = {
     assigned: '📌', submitted: '📤', approved: '✅', revision: '🔁', completed: '🏁', moved: '↗', updated: '✎',
-    deleted: '✕', comment: '💬', request: '✋', reminder: '⏰', member: '👥', role: '🛡', created: '✚', info: 'ℹ', invite: '📨'
+    deleted: '✕', comment: '💬', request: '✋', reminder: '⏰', member: '👥', role: '🛡', created: '✚', info: 'ℹ', invite: '📨',
+    planned: '☀', unplanned: '☀', undone: '↩'
   };
   const TITLES = {
     assigned: 'New Task Assigned', submitted: 'Waiting for Your Review', approved: 'Task Approved', revision: 'Revision Requested',
     completed: 'Task Completed', moved: 'Task Moved', updated: 'Task Updated', deleted: 'Task Deleted', comment: 'New Comment',
     request: 'Change Requested', reminder: 'Reminder', member: 'Team Update', role: 'Role Update', created: 'Task Created', info: 'Info',
-    invite: 'New Invitation'
+    invite: 'New Invitation', planned: 'Added to Your Plan', unplanned: 'Removed from Your Plan', undone: 'Undone'
   };
   const seen = new Set();
   let reminderInterval = null;
@@ -165,11 +166,33 @@ const NotificationManager = (() => {
   }
 
   /* ── Toast ── */
-  function showToast(type, message, taskId, detail, link) {
+  /* ── Toasts ──
+     action: { label, run } adds a button (e.g. Undo). The newest action toast
+     also answers Ctrl+Z / Cmd+Z while no text field has focus. */
+  let pendingAction = null; // { run, dismiss }
+  let undoKeyBound = false;
+
+  function isEditable(el) {
+    return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  }
+
+  function bindUndoKey() {
+    if (undoKeyBound) return;
+    undoKeyBound = true;
+    document.addEventListener('keydown', e => {
+      if (!pendingAction || e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      if (isEditable(document.activeElement)) return; // the field's own undo
+      e.preventDefault();
+      pendingAction.trigger();
+    });
+  }
+
+  function showToast(type, message, taskId, detail, link, action) {
     const container = document.getElementById('toastContainer');
     if (!container) return;
     const toast = document.createElement('div');
-    toast.className = 'toast';
+    toast.className = `toast${action ? ' has-action' : ''}`;
+    toast.setAttribute('role', 'status');
     const clickable = taskId || (link && /^#\//.test(link));
     if (clickable) toast.style.cursor = 'pointer';
     toast.innerHTML = `
@@ -179,12 +202,44 @@ const NotificationManager = (() => {
         <div class="toast-msg">${Utils.esc(message)}</div>
         ${detail ? `<div class="toast-detail">${Utils.esc(detail)}</div>` : ''}
         ${clickable ? '<div class="toast-link">Click to view →</div>' : ''}
-      </div>`;
-    const dismiss = () => { toast.classList.add('removing'); setTimeout(() => toast.remove(), 300); };
+      </div>
+      ${action ? `<button type="button" class="toast-action" title="${Utils.esc(action.label)} (Ctrl+Z)">${Utils.esc(action.label)}</button>` : ''}`;
+    let timer = null;
+    const dismiss = () => {
+      clearTimeout(timer);
+      if (pendingAction && pendingAction.toast === toast) pendingAction = null;
+      toast.classList.add('removing');
+      setTimeout(() => toast.remove(), 300);
+    };
+    const duration = action ? 8000 : clickable ? 8000 : 4000;
+    const arm = () => { clearTimeout(timer); timer = setTimeout(dismiss, duration); };
     if (clickable) toast.addEventListener('click', () => { if (taskId) App.openTask(taskId); else location.hash = link; dismiss(); });
+    if (action) {
+      const trigger = () => {
+        dismiss();
+        const r = action.run();
+        if (r && r.msg) showToast(r.ok ? 'undone' : 'info', r.msg);
+      };
+      toast.querySelector('.toast-action').addEventListener('click', e => { e.stopPropagation(); trigger(); });
+      // Reading or reaching for the button keeps the toast up.
+      toast.addEventListener('mouseenter', () => clearTimeout(timer));
+      toast.addEventListener('mouseleave', arm);
+      toast.addEventListener('focusin', () => clearTimeout(timer));
+      pendingAction = { toast, trigger };
+      bindUndoKey();
+    }
     container.appendChild(toast);
-    while (container.children.length > 4) container.firstElementChild.remove();
-    setTimeout(dismiss, clickable ? 8000 : 4000);
+    while (container.children.length > 4) {
+      const oldest = container.firstElementChild;
+      if (pendingAction && pendingAction.toast === oldest) pendingAction = null;
+      oldest.remove();
+    }
+    arm();
+  }
+
+  /** A toast with an Undo button; undo() returns { ok, msg }. */
+  function showUndo(type, message, undo) {
+    showToast(type, message, null, null, null, { label: 'Undo', run: undo });
   }
 
   /* ── Reminders (tasks you own or are assigned to) ── */
@@ -227,6 +282,6 @@ const NotificationManager = (() => {
 
   return {
     notify, notifySelf, mine, primeSeen, onStoreChange, clearAll, markAllRead, getUnreadCount,
-    updateBadge, renderPanel, showToast, startReminderChecker, stopReminderChecker
+    updateBadge, renderPanel, showToast, showUndo, startReminderChecker, stopReminderChecker
   };
 })();

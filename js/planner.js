@@ -79,25 +79,91 @@ const PersonalPlanner = (() => {
     return task.scope === 'personal' ? task.createdBy === me() : PermissionGuard.isAssignee(task);
   }
 
+  /* ── Undo ──
+     Every change below returns an undo that reverses only that change, on the
+     day it was made, so anything else edited in the plan meanwhile is kept.
+     An undo runs once; it never touches another person's plan. */
+
+  /** Applies fn to the signed-in person's plan for date; fn returns false when nothing changed. */
+  function editPlan(date, fn) {
+    const plan = getPlan(date);
+    if (plan.userId !== me() || fn(plan) === false) return false;
+    savePlan(plan);
+    return true;
+  }
+
+  function undoOnce(fn, doneMsg) {
+    let used = false;
+    return () => {
+      if (used) return { ok: false, msg: 'Already undone' };
+      used = true;
+      return fn() ? { ok: true, msg: doneMsg } : { ok: false, msg: 'Nothing to undo: the plan has changed since' };
+    };
+  }
+
+  const whenLabel = date => (date === Utils.dayStr() ? 'today' : Utils.fmtShort(date));
+
   /** "Add to my plan" bridge from a board/assigned task into the private timeline. */
-  function addTaskToDay(taskId, date = Utils.dayStr(), hour = null) {
+  function addTaskToDay(taskId, date = Utils.dayStr(), hour = null, { silent = false } = {}) {
     const task = TaskManager.getById(taskId);
     if (!canPlanTask(task)) return { ok: false, msg: 'You can only plan tasks that are assigned to you' };
     const plan = getPlan(date);
     const existing = plan.blocks.find(b => b.taskId === taskId);
     let placed;
+    let undo;
     if (existing) {
       if (hour === null) return { ok: false, msg: `Already in your plan at ${Utils.hourLabel(existing.hour)}` };
+      const blockId = existing.id;
+      const previous = existing.hour;
       existing.hour = hour;
       placed = hour;
+      undo = undoOnce(() => editPlan(date, p => {
+        const b = p.blocks.find(x => x.id === blockId);
+        if (!b || b.hour !== placed) return false;
+        b.hour = previous;
+      }), `"${task.title}" is back at ${Utils.hourLabel(previous)}`);
     } else {
       placed = hour === null ? nextFreeHour(plan, date) : hour;
-      plan.blocks.push({ id: Utils.uid(), hour: placed, title: task.title, taskId, done: false });
+      const block = { id: Utils.uid(), hour: placed, title: task.title, taskId, done: false };
+      plan.blocks.push(block);
+      undo = undoOnce(() => editPlan(date, p => {
+        const before = p.blocks.length;
+        p.blocks = p.blocks.filter(b => b.id !== block.id);
+        return p.blocks.length !== before;
+      }), `"${task.title}" is no longer planned for ${whenLabel(date)}`);
     }
     savePlan(plan);
-    const when = date === Utils.dayStr() ? 'today' : Utils.fmtShort(date);
-    NotificationManager.showToast('created', `"${task.title}" planned for ${when} at ${Utils.hourLabel(placed)}`);
-    return { ok: true, hour: placed };
+    if (!silent) NotificationManager.showUndo('planned', `"${task.title}" planned for ${whenLabel(date)} at ${Utils.hourLabel(placed)}`, undo);
+    return { ok: true, hour: placed, undo };
+  }
+
+  /**
+   * Takes a task out of the signed-in person's plan: one day (date) or every day
+   * from today on (default), time blocks and, with includeTop3, Top 3 slots.
+   */
+  function removeTaskFromPlan(taskId, { date = null, includeTop3 = true, silent = false } = {}) {
+    const dates = date ? [date] : myFuturePlans().map(p => p.date);
+    const removed = [];
+    dates.forEach(d => editPlan(d, plan => {
+      const blocks = plan.blocks.filter(b => b.taskId === taskId);
+      const top = includeTop3 ? plan.top.map((slot, index) => (slot && slot.taskId === taskId ? { index, slot } : null)).filter(Boolean) : [];
+      if (!blocks.length && !top.length) return false;
+      plan.blocks = plan.blocks.filter(b => b.taskId !== taskId);
+      top.forEach(({ index }) => { plan.top[index] = null; });
+      removed.push({ date: d, blocks, top });
+    }));
+    if (!removed.length) return { ok: false, msg: 'This task is not in your plan' };
+
+    const title = TaskManager.getById(taskId)?.title || removed[0].blocks[0]?.title || 'Task';
+    const undo = undoOnce(() => removed.map(r => editPlan(r.date, p => {
+      let changed = false;
+      r.blocks.forEach(b => { if (!p.blocks.some(x => x.id === b.id)) { p.blocks.push(b); changed = true; } });
+      r.top.forEach(({ index, slot }) => { if (!p.top[index]) { p.top[index] = slot; changed = true; } });
+      return changed;
+    })).some(Boolean), `"${title}" is back in your plan`);
+    const where = removed.length === 1 ? whenLabel(removed[0].date) : `${removed.length} days`;
+    if (!silent) NotificationManager.showUndo('unplanned', `"${title}" removed from your plan (${where})`, undo);
+    return { ok: true, removed, undo };
   }
 
   /** Personal tasks you own; shared-board and active-company tasks assigned to you. */
@@ -209,7 +275,9 @@ const PersonalPlanner = (() => {
               ${planned ? '<span>· planned</span>' : ''}
             </div>
           </div>
-          ${planned ? '' : `<button class="icon-btn" data-plan-action="quick-plan" data-task-id="${esc(t.id)}" title="Add at next free hour">+</button>`}
+          ${planned
+            ? `<button class="icon-btn" data-plan-action="unplan" data-task-id="${esc(t.id)}" title="Remove from this day's plan" aria-label="Remove ${esc(t.title)} from this day's plan">−</button>`
+            : `<button class="icon-btn" data-plan-action="quick-plan" data-task-id="${esc(t.id)}" title="Add at next free hour" aria-label="Add ${esc(t.title)} at the next free hour">+</button>`}
         </div>`;
     }).join('') : '<div class="muted small">Nothing open. Tasks assigned to you and your personal tasks show up here.</div>';
 
@@ -293,6 +361,19 @@ const PersonalPlanner = (() => {
     rerenderToday();
   }
 
+  /** × on a time block, with Undo (the block comes back with its hour and done state). */
+  function removeBlock(blockId) {
+    const date = currentDate;
+    const block = getPlan(date).blocks.find(b => b.id === blockId);
+    mutate(p => { p.blocks = p.blocks.filter(b => b.id !== blockId); });
+    if (!block) return;
+    const undo = undoOnce(() => editPlan(date, p => {
+      if (p.blocks.some(b => b.id === block.id)) return false;
+      p.blocks.push(block);
+    }), `"${block.title}" is back at ${Utils.hourLabel(block.hour)}`);
+    NotificationManager.showUndo('unplanned', `"${block.title}" removed from ${Utils.hourLabel(block.hour)}`, undo);
+  }
+
   function bindToday() {
     if (todayBound) return;
     const el = $('viewToday');
@@ -307,7 +388,8 @@ const PersonalPlanner = (() => {
       const action = btn.dataset.planAction;
       if (action === 'open-task') { ModalController.openDetailModal(btn.dataset.taskId); return; }
       if (action === 'quick-plan') { addTaskToDay(btn.dataset.taskId, currentDate); rerenderToday(); return; }
-      if (action === 'remove-block') { mutate(p => { p.blocks = p.blocks.filter(b => b.id !== btn.dataset.id); }); return; }
+      if (action === 'unplan') { removeTaskFromPlan(btn.dataset.taskId, { date: currentDate, includeTop3: false }); rerenderToday(); return; }
+      if (action === 'remove-block') { removeBlock(btn.dataset.id); return; }
       if (action === 'remove-todo') { e.preventDefault(); mutate(p => { p.todos = p.todos.filter(t => t.id !== btn.dataset.id); }); return; }
       if (action === 'clear-focus') { mutate(p => { p.top[Number(btn.dataset.index)] = null; }); return; }
       if (action === 'add-block') { openInlineAdd(btn); }
@@ -510,5 +592,5 @@ const PersonalPlanner = (() => {
     });
   }
 
-  return { getPlan, addTaskToDay, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
+  return { getPlan, addTaskToDay, removeTaskFromPlan, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
 })();

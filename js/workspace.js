@@ -61,6 +61,7 @@ const WorkspaceViews = (() => {
     if (action === 'start') r = TaskManager.moveTask(taskId, 'inprogress');
     if (action === 'complete') r = TaskManager.moveTask(taskId, 'done');
     if (action === 'plan') r = PersonalPlanner.addTaskToDay(taskId);
+    if (action === 'unplan') r = PersonalPlanner.removeTaskFromPlan(taskId);
     if (action === 'open') { ModalController.openDetailModal(taskId); return; }
     if (action === 'approve') r = TaskManager.approve(taskId, '');
     if (action === 'submit') {
@@ -108,7 +109,8 @@ const WorkspaceViews = (() => {
         if (t.requiresApproval && !PermissionGuard.canReview(t)) actions.push(`<button class="btn btn-primary btn-sm" data-ws-action="submit" data-task-id="${esc(t.id)}">📤 Send for review</button>`);
         else if (PermissionGuard.canMoveTask(t, 'done')) actions.push(`<button class="btn btn-primary btn-sm" data-ws-action="complete" data-task-id="${esc(t.id)}">🏁 Complete</button>`);
       }
-      if (t.status !== 'done' && !PersonalPlanner.isPlanned(t.id)) actions.push(`<button class="btn btn-ghost btn-sm" data-ws-action="plan" data-task-id="${esc(t.id)}">☀ Add to today</button>`);
+      if (PersonalPlanner.isPlanned(t.id)) actions.push(`<button class="btn btn-ghost btn-sm" data-ws-action="unplan" data-task-id="${esc(t.id)}" title="${esc(PersonalPlanner.describePlacement(t.id))} · click to remove from your plan">☀ Planned ×</button>`);
+      else if (t.status !== 'done') actions.push(`<button class="btn btn-ghost btn-sm" data-ws-action="plan" data-task-id="${esc(t.id)}">☀ Add to today</button>`);
       const lastRevision = t.revisionCount && t.status === 'inprogress'
         ? TaskManager.getComments(t.id).filter(c => c.kind === 'revision').pop() : null;
       const pTitle = t.parentTaskId ? (TaskManager.getById(t.parentTaskId)?.title || t.parentTitle) : '';

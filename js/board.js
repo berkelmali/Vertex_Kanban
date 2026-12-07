@@ -129,7 +129,7 @@ const BoardRenderer = (() => {
     if (task.approvedBy && task.status === 'done') flags.push(`<span class="card-flag flag-approved flag-stamp" title="Approved by ${esc(OrgManager.userName(task.approvedBy))}">✓ Approved · ${esc(Utils.initials(OrgManager.userName(task.approvedBy)))}</span>`);
     if (task.revisionCount && task.status !== 'done') flags.push(`<span class="card-flag flag-revision">↻ Revision ${task.revisionCount}</span>`);
     if (team && mine && task.assignedBy && task.assignedBy !== u) flags.push(`<span class="card-flag flag-from">From ${esc(OrgManager.userName(task.assignedBy).split(' ')[0])}</span>`);
-    if (planned) flags.push('<span class="card-flag flag-today" title="In your personal plan">☀ Planned</span>');
+    if (planned) flags.push(`<button type="button" class="card-flag flag-today flag-toggle" data-card-action="unplan" title="${esc(PersonalPlanner.describePlacement(task.id))} · click to remove from your plan" aria-label="Remove from your plan">☀ Planned <span aria-hidden="true">×</span></button>`);
     if (commentCount) flags.push(`<span class="card-flag flag-comments">💬 ${commentCount}</span>`);
 
     const chainHtml = stats && stats.total > 0 ? `
@@ -213,6 +213,7 @@ const BoardRenderer = (() => {
       case 'submit': runOrConfirm(() => TaskManager.submitForReview(taskId, '')); break;
       case 'approve': result = TaskManager.approve(taskId, ''); break;
       case 'plan': result = PersonalPlanner.addTaskToDay(taskId); break;
+      case 'unplan': result = PersonalPlanner.removeTaskFromPlan(taskId); break;
     }
     if (result && !result.ok) NotificationManager.showToast('info', result.msg);
   }

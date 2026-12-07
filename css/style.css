@@ -286,6 +286,10 @@ body:not([data-view="board"]) .board-tools{display:none}
 .flag-revision{background:#fdeee6;color:#b2502c}
 .flag-from{background:#f3ede3;color:var(--text-secondary)}
 .flag-today{background:#fff5d6;color:#8a5a00}
+.flag-toggle{border:0;font-family:inherit;cursor:pointer;transition:background .15s,color .15s}
+.flag-toggle span{opacity:.55;font-weight:700}
+.flag-toggle:hover,.flag-toggle:focus-visible{background:#ffe9a8;color:#6b4500}
+.flag-toggle:hover span,.flag-toggle:focus-visible span{opacity:1}
 .flag-comments{background:transparent;color:var(--text-muted);padding-left:2px}
 .task-card-footer{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .task-card-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -513,6 +517,8 @@ body:not([data-view="board"]) .board-tools{display:none}
 .toast-msg{font-size:12px;color:var(--text-muted);word-break:break-word}
 .toast-detail{font-size:11.5px;color:var(--text-secondary);margin-top:3px;font-style:italic}
 .toast-link{font-size:10px;color:var(--accent-cyan);margin-top:3px}
+.toast-action{flex-shrink:0;align-self:center;font:inherit;font-size:12.5px;font-weight:700;color:var(--accent-cyan);background:transparent;border:1px solid currentColor;border-radius:999px;padding:5px 12px;cursor:pointer;transition:background .15s,color .15s}
+.toast-action:hover,.toast-action:focus-visible{background:var(--accent-cyan);color:#fff;outline:none}
 
 /* ═══════════════ MENUS ═══════════════ */
 .context-menu,.popover-menu{position:fixed;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:6px;box-shadow:0 10px 30px rgba(0,0,0,0.14);z-index:1500;min-width:170px;color:var(--text-primary)}

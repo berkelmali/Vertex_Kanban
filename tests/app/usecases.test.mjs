@@ -584,4 +584,107 @@ await test('UC-H5 shared and personal board splitting respects Editor / Viewer r
   }).ok, 'viewer created sub-task');
 });
 
+/* ═════════ I. ☀ Today and undo ═════════ */
+group('I. ☀ Today and undo');
+
+/** Pia, signed in, with a personal board and two open tasks. Toasts are recorded, not shown. */
+async function planner() {
+  const w = newWorld();
+  await signUp(w, 'Pia Planner', 'pia@t.io');
+  const board = w.ProjectManager.create({ name: 'Mine', scope: 'personal' }).project;
+  const mk = title => w.TaskManager.create({ projectId: board.id, title, dueDate: '2026-12-20' }).task;
+  const toasts = [];
+  w.NotificationManager.showUndo = (type, msg, undo) => toasts.push({ msg, undo });
+  const today = w.Utils.dayStr();
+  const P = w.PersonalPlanner;
+  return { w, P, toasts, a: mk('Write report'), b: mk('Call bank'), today, tomorrow: w.Utils.addDays(today, 1),
+    blocks: date => P.getPlan(date).blocks, putPlan: (date, extra) => w.DataStore.put('plans', { ...P.getPlan(date), ...extra }) };
+}
+
+await test('UC-I1 ☀ Today offers Undo; Undo removes exactly that block, once', async () => {
+  const { P, toasts, a, today, blocks } = await planner();
+  const r = P.addTaskToDay(a.id);
+  ok(r.ok && typeof r.undo === 'function', 'no undo returned');
+  eq(toasts.length, 1, 'no Undo toast');
+  ok(toasts[0].undo === r.undo, 'toast undoes something else');
+  ok(P.isPlanned(a.id), 'not planned');
+  const u = r.undo();
+  ok(u.ok, u.msg);
+  ok(!P.isPlanned(a.id), 'still planned after undo');
+  eq(blocks(today).length, 0);
+  ok(!r.undo().ok, 'undo ran twice');
+  P.addTaskToDay(a.id, today, null, { silent: true });
+  eq(toasts.length, 1, 'silent add showed a toast');
+});
+
+await test('UC-I2 Undo keeps everything else changed in the plan meanwhile', async () => {
+  const { P, a, b, today, putPlan } = await planner();
+  const r = P.addTaskToDay(a.id);
+  P.addTaskToDay(b.id);
+  putPlan(today, { notes: 'keep me', todos: [{ id: 't1', text: 'water plants', done: false }] });
+  ok(r.undo().ok, 'undo failed');
+  const after = P.getPlan(today);
+  eq(after.blocks.map(x => x.taskId), [b.id], 'the other block was touched');
+  eq([after.notes, after.todos.length], ['keep me', 1], 'notes or to-dos lost');
+});
+
+await test('UC-I3 moving a planned task to another hour can be undone', async () => {
+  const { P, a, tomorrow, blocks } = await planner();
+  eq(P.addTaskToDay(a.id, tomorrow, 9).hour, 9);
+  const move = P.addTaskToDay(a.id, tomorrow, 15);
+  eq(blocks(tomorrow).map(x => x.hour), [15]);
+  ok(move.undo().ok, 'undo failed');
+  eq(blocks(tomorrow).map(x => x.hour), [9], 'hour not restored');
+  ok(P.isPlanned(a.id), 'undoing a move unplanned the task');
+});
+
+await test('UC-I4 "Remove from my plan" clears every day and Top 3; Undo puts all back', async () => {
+  const { P, toasts, a, today, tomorrow, blocks, putPlan } = await planner();
+  P.addTaskToDay(a.id, today, 10, { silent: true });
+  P.addTaskToDay(a.id, tomorrow, 11, { silent: true });
+  putPlan(today, { top: [null, { taskId: a.id, text: '', done: false }, null] });
+  const r = P.removeTaskFromPlan(a.id);
+  ok(r.ok, r.msg);
+  eq(r.removed.length, 2, 'not removed from both days');
+  ok(!P.isPlanned(a.id), 'still planned');
+  eq(P.getPlan(today).top[1], null, 'Top 3 slot kept');
+  ok(toasts.at(-1).undo === r.undo, 'no Undo toast for removal');
+  ok(r.undo().ok, 'undo failed');
+  ok(P.isPlanned(a.id), 'not planned after undo');
+  eq(P.getPlan(today).top[1].taskId, a.id, 'Top 3 slot not restored');
+  eq([blocks(today)[0].hour, blocks(tomorrow)[0].hour], [10, 11], 'blocks not restored at their hours');
+});
+
+await test('UC-I5 the Today list "−" removes one day only and leaves Top 3', async () => {
+  const { P, a, b, today, tomorrow, blocks, putPlan } = await planner();
+  P.addTaskToDay(a.id, today, 10, { silent: true });
+  P.addTaskToDay(a.id, tomorrow, 11, { silent: true });
+  putPlan(today, { top: [{ taskId: a.id, text: '', done: false }, null, null] });
+  ok(P.removeTaskFromPlan(a.id, { date: today, includeTop3: false, silent: true }).ok, 'remove failed');
+  eq(blocks(today).length, 0);
+  eq(P.getPlan(today).top[0].taskId, a.id, 'Top 3 touched');
+  eq(blocks(tomorrow).length, 1, 'another day touched');
+  ok(!P.removeTaskFromPlan(b.id).ok, 'removed a task that was never planned');
+});
+
+await test('UC-I6 an undo never touches another person\'s plan', async () => {
+  const { w, P, a, today } = await planner();
+  const r = P.addTaskToDay(a.id);
+  await signUp(w, 'Oskar Other', 'oskar@t.io');
+  const before = JSON.stringify(P.getPlan(today));
+  ok(!r.undo().ok, 'undo ran as someone else');
+  eq(JSON.stringify(P.getPlan(today)), before, 'Oskar\'s plan changed');
+  await as(w, 'pia@t.io');
+  ok(P.isPlanned(a.id), 'Pia\'s plan was changed while Oskar was signed in');
+});
+
+await test('UC-I7 a stale undo says so instead of guessing', async () => {
+  const { P, a, today, blocks } = await planner();
+  const r = P.addTaskToDay(a.id);
+  P.removeTaskFromPlan(a.id, { silent: true });
+  const u = r.undo();
+  ok(!u.ok && /changed/.test(u.msg), 'stale undo reported success');
+  eq(blocks(today).length, 0);
+});
+
 process.exit(summary() ? 1 : 0);
