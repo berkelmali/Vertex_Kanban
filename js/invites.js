@@ -25,10 +25,11 @@ const InviteManager = (() => {
   const fail = msg => ({ ok: false, msg });
 
   function genCode(prefix) {
-    const pick = () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+    // Secure random bytes; 256 is a multiple of the 32-letter alphabet, so every letter is equally likely.
+    const pick = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => ALPHABET[b % ALPHABET.length]).join('');
     let code;
     do {
-      code = `${prefix}-${Array.from({ length: 4 }, pick).join('')}-${Array.from({ length: 4 }, pick).join('')}`;
+      code = `${prefix}-${pick(4)}-${pick(4)}`;
     } while (DataStore.find('invites', i => i.code === code).length);
     return code;
   }

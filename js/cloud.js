@@ -51,7 +51,8 @@ const CloudBackend = (() => {
   const AUTH_MESSAGES = {
     'auth/email-already-in-use': 'This email is already registered',
     'auth/invalid-email': 'Enter a valid email address',
-    'auth/weak-password': 'Password must be at least 6 characters',
+    'auth/weak-password': 'Password must be at least 8 characters',
+    'auth/missing-email': 'Enter your account email',
     'auth/invalid-credential': 'Incorrect email or password',
     'auth/wrong-password': 'Incorrect email or password',
     'auth/user-not-found': 'No account found with this email',
@@ -391,8 +392,13 @@ const CloudBackend = (() => {
 
   const adapter = { name: 'cloud', load, write, watch, fetchDoc, remote, connect, disconnect, onError };
 
+  /** Firebase sends the reset e-mail; the link opens Firebase's own reset page. */
+  async function sendPasswordReset(email) {
+    await A.sendPasswordResetEmail(auth, email);
+  }
+
   return {
     SDK_VERSION, start, adapter, onAuth, currentAuthUser, signUp, signIn, signOut, discardCurrentUser,
-    changePassword, handleOwner, claimHandle, writeProfile, readProfile, messageFor
+    changePassword, sendPasswordReset, handleOwner, claimHandle, writeProfile, readProfile, messageFor
   };
 })();

@@ -1,6 +1,6 @@
 # Vertex Kanban tests
 
-Two suites, both runnable from the project root.
+Three suites, all runnable from the project root.
 
 ## 1. Management use cases (`tests/app`)
 
@@ -50,11 +50,33 @@ node tests/app/usecases.test.mjs
 | UC-H5 | Shared/personal board task splitting respects Editor/Viewer roles |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
-(no `0/O`, `1/I`), about 10¹² combinations per prefix; a new code is checked against existing ones and
-regenerated on a clash. In cloud mode the code is also the document id, and the security rules stop
+(no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
+(`crypto.getRandomValues`); a new code is checked against existing ones and regenerated on a clash.
+Invite links put the code after `#` (`…/#invite=PJ-…`), so it is never sent to a server; older `?invite=` links still work. In cloud mode the code is also the document id, and the security rules stop
 anyone from taking over an existing code.
 
-## 2. Security rules (`tests/rules`)
+## 2. Client security (`tests/app`)
+
+```bash
+node tests/app/security.test.mjs
+```
+
+| ID | Check |
+| :--- | :--- |
+| SEC-1…3 | Invite codes use `crypto.getRandomValues`; 5000 codes are valid and unique; links use `#invite=` |
+| SEC-4…7 | Local passwords: salted PBKDF2-SHA256 (310k rounds), older hashes upgrade on sign-in, 8+ characters |
+| SEC-8 | Password reset by email is cloud-only |
+| SEC-9…11 | Client writes match the rules: bounded notifications, one-write handover, no `lastOrgId` in cloud profiles |
+| SEC-12 | Only `#rrggbb` colours reach `style` attributes |
+| SEC-13…15 | `vercel.json` and `firebase.json` send the same headers; the CSP allows exactly what the app loads; no inline scripts or handlers |
+
+To try the app with the production headers (CSP and friends) before deploying:
+
+```bash
+node tests/serve.mjs      # http://localhost:8765
+```
+
+## 3. Security rules (`tests/rules`)
 
 Checks `firestore.rules` against the Firestore emulator (needs Java and the Firebase CLI).
 
@@ -65,3 +87,7 @@ npm test        # starts the emulator, runs the tests, stops it
 ```
 
 With the emulator already running (`firebase emulators:start --only firestore`), `node rules.test.mjs` is enough.
+
+`hardening.test.mjs` (H1–H25) attacks the rules the way a modified client could: forged invite joins, self-approval,
+cross-company task moves, fake notification senders, oversized or markup-carrying fields. Every attack must fail and
+every legitimate action next to it must still succeed.

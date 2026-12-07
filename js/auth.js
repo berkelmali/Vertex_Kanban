@@ -18,7 +18,8 @@ const AuthManager = (() => {
   const TAB_KEY = 'vertex_tab_session';
   const LAST_KEY = 'vertex_session';
   const RECENT_KEY = 'vertex_recent_accounts';
-  const MIN_PASSWORD = 6;
+  const MIN_PASSWORD = 8;
+  const PBKDF2_ITERATIONS = 310000; // OWASP guidance for PBKDF2-HMAC-SHA256
   const HANDLE_RE = /^[a-z][a-z0-9._]{2,19}$/;
   const RESERVED = ['admin', 'administrator', 'vertex', 'support', 'system', 'root', 'owner', 'help', 'api', 'me', 'null', 'undefined'];
   let current = null;
@@ -39,27 +40,59 @@ const AuthManager = (() => {
     return !!(window.crypto && crypto.subtle && window.TextEncoder);
   }
 
-  async function hashPassword(password, salt) {
-    if (canUseSubtle()) {
-      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${salt}:${password}`));
-      return { algo: 'sha256', hash: [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('') };
-    }
-    return { algo: 'legacy', hash: legacyHash(salt + password) };
+  const toHex = bytes => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
+
+  function randomSalt() {
+    return window.crypto && crypto.getRandomValues
+      ? toHex(crypto.getRandomValues(new Uint8Array(16)))
+      : Utils.uid().replace(/-/g, '');
+  }
+
+  /** Slow, salted key derivation: a stolen hash cannot be brute-forced cheaply. */
+  async function pbkdf2(password, salt, iterations) {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations }, key, 256);
+    return toHex(bits);
+  }
+
+  /** v2 hashes (single SHA-256), kept only to verify and upgrade older accounts. */
+  async function sha256(password, salt) {
+    return toHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${salt}:${password}`)));
+  }
+
+  /** Compares two hex strings without stopping at the first difference. */
+  function sameHash(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
   }
 
   async function verifyPassword(user, password) {
+    const salt = user.salt || '';
+    if (user.hashAlgo === 'pbkdf2') {
+      if (!canUseSubtle()) return false;
+      return sameHash(await pbkdf2(password, salt, user.hashIter || PBKDF2_ITERATIONS), user.passwordHash);
+    }
     if (user.hashAlgo === 'sha256') {
       if (!canUseSubtle()) return false;
-      const { hash } = await hashPassword(password, user.salt || '');
-      return hash === user.passwordHash;
+      return sameHash(await sha256(password, salt), user.passwordHash);
     }
-    return legacyHash((user.salt || '') + password) === user.passwordHash;
+    return sameHash(legacyHash(salt + password), user.passwordHash);
   }
 
   async function createPasswordFields(password) {
-    const salt = Utils.uid().replace(/-/g, '').slice(0, 16);
-    const { algo, hash } = await hashPassword(password, salt);
-    return { salt, hashAlgo: algo, passwordHash: hash };
+    const salt = randomSalt();
+    if (canUseSubtle()) {
+      return { salt, hashAlgo: 'pbkdf2', hashIter: PBKDF2_ITERATIONS, passwordHash: await pbkdf2(password, salt, PBKDF2_ITERATIONS) };
+    }
+    return { salt, hashAlgo: 'legacy', hashIter: null, passwordHash: legacyHash(salt + password) };
+  }
+
+  /** Older or weaker hashes are replaced on the next successful sign-in. */
+  function needsRehash(user) {
+    return canUseSubtle() && (user.hashAlgo !== 'pbkdf2' || (user.hashIter || 0) < PBKDF2_ITERATIONS);
   }
 
   /** 0 (empty) … 4 (strong), with a label for the strength meter. */
@@ -385,8 +418,8 @@ const AuthManager = (() => {
     if (!user) return fail('No account found with this email or Vertex ID');
     if (!(await verifyPassword(user, password))) return fail('Incorrect password');
 
-    // Upgrade v1 hashes transparently on the first successful login.
-    if (user.hashAlgo !== 'sha256' && canUseSubtle()) {
+    // Upgrade older hashes transparently on the first successful login.
+    if (needsRehash(user)) {
       DataStore.update('users', user.id, await createPasswordFields(password));
     }
     setSession(user, pickDefaultOrg(user));
@@ -458,6 +491,23 @@ const AuthManager = (() => {
     return { ok: true };
   }
 
+  /**
+   * Cloud: e-mails a password reset link. The answer is the same whether or not
+   * the address has an account, so the form cannot be used to probe for users.
+   * Local accounts live only in this browser and have no mailbox behind them.
+   */
+  async function requestPasswordReset(email) {
+    if (!Backend.isCloud()) return fail('Local accounts are stored only in this browser and cannot be reset by email');
+    const value = String(email || '').trim();
+    if (!/^\S+@\S+\.\S+$/.test(value)) return fail('Enter your account email above, then choose “Forgot password?”');
+    try {
+      await CloudBackend.sendPasswordReset(value);
+    } catch (e) {
+      if (e && e.code !== 'auth/user-not-found') return fail(CloudBackend.messageFor(e));
+    }
+    return { ok: true, msg: `If ${value} has a Vertex account, a reset link is on its way. Check your inbox.` };
+  }
+
   /** Local demo only: enter or jump between the seeded demo people without a password. */
   function switchDemoUser(userId) {
     if (Backend.isCloud()) return fail('The demo runs in local mode');
@@ -474,7 +524,7 @@ const AuthManager = (() => {
     MIN_PASSWORD, register, completeSignup, login, logout, getCurrentUser, getProfile, getActiveOrgId, setActiveOrg,
     switchDemoUser, getInitials, createPasswordFields, passwordStrength,
     normalizeHandle, validateHandle, checkHandle, suggestHandle, uniqueHandle, findByHandle, ensureHandles,
-    recentAccounts, forgetAccount, updateProfile, changePassword,
+    recentAccounts, forgetAccount, updateProfile, changePassword, requestPasswordReset,
     whenRegistered, setCloudUser, clearCloudUser, ensureCloudProfile
   };
 })();

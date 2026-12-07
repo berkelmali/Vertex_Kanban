@@ -24,6 +24,12 @@ const App = (() => {
 
   async function init() {
     captureInviteFromUrl();
+    // An invite link opened while the app is already running (before the router sees the hash).
+    window.addEventListener('hashchange', () => {
+      if (!captureInviteFromUrl()) return;
+      if (AuthManager.getCurrentUser() && $('appView').classList.contains('active')) handlePendingInvite();
+      else { renderInviteBanner(); applyInviteLink(); }
+    });
     ModalController.init();
     bindAuth();
     bindShell();
@@ -98,6 +104,14 @@ const App = (() => {
     if (!authFlowActive) showAppView();
   }
 
+  async function handleForgotPassword() {
+    const out = $('loginError');
+    out.classList.remove('ok');
+    const r = await AuthManager.requestPasswordReset($('loginEmail').value);
+    out.textContent = r.msg;
+    out.classList.toggle('ok', r.ok);
+  }
+
   /** Labels and controls that differ between local and cloud mode. */
   function applyModeUi() {
     const cloud = Backend.isCloud();
@@ -105,6 +119,7 @@ const App = (() => {
     $('loginEmailLabel').textContent = cloud ? 'Email' : 'Email or Vertex ID';
     $('loginEmail').placeholder = cloud ? 'you@example.com' : 'you@example.com or @your.id';
     document.querySelectorAll('.keep-signed-in').forEach(el => { el.hidden = !cloud; });
+    $('forgotPassword').hidden = !cloud;
     $('demoBtn').textContent = cloud ? '✨ Try the demo company (on this device)' : '✨ Explore the demo company';
     $('authFootnote').textContent = cloud
       ? 'Your account and boards are stored in the cloud. The demo runs separately in this browser only.'
@@ -124,15 +139,18 @@ const App = (() => {
   }
 
   /* ═════════ INVITE LINKS ═════════ */
-  /** ?invite=CODE is kept for this tab (it survives sign-in) and removed from the address bar. */
+  /** #invite=CODE (or the older ?invite=CODE) is kept for this tab (it survives sign-in)
+      and removed from the address bar. Returns whether a code was found. */
   function captureInviteFromUrl() {
     const params = new URLSearchParams(location.search);
-    const code = params.get('invite');
-    if (!code) return;
-    sessionStorage.setItem(PENDING_INVITE_KEY, code.trim().toUpperCase());
+    const fromHash = (location.hash.match(/^#invite=([^&]+)/) || [])[1];
+    const code = fromHash ? decodeURIComponent(fromHash) : params.get('invite');
+    if (!code) return false;
+    sessionStorage.setItem(PENDING_INVITE_KEY, InviteManager.normalizeCode(code));
     params.delete('invite');
     const qs = params.toString();
-    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + (fromHash ? '' : location.hash));
+    return true;
   }
 
   function pendingInvite() {
@@ -192,7 +210,13 @@ const App = (() => {
     $('demoBtn').addEventListener('click', enterDemo);
     $('backToCloud').addEventListener('click', () => { Backend.useCloudInThisTab(); location.reload(); });
     document.querySelectorAll('input[name="accountType"]').forEach(r => r.addEventListener('change', syncAccountType));
-    $('regInviteCode').addEventListener('input', syncAccountType);
+    $('regInviteCode').addEventListener('input', e => {
+      const el = e.target;
+      const upper = el.value.toUpperCase();
+      if (upper !== el.value) { const at = el.selectionStart; el.value = upper; el.setSelectionRange(at, at); }
+      syncAccountType();
+    });
+    $('forgotPassword').addEventListener('click', handleForgotPassword);
 
     // Vertex ID: suggested from the name until the person edits it.
     $('regName').addEventListener('input', () => {

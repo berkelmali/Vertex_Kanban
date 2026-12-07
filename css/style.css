@@ -880,6 +880,11 @@ body:not([data-view="board"]) .board-tools{display:none}
 .keep-signed-in{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-secondary);cursor:pointer}
 .keep-signed-in input{accent-color:var(--accent-cyan);width:15px;height:15px}
 .keep-signed-in[hidden]{display:none}
+.login-extras{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.login-extras:has(> :not([hidden])){margin-bottom:4px}
+.login-extras .link-btn{font-size:12.5px;margin-left:auto}
+.link-btn[hidden]{display:none}
+.form-error.ok{color:var(--status-done, #16a34a)}
 .back-to-cloud{display:block;margin:8px auto 0;font-size:12.5px}
 .mode-row{display:flex;justify-content:flex-start;padding:0 4px 8px}
 .mode-pill{font-size:10.5px;font-weight:700;letter-spacing:.3px;padding:2px 9px;border-radius:999px;cursor:help}

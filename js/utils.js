@@ -148,9 +148,10 @@ const Utils = (() => {
     return ok;
   }
 
-  /** Link that opens this app with an invite code, e.g. https://host/?invite=PJ-ABCD-EFGH */
+  /** Link that opens this app with an invite code, e.g. https://host/#invite=PJ-ABCD-EFGH.
+      The code sits after #, so browsers never send it to the server or in Referer headers. */
   function inviteLink(code) {
-    return `${location.href.split(/[?#]/)[0]}?invite=${encodeURIComponent(code)}`;
+    return `${location.href.split(/[?#]/)[0]}#invite=${encodeURIComponent(code)}`;
   }
 
   return {

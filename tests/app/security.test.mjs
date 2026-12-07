@@ -1,0 +1,240 @@
+/*
+ * Security tests for the client (local mode, real app code) and the deploy config.
+ *   node tests/app/security.test.mjs
+ * The server-side half lives in tests/rules (Firestore emulator).
+ */
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD } from './harness.mjs';
+
+const root = file => readFileSync(fileURLToPath(new URL(`../../${file}`, import.meta.url)), 'utf8');
+const CODE_RE = /^(VX|PJ)-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+const HEX = n => new RegExp(`^[0-9a-f]{${n}}$`);
+
+async function company() {
+  const w = newWorld();
+  const { orgId } = await signUp(w, 'Olga Owner', 'olga@t.io', { mode: 'create', orgName: 'Acme' });
+  const mgrLink = w.OrgManager.createInvite(orgId, { role: 'manager' }).invite.code;
+  await signUp(w, 'Mert Manager', 'mert@t.io', { mode: 'join', inviteCode: mgrLink });
+  await as(w, 'olga@t.io');
+  const empLink = w.OrgManager.createInvite(orgId, { role: 'employee', managerId: id(w, 'mert.manager') }).invite.code;
+  await signUp(w, 'Can Employee', 'can@t.io', { mode: 'join', inviteCode: empLink });
+  await as(w, 'olga@t.io');
+  const project = w.ProjectManager.create({ name: 'Website', scope: 'org', orgId }).project;
+  return { w, orgId, project };
+}
+
+/* ═════════ S1. Invite codes ═════════ */
+group('S1. Invite codes');
+
+await test('SEC-1 codes come from the secure random source, not Math.random', async () => {
+  const w = newWorld();
+  await signUp(w, 'Olga Owner', 'olga@t.io', { mode: 'create', orgName: 'Acme' });
+  const real = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+  let calls = 0;
+  globalThis.crypto.getRandomValues = arr => { calls++; return real(arr); };
+  try {
+    const code = w.InviteManager.genCode('PJ');
+    ok(CODE_RE.test(code), `bad code ${code}`);
+    ok(calls >= 2, 'getRandomValues was not used');
+  } finally {
+    globalThis.crypto.getRandomValues = real;
+  }
+  ok(!/Math\.random/.test(root('js/invites.js')), 'invites.js still uses Math.random');
+});
+
+await test('SEC-2 5000 codes: valid alphabet, no repeats, every letter used', async () => {
+  const w = newWorld();
+  const codes = Array.from({ length: 5000 }, () => w.InviteManager.genCode('VX'));
+  ok(codes.every(c => CODE_RE.test(c)), 'a code is malformed');
+  eq(new Set(codes).size, codes.length, 'codes repeated');
+  const letters = new Set(codes.join('').replace(/VX|-/g, ''));
+  eq(letters.size, 32, 'alphabet not fully used');
+});
+
+await test('SEC-3 invite links carry the code after # (never sent to servers)', async () => {
+  const w = newWorld();
+  const link = w.Utils.inviteLink('PJ-ABCD-EFGH');
+  eq(link, 'http://localhost:8765/#invite=PJ-ABCD-EFGH');
+  eq(w.InviteManager.normalizeCode(link), 'PJ-ABCD-EFGH', 'code not found in #invite link');
+  eq(w.InviteManager.normalizeCode('http://x/?invite=pj-abcd-efgh'), 'PJ-ABCD-EFGH', 'old ?invite links broke');
+});
+
+/* ═════════ S2. Local passwords ═════════ */
+group('S2. Local passwords');
+
+await test('SEC-4 new accounts store a salted PBKDF2 hash (≥100k rounds)', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const u = w.AuthManager.getProfile();
+  eq(u.hashAlgo, 'pbkdf2');
+  ok(u.hashIter >= 100000, `only ${u.hashIter} rounds`);
+  ok(HEX(32).test(u.salt), 'salt is not 16 random bytes');
+  ok(HEX(64).test(u.passwordHash), 'hash is not 256 bits');
+  ok(!JSON.stringify(u).includes(PASSWORD), 'password stored in clear');
+  await w.AuthManager.logout();
+  ok((await w.AuthManager.login('ada@t.io', PASSWORD)).ok, 'correct password refused');
+  ok(!(await w.AuthManager.login('ada@t.io', PASSWORD + 'x')).ok, 'wrong password accepted');
+});
+
+await test('SEC-5 two accounts with the same password get different hashes', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const a = w.AuthManager.getProfile();
+  await signUp(w, 'Alan Turing', 'alan@t.io');
+  const b = w.AuthManager.getProfile();
+  ok(a.salt !== b.salt && a.passwordHash !== b.passwordHash, 'same password, same hash');
+});
+
+await test('SEC-6 older SHA-256 and v1 hashes still sign in, then upgrade to PBKDF2', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const uid = w.AuthManager.getProfile().id;
+  await w.AuthManager.logout();
+
+  const salt = 'abcdef0123456789';
+  const sha = createHash('sha256').update(`${salt}:${PASSWORD}`).digest('hex');
+  w.DataStore.update('users', uid, { hashAlgo: 'sha256', hashIter: null, salt, passwordHash: sha });
+  ok((await w.AuthManager.login('ada@t.io', PASSWORD)).ok, 'sha256 account locked out');
+  eq(w.DataStore.get('users', uid).hashAlgo, 'pbkdf2', 'sha256 hash not upgraded');
+  await w.AuthManager.logout();
+
+  let h = 0;
+  for (const ch of salt + PASSWORD) { h = ((h << 5) - h) + ch.charCodeAt(0); h |= 0; }
+  w.DataStore.update('users', uid, { hashAlgo: undefined, hashIter: null, salt, passwordHash: h.toString(36) });
+  ok(!(await w.AuthManager.login('ada@t.io', 'nope-nope')).ok, 'v1 wrong password accepted');
+  eq(w.DataStore.get('users', uid).hashAlgo, undefined, 'failed login changed the hash');
+  ok((await w.AuthManager.login('ada@t.io', PASSWORD)).ok, 'v1 account locked out');
+  const up = w.DataStore.get('users', uid);
+  ok(up.hashAlgo === 'pbkdf2' && up.salt !== salt, 'v1 hash not upgraded with a new salt');
+});
+
+await test('SEC-7 passwords need at least 8 characters (sign-up and change)', async () => {
+  const w = newWorld();
+  eq(w.AuthManager.MIN_PASSWORD, 8);
+  const r = await w.AuthManager.register({ name: 'Short Pw', email: 'short@t.io', password: 'abc1234', mode: 'personal', handle: 'short.pw' });
+  ok(!r.ok && /8 characters/.test(r.msg), 'a 7-character password was accepted');
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const c = await w.AuthManager.changePassword(PASSWORD, 'abc1234');
+  ok(!c.ok && /8 characters/.test(c.msg), 'changed to a 7-character password');
+  ok((await w.AuthManager.changePassword(PASSWORD, 'longer-pass-1')).ok, 'valid change refused');
+});
+
+await test('SEC-8 password reset by email is cloud-only and explains why locally', async () => {
+  const w = newWorld();
+  const r = await w.AuthManager.requestPasswordReset('ada@t.io');
+  ok(!r.ok && /only in this browser/.test(r.msg), 'local reset did not explain itself');
+});
+
+/* ═════════ S3. Writes match the cloud rules ═════════ */
+group('S3. Writes match the cloud rules');
+
+await test('SEC-9 notifications are bounded and links stay inside the app', async () => {
+  const { w, orgId } = await company();
+  const can = id(w, 'can.employee');
+  w.NotificationManager.notify([can], {
+    type: 'info', orgId, text: 'x'.repeat(1000), taskTitle: 'y'.repeat(500), detail: 'z'.repeat(900), link: 'javascript:alert(1)'
+  });
+  w.NotificationManager.notify([can], { type: 'info', orgId, text: 'ok', link: '#/board/abc_1' });
+  await as(w, 'can@t.io');
+  const [bad] = w.NotificationManager.mine().filter(n => n.text.startsWith('x'));
+  eq([bad.text.length, bad.taskTitle.length, bad.detail.length], [300, 200, 500], 'fields not clipped');
+  eq(bad.link, '', 'unsafe link kept');
+  eq(bad.actorName, 'Olga Owner', 'actor name is not the profile name');
+  eq(w.NotificationManager.mine().find(n => n.text === 'ok').link, '#/board/abc_1', 'app link dropped');
+});
+
+await test('SEC-10 leaving hands tasks over in ONE write that includes visibleTo', async () => {
+  const { w, orgId, project } = await company();
+  const can = id(w, 'can.employee');
+  const t = w.TaskManager.create({ projectId: project.id, title: 'Hand me over', dueDate: '2026-12-20', assigneeIds: [can] }).task;
+  await as(w, 'can@t.io');
+  const writes = [];
+  const update = w.DataStore.update;
+  w.DataStore.update = (col, docId, patch) => { if (col === 'tasks' && docId === t.id) writes.push(patch); return update(col, docId, patch); };
+  try {
+    ok(w.OrgManager.leaveOrg(orgId).ok, 'could not leave');
+  } finally {
+    w.DataStore.update = update;
+  }
+  const handover = writes.filter(p => p.assigneeIds);
+  eq(handover.length, 1, 'handover split over several writes');
+  eq(handover[0].assigneeIds, [id(w, 'mert.manager')]);
+  ok(Array.isArray(handover[0].visibleTo) && handover[0].visibleTo.includes(id(w, 'olga.owner')), 'visibleTo not in the handover write');
+  eq(writes.length, 1, 'extra task writes after the handover');
+});
+
+await test('SEC-11 cloud mode keeps the last company on the device, not in the public profile', async () => {
+  const { w, orgId } = await company();
+  const me = w.AuthManager.getProfile();
+  const profileWrites = [];
+  const update = w.DataStore.update;
+  const isCloud = w.Backend.isCloud;
+  w.DataStore.update = (col, docId, patch) => { if (col === 'users') profileWrites.push(patch); return update(col, docId, patch); };
+  w.Backend.isCloud = () => true;
+  try {
+    w.AuthManager.setActiveOrg(null);
+    w.AuthManager.setActiveOrg(orgId);
+  } finally {
+    w.Backend.isCloud = isCloud;
+    w.DataStore.update = update;
+  }
+  eq(profileWrites, [], 'profile written in cloud mode');
+  eq(w.AuthManager.getActiveOrgId(), orgId, 'company switch lost');
+});
+
+/* ═════════ S4. Colours cannot carry markup ═════════ */
+group('S4. Colours cannot carry markup');
+
+await test('SEC-12 only #rrggbb colours reach style attributes', async () => {
+  const { w, orgId } = await company();
+  const evil = '#fff;background:url(//evil)" onmouseover="alert(1)';
+  eq(w.Utils.safeColor(evil), '#9a8b7a');
+  eq(w.Utils.safeColor('#1A8a7D'), '#1A8a7D');
+  const p = w.ProjectManager.create({ name: 'Paint', scope: 'org', orgId, color: evil }).project;
+  eq(p.color, '#1a8a7d', 'unsafe project colour stored');
+  const me = w.AuthManager.getProfile();
+  w.DataStore.update('users', me.id, { avatarColor: evil });
+  const html = w.Utils.avatar(me.id, me.name);
+  ok(!html.includes('onmouseover') && !html.includes('evil'), 'avatar leaked the colour payload');
+});
+
+/* ═════════ S5. Deploy config ═════════ */
+group('S5. Deploy config');
+
+const vercel = JSON.parse(root('vercel.json'));
+const firebase = JSON.parse(root('firebase.json'));
+const headerMap = list => Object.fromEntries(list.map(h => [h.key.toLowerCase(), h.value]));
+
+await test('SEC-13 Vercel and Firebase hosting send the same security headers', async () => {
+  const v = headerMap(vercel.headers[0].headers);
+  const f = headerMap(firebase.hosting.headers[0].headers);
+  eq(v, f, 'header sets differ');
+  eq(v['x-frame-options'], 'DENY');
+  eq(v['x-content-type-options'], 'nosniff');
+  eq(v['referrer-policy'], 'strict-origin-when-cross-origin', 'referrer policy would break API key restrictions or leak paths');
+  ok(v['permissions-policy'].includes('camera=()'), 'permissions policy missing');
+});
+
+await test('SEC-14 CSP: no inline or eval scripts, no framing, and every host the app uses', async () => {
+  const csp = headerMap(vercel.headers[0].headers)['content-security-policy'];
+  const dir = Object.fromEntries(csp.split(';').map(s => s.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
+  ok(!dir['script-src'].includes("'unsafe-inline'") && !dir['script-src'].includes("'unsafe-eval'"), 'scripts may run inline');
+  eq(dir['frame-ancestors'], ["'none'"]);
+  eq(dir['object-src'], ["'none'"]);
+  ok(dir['script-src'].includes('https://www.gstatic.com'), 'Firebase SDK blocked');
+  ok(dir['style-src'].includes('https://fonts.googleapis.com') && dir['font-src'].includes('https://fonts.gstatic.com'), 'fonts blocked');
+  ['firestore.googleapis.com', 'identitytoolkit.googleapis.com', 'securetoken.googleapis.com']
+    .forEach(h => ok(dir['connect-src'].includes(`https://${h}`), `${h} blocked`));
+});
+
+await test('SEC-15 index.html has no inline scripts or on* handlers (CSP would block them)', async () => {
+  const html = root('index.html');
+  ok(!/\son[a-z]+\s*=/i.test(html), 'inline event handler found');
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  ok(scripts.length > 0, 'no scripts found');
+  ok(scripts.every(([, attrs, body]) => /\bsrc=/.test(attrs) && !body.trim()), 'inline script found');
+});
+
+process.exit(summary() ? 1 : 0);
