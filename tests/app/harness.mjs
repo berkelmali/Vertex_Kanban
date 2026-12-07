@@ -30,8 +30,12 @@ function element() {
   };
 }
 
-/** A fresh browser-like world with all app modules loaded and DataStore on local storage. */
-export function newWorld() {
+/**
+ * A fresh browser-like world with all app modules loaded and DataStore on local storage.
+ * extra: more scripts (paths from the project root) loaded after the app, e.g. the desktop build's.
+ * The world's run(code) evaluates code inside it (to reach globals those scripts define).
+ */
+export function newWorld({ extra = [] } = {}) {
   const listeners = [];
   const sandbox = {
     console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask,
@@ -52,10 +56,13 @@ export function newWorld() {
   const context = vm.createContext(sandbox);
   for (const [file, code] of SOURCES) vm.runInContext(code, context, { filename: file });
   vm.runInContext('DataStore.init(LocalAdapter)', context);
-  return vm.runInContext(`({
+  for (const file of extra) vm.runInContext(readFileSync(ROOT + file, 'utf8'), context, { filename: file });
+  const world = vm.runInContext(`({
     Utils, DataStore, LocalAdapter, Backend, AuthManager, OrgManager, InviteManager, PermissionGuard,
     ProjectManager, TaskManager, NotificationManager, PersonalPlanner, DemoSeeder, Router
   })`, context);
+  world.run = code => vm.runInContext(code, context);
+  return world;
 }
 
 /* ── Tiny test runner ── */

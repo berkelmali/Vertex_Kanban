@@ -361,6 +361,16 @@ const PersonalPlanner = (() => {
     rerenderToday();
   }
 
+  /** Ticks a time block in the signed-in person's own plan (used by the desktop widget). */
+  function setBlockDone(date, blockId, done) {
+    const changed = editPlan(date, p => {
+      const b = p.blocks.find(x => x.id === blockId);
+      if (!b || b.done === !!done) return false;
+      b.done = !!done;
+    });
+    return changed ? { ok: true } : { ok: false, msg: 'That block is no longer in your plan' };
+  }
+
   /** × on a time block, with Undo (the block comes back with its hour and done state). */
   function removeBlock(blockId) {
     const date = currentDate;
@@ -592,5 +602,5 @@ const PersonalPlanner = (() => {
     });
   }
 
-  return { getPlan, addTaskToDay, removeTaskFromPlan, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
+  return { getPlan, addTaskToDay, removeTaskFromPlan, setBlockDone, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
 })();
