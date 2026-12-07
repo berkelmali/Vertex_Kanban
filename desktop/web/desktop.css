@@ -1,0 +1,2 @@
+/* Desktop app only (loaded by desktop/build-web.mjs). */
+.widget-btn[aria-pressed="true"] { color: var(--accent-cyan); background: rgba(26, 138, 125, 0.1); }

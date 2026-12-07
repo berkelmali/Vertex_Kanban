@@ -1,6 +1,6 @@
 # Vertex Kanban tests
 
-Three suites, all runnable from the project root.
+Four suites, all runnable from the project root.
 
 ## 1. Management use cases (`tests/app`)
 
@@ -86,7 +86,35 @@ To try the app with the production headers (CSP and friends) before deploying:
 node tests/serve.mjs      # http://localhost:8765
 ```
 
-## 3. Security rules (`tests/rules`)
+## 3. Desktop app (`tests/app/desktop.test.mjs`)
+
+```bash
+node tests/app/desktop.test.mjs
+cd desktop/src-tauri && cargo test     # Rust unit tests
+```
+
+| ID | Check |
+| :--- | :--- |
+| DESK-1…6 | Widget feed: signed-out feed, time blocks in order with live titles, due and overdue tasks without duplicates, Top 3 and ticks, **only the signed-in person's data**, stable and size-capped |
+| DESK-7…8 | Widget view: titles and colours cannot inject markup; Today / Tomorrow / Both tabs, empty and signed-out states |
+| DESK-9 | The desktop build adds the bridge after `app.js`; the website never ships desktop files |
+| DESK-10 | Every command a page calls is declared in Rust and granted to that window only (no unused grants) |
+| DESK-11 | The app window's CSP covers the website's, plus Tauri IPC |
+| DESK-12 | Commands that create, show or move windows are async, and the tray toggles the widget off the main thread (a sync command freezes the app on Windows) |
+| DESK-13 | Pin modes change one at a time, in click order, and end with a synchronous `SetWindowPos` (tao's asynchronous one can be dropped) |
+
+The smoke test starts the built app and checks it against Windows itself. It uses the
+on-device demo company and puts the widget back as it was; close Vertex first.
+
+```bash
+cd desktop/src-tauri && cargo build && cd .. && npm run smoke
+```
+
+It covers: the bridge, the demo sign-in, the widget showing that person's day, ticking and
+unticking a block from the widget, every pin mode as Windows sees it (on top, normal, behind
+other windows), five quick clicks, and a second launch handing over to the running app.
+
+## 4. Security rules (`tests/rules`)
 
 Checks `firestore.rules` against the Firestore emulator (needs Java and the Firebase CLI).
 

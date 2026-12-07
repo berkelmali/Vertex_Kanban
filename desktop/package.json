@@ -1,0 +1,17 @@
+{
+  "name": "vertex-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Vertex for Windows (Tauri v2): the web app plus a Today / Tomorrow desktop widget.",
+  "type": "module",
+  "scripts": {
+    "web": "node build-web.mjs",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "icons": "tauri icon app-icon.png",
+    "smoke": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  }
+}

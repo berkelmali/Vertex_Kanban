@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vertex · Today &amp; Tomorrow</title>
+  <link rel="stylesheet" href="widget.css">
+</head>
+<body>
+  <div class="widget" id="widget">
+    <header class="w-head" data-tauri-drag-region>
+      <img src="../logokanban.png" alt="" class="w-logo" width="26" height="26" data-tauri-drag-region>
+      <div class="w-heading" data-tauri-drag-region>
+        <strong data-tauri-drag-region>Vertex</strong>
+        <span id="wDate" data-tauri-drag-region></span>
+      </div>
+      <button type="button" class="w-icon" id="wMode"></button>
+      <button type="button" class="w-icon" id="wClose" title="Hide the widget (Vertex keeps running in the tray)" aria-label="Hide the widget">×</button>
+    </header>
+
+    <div class="w-tabs" role="tablist" aria-label="Which day">
+      <button type="button" role="tab" data-tab="today" id="tab-today">Today <span class="w-count" id="cToday"></span></button>
+      <button type="button" role="tab" data-tab="tomorrow" id="tab-tomorrow">Tomorrow <span class="w-count" id="cTomorrow"></span></button>
+      <button type="button" role="tab" data-tab="both" id="tab-both">Both</button>
+    </div>
+
+    <main class="w-body" id="wBody" role="tabpanel" aria-live="polite"></main>
+
+    <footer class="w-foot">
+      <button type="button" class="w-link" id="wOpen">Open Vertex</button>
+      <span class="w-status" id="wStatus"></span>
+    </footer>
+  </div>
+  <script src="widget.js"></script>
+</body>
+</html>
