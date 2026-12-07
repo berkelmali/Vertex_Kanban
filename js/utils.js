@@ -95,10 +95,18 @@ const Utils = (() => {
   }
 
   /** A user's chosen avatar colour, else a stable colour derived from the id. */
+  /**
+   * Colours go into style attributes, and in cloud mode they come from other
+   * people's documents: only #rrggbb passes, anything else falls back.
+   */
+  function safeColor(value, fallback = '#9a8b7a') {
+    return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
+  }
+
   function colorFor(id) {
     try {
       const user = typeof DataStore !== 'undefined' ? DataStore.get('users', id) : null;
-      if (user && user.avatarColor) return user.avatarColor;
+      if (user && user.avatarColor && safeColor(user.avatarColor, null)) return user.avatarColor;
     } catch { /* store not ready yet */ }
     let h = 0;
     const s = String(id || '');
@@ -107,7 +115,7 @@ const Utils = (() => {
   }
 
   function avatar(userId, name, cls = 'task-avatar') {
-    return `<div class="${cls}" title="${esc(name)}" style="background:${colorFor(userId)}">${esc(initials(name))}</div>`;
+    return `<div class="${esc(cls)}" title="${esc(name)}" style="background:${safeColor(colorFor(userId))}">${esc(initials(name))}</div>`;
   }
 
   function debounce(fn, ms) {
@@ -147,7 +155,7 @@ const Utils = (() => {
 
   return {
     uid, esc, pad, dayStr, parseDay, addDays, startOfWeek, fmtShort, fmtDate, fmtDateTime,
-    fmtDayLong, dayName, hourLabel, timeAgo, initials, colorFor, avatar, debounce, slugify, copyText, inviteLink,
+    fmtDayLong, dayName, hourLabel, timeAgo, initials, safeColor, colorFor, avatar, debounce, slugify, copyText, inviteLink,
     AVATAR_COLORS
   };
 })();

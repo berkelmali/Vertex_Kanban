@@ -199,7 +199,7 @@ const PersonalPlanner = (() => {
       const pTitle = t.parentTaskId ? (TaskManager.getById(t.parentTaskId)?.title || t.parentTitle) : t.parentTitle;
       return `
         <div class="plan-task ${esc(t.scope)}${planned ? ' planned' : ''}" draggable="true" data-task-id="${esc(t.id)}">
-          <span class="plan-task-dot" style="background:${esc(project?.color || '#999')}"></span>
+          <span class="plan-task-dot" style="background:${Utils.safeColor(project?.color)}"></span>
           <div class="plan-task-main">
             <div class="plan-task-title">${esc(t.title)}</div>
             <div class="plan-task-meta">

@@ -36,22 +36,28 @@ const NotificationManager = (() => {
    * Sends a notification to each recipient except the current user.
    * payload: { type, text, taskId?, projectId?, orgId?, taskTitle?, detail? }
    */
+  /* Notifications have a fixed, bounded shape (the cloud rules check it too). */
+  const clip = (value, max) => String(value || '').slice(0, max);
+  const safeLink = link => (/^#\/[A-Za-z0-9/_-]*$/.test(link || '') ? link : '');
+
   function notify(recipientIds, payload) {
     const actor = me();
+    // The name shown to recipients is the actor's profile name (rules compare the two).
+    const actorName = (AuthManager.getProfile() || {}).name || (actor ? actor.name : 'Vertex');
     const recipients = [...new Set((recipientIds || []).filter(Boolean))].filter(r => !actor || r !== actor.userId);
     recipients.forEach(recipientId => {
       const n = DataStore.insert('notifications', {
         recipientId,
         actorId: actor ? actor.userId : null,
-        actorName: actor ? actor.name : 'Vertex',
+        actorName: actor ? actorName : 'Vertex',
         type: payload.type || 'info',
-        text: payload.text || '',
-        taskTitle: payload.taskTitle || '',
-        detail: payload.detail || '',
+        text: clip(payload.text, 300),
+        taskTitle: clip(payload.taskTitle, 200),
+        detail: clip(payload.detail, 500),
         taskId: payload.taskId || '',
         projectId: payload.projectId || '',
         orgId: payload.orgId || '',
-        link: payload.link || '',
+        link: safeLink(payload.link),
         read: false,
         createdAt: new Date().toISOString()
       });
@@ -74,7 +80,7 @@ const NotificationManager = (() => {
     if (!u) return;
     const n = DataStore.insert('notifications', {
       recipientId: u.userId, actorId: null, actorName: 'Vertex', type: payload.type || 'info',
-      text: payload.text || '', taskTitle: payload.taskTitle || '', detail: payload.detail || '',
+      text: clip(payload.text, 300), taskTitle: clip(payload.taskTitle, 200), detail: clip(payload.detail, 500),
       taskId: payload.taskId || '', projectId: payload.projectId || '', orgId: payload.orgId || '',
       read: false, createdAt: new Date().toISOString()
     });

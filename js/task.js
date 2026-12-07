@@ -155,7 +155,11 @@ const TaskManager = (() => {
 
   /** Low-level reassignment used when people leave; keeps visibility in step. */
   function setAssignees(taskId, assigneeIds) {
-    const task = DataStore.update('tasks', taskId, { assigneeIds, updatedAt: now() });
+    // One write with the new visibility: someone leaving may not be allowed a second one.
+    const current = getById(taskId);
+    const patch = { assigneeIds, updatedAt: now() };
+    if (current && current.scope === 'org') patch.visibleTo = computeVisibleTo({ ...current, assigneeIds });
+    const task = DataStore.update('tasks', taskId, patch);
     syncVisibility(task);
     return task;
   }

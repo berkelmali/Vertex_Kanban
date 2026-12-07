@@ -13,7 +13,9 @@ rules_version = '2';
 //   • projects/*/tasks  tasks; company tasks list who may see them
 //   • plans             private day plans, owner only
 //   • notifications     per recipient
-// Finer workflow rules (who may approve) are checked in the app.
+// Company tasks: only the owner, the creator and the people above the
+// assignees (managers, assigner) may edit or approve; assignees may
+// only move their own work, and never past an approval gate.
 // ═══════════════════════════════════════════
 
 service cloud.firestore {
@@ -31,6 +33,13 @@ service cloud.firestore {
     function isLead(orgId) { return isMember(orgId) && orgRole(orgId) in ['owner', 'manager']; }
     function isOrgOwner(orgId) { return signedIn() && get(orgPath(orgId)).data.ownerId == uid(); }
     function changedOnly(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    function userPath(userId) { return /databases/$(database)/documents/users/$(userId); }
+    function handlePath(handle) { return /databases/$(database)/documents/handles/$(handle); }
+    function myName() { return get(userPath(uid())).data.name; }
+    // Colours end up in style attributes: only #rrggbb (or nothing) is allowed.
+    function isColorOrNull(v) { return v == null || (v is string && v.matches('^#[0-9a-fA-F]{6}$')); }
+    function isText(v, max) { return v is string && v.size() <= max; }
+    function ownsHandle(handle) { return handle is string && exists(handlePath(handle)) && get(handlePath(handle)).data.uid == uid(); }
 
     // Live invite that the signed-in user may use (by link, or addressed to them).
     function usableInvite(inviteId) {
@@ -46,7 +55,9 @@ service cloud.firestore {
       allow read: if signedIn();
       allow create, update: if signedIn() && uid() == userId
         && request.resource.data.keys().hasOnly(['id', 'name', 'handle', 'avatarColor', 'lastOrgId', 'createdAt'])
-        && request.resource.data.name is string && request.resource.data.name.size() <= 60;
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60
+        && isColorOrNull(request.resource.data.get('avatarColor', null))
+        && ownsHandle(request.resource.data.handle);
     }
 
     match /handles/{handle} {
@@ -59,9 +70,17 @@ service cloud.firestore {
     // ── Companies ──
     match /orgs/{orgId} {
       allow read: if isMember(orgId);
-      allow create: if signedIn() && request.resource.data.ownerId == uid();
+      allow create: if signedIn() && request.resource.data.ownerId == uid() && isText(request.resource.data.name, 80);
       allow update: if signedIn() && resource.data.ownerId == uid()
-        && request.resource.data.ownerId == resource.data.ownerId;
+        && request.resource.data.ownerId == resource.data.ownerId && isText(request.resource.data.name, 80);
+    }
+
+    // The new member reports to the manager named in the invite, or to the owner
+    // when that manager is no longer in the company.
+    function joinsUnderInvitedManager(m) {
+      let invited = get(invitePath(m.inviteId)).data.managerId;
+      return (invited != null && exists(memberPath(m.orgId, invited)) && m.managerId == invited)
+        || ((invited == null || !exists(memberPath(m.orgId, invited))) && m.managerId == get(orgPath(m.orgId)).data.ownerId);
     }
 
     match /members/{memberId} {
@@ -78,12 +97,19 @@ service cloud.firestore {
             && usableInvite(request.resource.data.inviteId)
             && get(invitePath(request.resource.data.inviteId)).data.type == 'org'
             && get(invitePath(request.resource.data.inviteId)).data.orgId == request.resource.data.orgId
-            && get(invitePath(request.resource.data.inviteId)).data.role == request.resource.data.role)
-        );
+            && get(invitePath(request.resource.data.inviteId)).data.role == request.resource.data.role
+            && joinsUnderInvitedManager(request.resource.data))
+        )
+        && request.resource.data.keys().hasOnly(['id', 'orgId', 'userId', 'role', 'managerId', 'inviteId', 'department', 'jobTitle', 'joinedAt']);
       allow update: if isOrgOwner(resource.data.orgId)
         && request.resource.data.userId == resource.data.userId
         && request.resource.data.orgId == resource.data.orgId
         && (resource.data.role == 'owner') == (request.resource.data.role == 'owner');
+      // Someone leaving passes their direct reports up: to their own manager, or the owner.
+      allow update: if signedIn() && resource.data.managerId == uid()
+        && changedOnly(['managerId'])
+        && request.resource.data.managerId != null
+        && request.resource.data.managerId in [get(memberPath(resource.data.orgId, uid())).data.get('managerId', null), get(orgPath(resource.data.orgId)).data.ownerId];
       allow delete: if signedIn() && resource.data.role != 'owner'
         && (isOrgOwner(resource.data.orgId) || resource.data.userId == uid());
     }
@@ -94,10 +120,16 @@ service cloud.firestore {
       allow list: if signedIn() && (resource.data.targetUserId == uid() || resource.data.createdBy == uid());
       allow create: if signedIn() && request.resource.data.createdBy == uid()
         && request.resource.data.revoked == false
+        && request.resource.data.uses == 0
+        && request.resource.data.inviterName == myName()
+        && request.resource.data.expiresAtMs is number
+        && request.resource.data.expiresAtMs <= request.time.toMillis() + 2678400000
+        && (request.resource.data.targetUserId != null || request.resource.data.code == inviteId)
         && (
-          (request.resource.data.type == 'project'
+          (request.resource.data.type == 'project' && request.resource.data.role in ['editor', 'viewer']
             && get(projectPath(request.resource.data.projectId)).data.ownerId == uid())
-          || (request.resource.data.type == 'org' && isOrgOwner(request.resource.data.orgId))
+          || (request.resource.data.type == 'org' && request.resource.data.role in ['manager', 'employee']
+            && isOrgOwner(request.resource.data.orgId))
         );
       allow update: if signedIn() && (
         resource.data.createdBy == uid()
@@ -124,6 +156,69 @@ service cloud.firestore {
         || (p.scope == 'org' && isMember(p.orgId) && uid() in t.get('visibleTo', []));
     }
 
+    // Joining adds exactly yourself, with the invite's role, to members (and to editorIds for editors).
+    function joinsWithRole(role) {
+      let before = resource.data.get('members', []);
+      let after = request.resource.data.get('members', []);
+      let added = after.removeAll(before);
+      let editorsBefore = resource.data.get('editorIds', []).toSet();
+      let editorsAfter = request.resource.data.get('editorIds', []).toSet();
+      return after.hasAll(before) && after.size() == before.size() + 1
+        && added.size() == 1 && added[0].userId == uid() && added[0].role == role
+        && ((role == 'editor' && editorsAfter == editorsBefore.union([uid()].toSet()))
+          || (role != 'editor' && editorsAfter == editorsBefore));
+    }
+    // Leaving removes only your own entries.
+    function leavesCleanly() {
+      let before = resource.data.get('members', []);
+      let after = request.resource.data.get('members', []);
+      let removed = before.removeAll(after);
+      return before.hasAll(after) && removed.size() == 1 && removed[0].userId == uid()
+        && request.resource.data.get('editorIds', []).toSet() == resource.data.get('editorIds', []).toSet().difference([uid()].toSet());
+    }
+
+    // Who may change any field of a task:
+    //  • personal / shared boards: the owner and editors
+    //  • company boards: the company owner, and everyone in visibleTo who is not an
+    //    assignee (the assigner and the managers above the assignees)
+    function editsTask(p, t) {
+      return (p.scope != 'org' && (p.ownerId == uid() || uid() in p.get('editorIds', [])))
+        || (p.scope == 'org' && (isOrgOwner(p.orgId)
+          || (uid() in t.get('visibleTo', []) && !(uid() in t.get('assigneeIds', [])))));
+    }
+    // The creator of their own task may edit it, but cannot approve it or pass an approval gate.
+    function ownTaskUpdate(t) {
+      return t.createdBy == uid()
+        && request.resource.data.get('approvedBy', null) == null
+        && !(request.resource.data.get('requiresApproval', false) == true && request.resource.data.status == 'done');
+    }
+    // Assignees only move their own work (never to Done when approval is required).
+    function assigneeMovesTask(t) {
+      return uid() in t.get('assigneeIds', [])
+        && changedOnly(['status', 'submittedAt', 'submittedBy', 'completedAt', 'updatedAt', 'approvedBy', 'approvedAt'])
+        && request.resource.data.get('approvedBy', null) == null
+        && t.get('approvedBy', null) == null
+        && request.resource.data.status in ['todo', 'inprogress', 'inreview', 'done']
+        && !(t.get('requiresApproval', false) == true && request.resource.data.status == 'done');
+    }
+    // Leaving a company: an assignee hands their open task to their manager (or the owner).
+    function leaverHandsOver(p, t) {
+      let next = request.resource.data.assigneeIds;
+      let successors = [get(memberPath(p.orgId, uid())).data.managerId, get(orgPath(p.orgId)).data.ownerId].toSet();
+      return p.scope == 'org' && uid() in t.get('assigneeIds', []) && !(uid() in next)
+        && changedOnly(['assigneeIds', 'visibleTo', 'updatedAt'])
+        && t.assigneeIds.toSet().difference(next.toSet()) == [uid()].toSet()
+        && next.toSet().difference(t.assigneeIds.toSet()).difference(successors).size() == 0
+        && request.resource.data.visibleTo.hasAll(next)
+        && get(orgPath(p.orgId)).data.ownerId in request.resource.data.visibleTo;
+    }
+    // Delegated pieces follow their parent's title, and are unlinked when it is deleted.
+    function parentLinkUpdate() {
+      return changedOnly(['parentTitle', 'parentTaskId', 'updatedAt'])
+        && (request.resource.data.get('parentTaskId', null) == resource.data.get('parentTaskId', null)
+          || request.resource.data.get('parentTaskId', null) == null);
+    }
+
     match /projects/{pid} {
       // Company boards are listed by orgId; the rule relies only on that field so the query can be proven.
       allow read: if signedIn() && (
@@ -132,8 +227,11 @@ service cloud.firestore {
         || (resource.data.get('orgId', null) is string && isMember(resource.data.orgId))
       );
       allow create: if signedIn() && request.resource.data.ownerId == uid()
+        && isText(request.resource.data.name, 80)
+        && isColorOrNull(request.resource.data.get('color', null))
+        && request.resource.data.scope in ['personal', 'shared', 'org']
         && (request.resource.data.scope != 'org' || isLead(request.resource.data.orgId));
-      allow update: if signedIn() && (
+      allow update: if signedIn() && isColorOrNull(request.resource.data.get('color', null)) && (
         resource.data.ownerId == uid()
         || (resource.data.scope == 'org' && isOrgOwner(resource.data.orgId))
         // join a shared board with an invite: add only yourself
@@ -142,12 +240,14 @@ service cloud.firestore {
           && usableInvite(request.resource.data.joinInviteId)
           && get(invitePath(request.resource.data.joinInviteId)).data.projectId == pid
           && request.resource.data.memberIds.toSet().difference(resource.data.get('memberIds', []).toSet()) == [uid()].toSet()
-          && resource.data.get('memberIds', []).toSet().difference(request.resource.data.memberIds.toSet()).size() == 0)
+          && resource.data.get('memberIds', []).toSet().difference(request.resource.data.memberIds.toSet()).size() == 0
+          && joinsWithRole(get(invitePath(request.resource.data.joinInviteId)).data.role))
         // leave a shared board: remove only yourself
         || (changedOnly(['members', 'memberIds', 'editorIds'])
           && uid() in resource.data.get('memberIds', [])
           && resource.data.memberIds.toSet().difference(request.resource.data.memberIds.toSet()) == [uid()].toSet()
-          && request.resource.data.memberIds.toSet().difference(resource.data.memberIds.toSet()).size() == 0)
+          && request.resource.data.memberIds.toSet().difference(resource.data.memberIds.toSet()).size() == 0
+          && leavesCleanly())
       );
       allow delete: if signedIn() && (resource.data.ownerId == uid()
         || (resource.data.scope == 'org' && isOrgOwner(resource.data.orgId)));
@@ -157,10 +257,25 @@ service cloud.firestore {
         allow create: if signedIn() && writesBoard(boardOf(pid))
           && request.resource.data.projectId == pid
           && request.resource.data.createdBy == uid()
-          && (boardOf(pid).scope != 'org' || uid() in request.resource.data.visibleTo);
+          && isText(request.resource.data.title, 200)
+          && request.resource.data.get('approvedBy', null) == null
+          && (boardOf(pid).scope != 'org' || (
+            uid() in request.resource.data.visibleTo
+            && request.resource.data.orgId == boardOf(pid).orgId
+            // employees only create tasks for themselves
+            && (isLead(boardOf(pid).orgId) || request.resource.data.assigneeIds == [uid()])));
         allow update: if signedIn() && seesTask(boardOf(pid), resource.data)
           && request.resource.data.projectId == pid
-          && (writesBoard(boardOf(pid)) || uid() in resource.data.assigneeIds);
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.get('orgId', null) == resource.data.get('orgId', null)
+          && isText(request.resource.data.title, 200)
+          && (
+            editsTask(boardOf(pid), resource.data)
+            || ownTaskUpdate(resource.data)
+            || assigneeMovesTask(resource.data)
+            || leaverHandsOver(boardOf(pid), resource.data)
+            || parentLinkUpdate()
+          );
         allow delete: if signedIn() && seesTask(boardOf(pid), resource.data)
           && (resource.data.createdBy == uid()
             || boardOf(pid).ownerId == uid()
@@ -171,7 +286,8 @@ service cloud.firestore {
         allow read: if signedIn() && seesTask(boardOf(pid), resource.data);
         allow create: if signedIn() && seesTask(boardOf(pid), request.resource.data)
           && request.resource.data.projectId == pid
-          && request.resource.data.userId == uid();
+          && request.resource.data.userId == uid()
+          && isText(request.resource.data.get('text', ''), 2000);
         allow update: if signedIn() && seesTask(boardOf(pid), resource.data) && changedOnly(['visibleTo']);
         // Comments are removed before their task (author, board owner, company owner or the task's creator).
         allow delete: if signedIn() && seesTask(boardOf(pid), resource.data) && (
@@ -193,10 +309,21 @@ service cloud.firestore {
     match /notifications/{nid} {
       allow read, delete: if signedIn() && resource.data.recipientId == uid();
       allow update: if signedIn() && resource.data.recipientId == uid() && changedOnly(['read']);
-      allow create: if signedIn() && (
-        request.resource.data.actorId == uid()
-        || (request.resource.data.recipientId == uid() && request.resource.data.actorId == null)
-      );
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['id', 'recipientId', 'actorId', 'actorName', 'type', 'text', 'taskTitle',
+          'detail', 'taskId', 'projectId', 'orgId', 'link', 'read', 'createdAt'])
+        && request.resource.data.recipientId is string
+        && request.resource.data.read == false
+        && request.resource.data.type in ['assigned', 'submitted', 'approved', 'revision', 'completed', 'moved', 'updated',
+          'deleted', 'comment', 'request', 'reminder', 'member', 'role', 'created', 'info', 'invite']
+        && isText(request.resource.data.get('text', ''), 300)
+        && isText(request.resource.data.get('taskTitle', ''), 200)
+        && isText(request.resource.data.get('detail', ''), 500)
+        && (request.resource.data.get('link', '') == '' || request.resource.data.link.matches('^#/[A-Za-z0-9/_-]*$'))
+        && (
+          (request.resource.data.actorId == uid() && request.resource.data.actorName == myName())
+          || (request.resource.data.recipientId == uid() && request.resource.data.actorId == null)
+        );
     }
   }
 }

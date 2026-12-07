@@ -80,7 +80,7 @@ const WorkspaceViews = (() => {
     const project = ProjectManager.getById(t.projectId);
     const overdue = TaskManager.isOverdue(t);
     return `
-      <span class="project-pill"><span class="project-dot" style="background:${esc(project?.color || '#999')}"></span>${esc(project?.name || '')}</span>
+      <span class="project-pill"><span class="project-dot" style="background:${Utils.safeColor(project?.color)}"></span>${esc(project?.name || '')}</span>
       <span class="task-badge badge-${esc(t.priority)}">${esc(t.priority)}</span>
       ${t.dueDate ? `<span class="${overdue ? 'overdue-text' : 'muted'}">${overdue ? 'Overdue · ' : 'Due '}${Utils.fmtShort(t.dueDate)}</span>` : ''}`;
   }

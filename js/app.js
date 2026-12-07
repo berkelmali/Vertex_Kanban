@@ -706,7 +706,7 @@ const App = (() => {
     const active = route.view === 'board' && route.param === p.id;
     const count = TaskManager.getByProject(p.id).filter(t => t.status !== 'done').length;
     return `<a class="project-item${active ? ' active' : ''}" href="${Router.href('board', p.id)}" data-nav="board" data-param="${esc(p.id)}" data-project-id="${esc(p.id)}" title="${PermissionGuard.canDeleteProject(p) ? 'Right-click to delete' : ''}">
-      <span class="project-dot" style="background:${esc(p.color)}"></span><span class="project-item-name">${esc(p.name)}</span><span class="project-item-count">${count}</span></a>`;
+      <span class="project-dot" style="background:${Utils.safeColor(p.color)}"></span><span class="project-item-name">${esc(p.name)}</span><span class="project-item-count">${count}</span></a>`;
   }
 
   function renderSidebar() {

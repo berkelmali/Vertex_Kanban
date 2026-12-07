@@ -199,7 +199,7 @@ const ModalController = (() => {
       .map(s => `<option value="${s}">${TaskManager.STATUS_LABELS[s]}</option>`).join('');
     const parentName = parent ? parent.title : (task && task.parentTaskId ? (TaskManager.getById(task.parentTaskId)?.title || task.parentTitle) : '');
     const parentPill = parentName ? ` <span class="modal-parent-pill">↳ Part of: ${esc(parentName)}</span>` : '';
-    $('taskModalProject').innerHTML = `<span class="project-dot" style="background:${esc(project.color)}"></span>${esc(project.name)} · ${isOrg ? 'Company project' : team ? 'Shared board' : 'Personal board 🔒'}${parentPill}`;
+    $('taskModalProject').innerHTML = `<span class="project-dot" style="background:${Utils.safeColor(project.color)}"></span>${esc(project.name)} · ${isOrg ? 'Company project' : team ? 'Shared board' : 'Personal board 🔒'}${parentPill}`;
     $('assigneeGroup').style.display = team ? '' : 'none';
     $('approvalGroup').style.display = isOrg ? '' : 'none';
 
@@ -385,7 +385,7 @@ const ModalController = (() => {
 
     $('detailTitle').textContent = task.title;
     $('detailBody').innerHTML = `
-      <div class="detail-project"><span class="project-dot" style="background:${esc(project?.color || '#999')}"></span>${esc(project?.name || 'Unknown project')} <span class="scope-badge ${esc(task.scope)}">${isOrg ? 'Company' : team ? 'Shared' : 'Personal 🔒'}</span></div>
+      <div class="detail-project"><span class="project-dot" style="background:${Utils.safeColor(project?.color)}"></span>${esc(project?.name || 'Unknown project')} <span class="scope-badge ${esc(task.scope)}">${isOrg ? 'Company' : team ? 'Shared' : 'Personal 🔒'}</span></div>
       ${parentHtml}
       ${task.description ? `<div class="detail-row"><div class="detail-label">Description</div><div class="detail-value desc">${esc(task.description)}</div></div>` : ''}
       <div class="detail-row"><div class="detail-label">Status</div><div class="detail-value"><span class="detail-status s-${esc(task.status)}">${TaskManager.STATUS_LABELS[task.status]}</span>${task.revisionCount ? ` <span class="card-flag flag-revision">↻ Revision ${task.revisionCount}</span>` : ''}</div></div>

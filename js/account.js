@@ -48,7 +48,7 @@ const AccountView = (() => {
       const role = ProjectManager.roleOf(p, user.id);
       return `
         <div class="ws-mini-row">
-          <span class="project-dot" style="background:${esc(p.color)}"></span>
+          <span class="project-dot" style="background:${Utils.safeColor(p.color)}"></span>
           <div class="ws-mini-main"><div>${esc(p.name)}</div><small class="muted">${role === 'owner' ? 'Owner' : esc(ProjectManager.MEMBER_ROLES[role])} · ${ProjectManager.membersOf(p).length} people</small></div>
           <button class="btn btn-ghost btn-sm" data-acc="open-board" data-id="${esc(p.id)}">Open</button>
           ${role !== 'owner' ? `<button class="btn btn-danger btn-sm" data-acc="leave-board" data-id="${esc(p.id)}">Leave</button>` : ''}
@@ -66,7 +66,7 @@ const AccountView = (() => {
         <div class="account-grid">
           <section class="table-card account-card">
             <div class="profile-hero">
-              <div class="avatar avatar-xl" id="accAvatar" style="background:${color}">${esc(Utils.initials(user.name))}</div>
+              <div class="avatar avatar-xl" id="accAvatar" style="background:${Utils.safeColor(color)}">${esc(Utils.initials(user.name))}</div>
               <div class="profile-hero-text">
                 <div class="profile-name">${esc(user.name)}</div>
                 <button class="vx-id" data-acc="copy-id" title="Copy your Vertex ID">@${esc(user.handle)} <span>⧉</span></button>

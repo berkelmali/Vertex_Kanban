@@ -157,6 +157,8 @@ const AuthManager = (() => {
     return memberships[0] ? memberships[0].orgId : null;
   }
 
+  function lastOrgKey(userId) { return `vertex_last_org:${userId}`; }
+
   /** Local mode mirrors the session for new tabs; cloud sessions belong to Firebase Auth. */
   function writeSession(session) {
     const raw = JSON.stringify(session);
@@ -176,7 +178,11 @@ const AuthManager = (() => {
       isDemo: !!user.isDemo
     };
     writeSession(current);
-    if ((user.lastOrgId || null) !== current.activeOrgId) {
+    if (Backend.isCloud()) {
+      // Cloud profiles are readable by other users: the last company stays on this device.
+      if (current.activeOrgId) localStorage.setItem(lastOrgKey(user.id), current.activeOrgId);
+      else localStorage.removeItem(lastOrgKey(user.id));
+    } else if ((user.lastOrgId || null) !== current.activeOrgId) {
       DataStore.update('users', user.id, { lastOrgId: current.activeOrgId });
     }
     return current;
@@ -230,7 +236,7 @@ const AuthManager = (() => {
     const profile = DataStore.get('users', authUser.uid) || { id: authUser.uid, name: authUser.email };
     let saved = null;
     try { saved = JSON.parse(sessionStorage.getItem(TAB_KEY) || 'null'); } catch { saved = null; }
-    let orgId = saved && saved.userId === authUser.uid ? saved.activeOrgId : (profile.lastOrgId || null);
+    let orgId = saved && saved.userId === authUser.uid ? saved.activeOrgId : (localStorage.getItem(lastOrgKey(authUser.uid)) || profile.lastOrgId || null);
     const isMember = id => DataStore.find('members', m => m.orgId === id && m.userId === authUser.uid).length > 0;
     if (orgId && !isMember(orgId)) orgId = pickDefaultOrg(profile);
     if (orgId === undefined) orgId = pickDefaultOrg(profile);
@@ -252,7 +258,7 @@ const AuthManager = (() => {
     for (let n = 2; n < 50; n++) {
       try { await CloudBackend.claimHandle(handle, authUser.uid); break; } catch { handle = `${uniqueHandle(base).slice(0, 17)}${n}`; }
     }
-    await CloudBackend.writeProfile({ id: authUser.uid, name: base, handle, avatarColor: null, lastOrgId: null, createdAt: new Date().toISOString() });
+    await CloudBackend.writeProfile({ id: authUser.uid, name: base, handle, avatarColor: null, createdAt: new Date().toISOString() });
   }
 
   /**
@@ -337,7 +343,7 @@ const AuthManager = (() => {
         await CloudBackend.discardCurrentUser();
         return fail(e.code === 'taken' ? `@${idCheck.handle} was just taken. Pick another Vertex ID` : CloudBackend.messageFor(e));
       }
-      const profile = { id: authUser.uid, name, handle: idCheck.handle, avatarColor: null, lastOrgId: null, createdAt: new Date().toISOString() };
+      const profile = { id: authUser.uid, name, handle: idCheck.handle, avatarColor: null, createdAt: new Date().toISOString() };
       await CloudBackend.writeProfile(profile);
       return { ok: true, user: { ...profile, email } };
     } catch (e) {

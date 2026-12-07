@@ -145,7 +145,7 @@ await check('employees cannot create company invites', () => assertFails(setDoc(
 })));
 await check('the board owner can create a new invite code', () => assertSucceeds(setDoc(doc(db('emp'), 'invites', 'PJ-NEW0-NEW0'), {
   id: 'PJ-NEW0-NEW0', code: 'PJ-NEW0-NEW0', type: 'project', projectId: 'hack', role: 'viewer', targetUserId: null,
-  createdBy: 'emp', revoked: false, expiresAtMs: future, uses: 0
+  createdBy: 'emp', revoked: false, expiresAtMs: future, uses: 0, inviterName: 'Elif'
 })));
 await check('a joiner can only increase the use count', () => assertFails(updateDoc(doc(db('mgr'), 'invites', 'PJ-AAAA-BBBB'), { role: 'viewer' })));
 await check('personal plans are private, even from the boss', () => assertFails(getDoc(doc(db('owner'), 'plans', 'emp_2026-12-01'))));
@@ -154,7 +154,7 @@ await check('nobody reads someone else’s notifications', () => assertFails(get
 await check('notifications cannot be forged in someone else’s name', () => assertFails(setDoc(doc(db('out'), 'notifications', 'n2'),
   { id: 'n2', recipientId: 'emp', actorId: 'owner', read: false, text: 'fake' })));
 await check('you can notify someone as yourself', () => assertSucceeds(setDoc(doc(db('out'), 'notifications', 'n3'),
-  { id: 'n3', recipientId: 'emp', actorId: 'out', read: false, text: 'hello' })));
+  { id: 'n3', recipientId: 'emp', actorId: 'out', actorName: 'Oscar', type: 'info', read: false, text: 'hello' })));
 
 await env.clearFirestore();
 await env.cleanup();

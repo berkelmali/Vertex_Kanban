@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Security rule tests for firestore.rules (run against the Firestore emulator).",
   "scripts": {
-    "test": "firebase emulators:exec --only firestore --project demo-vertex-rules \"node rules.test.mjs\""
+    "test": "firebase emulators:exec --only firestore --project demo-vertex-rules \"node rules.test.mjs && node hardening.test.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^6.0.0",

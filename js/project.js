@@ -75,7 +75,7 @@ const ProjectManager = (() => {
       ...memberFields([]),
       name: name.trim().slice(0, 80),
       description: description.trim(),
-      color,
+      color: Utils.safeColor(color, '#1a8a7d'),
       createdAt: now()
     });
     return { ok: true, project };
