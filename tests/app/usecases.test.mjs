@@ -687,4 +687,40 @@ await test('UC-I7 a stale undo says so instead of guessing', async () => {
   eq(blocks(today).length, 0);
 });
 
+/* ═════════ J. Notifications panel ═════════ */
+group('J. Notifications panel: your recent activity');
+
+await test('UC-J1 your own move is listed under your activity, not sent to yourself', async () => {
+  const { w, project } = await company();
+  const t = w.TaskManager.create({ projectId: project.id, title: 'Create a project for each team', dueDate: '2026-12-20', assigneeIds: [id(w, 'olga.owner')] }).task;
+  const before = w.NotificationManager.mine().length;
+  ok(w.TaskManager.moveTask(t.id, 'inprogress').ok, 'move failed');
+  eq(w.NotificationManager.mine().length, before, 'a notification was sent to yourself');
+  const [latest] = w.NotificationManager.myActivity();
+  eq([latest.type, latest.text], ['moved', '"Create a project for each team" moved to In Progress']);
+});
+
+await test('UC-J2 activity is per person; other people\'s actions arrive as notifications instead', async () => {
+  const { w, project } = await company();
+  w.TaskManager.create({ projectId: project.id, title: 'For Can', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')] });
+  ok(w.NotificationManager.myActivity().some(a => a.text.includes('For Can')), 'Olga\'s own action not recorded');
+  await as(w, 'can@t.io');
+  eq(w.NotificationManager.myActivity(), [], 'Can sees Olga\'s activity');
+  ok(w.NotificationManager.mine().some(n => n.taskTitle === 'For Can'), 'Can got no notification');
+});
+
+await test('UC-J3 errors and hints are not activity; the list keeps the last 30; Clear All empties it', async () => {
+  const { w } = await company();
+  const before = w.NotificationManager.myActivity().length;
+  w.NotificationManager.showToast('info', 'You can only plan tasks that are assigned to you');
+  w.NotificationManager.showToast('reminder', 'Reminder: "x"');
+  eq(w.NotificationManager.myActivity().length, before, 'an error or reminder was recorded');
+  for (let i = 0; i < 40; i++) w.NotificationManager.showToast('updated', `Task "t${i}" updated`);
+  const list = w.NotificationManager.myActivity();
+  eq(list.length, 30, 'list not capped');
+  eq(list[0].text, 'Task "t39" updated', 'newest is not first');
+  w.NotificationManager.clearAll();
+  eq(w.NotificationManager.myActivity(), [], 'Clear All kept the activity');
+});
+
 process.exit(summary() ? 1 : 0);

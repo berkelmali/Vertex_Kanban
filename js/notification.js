@@ -112,7 +112,7 @@ const NotificationManager = (() => {
     if (source === 'external') {
       const fresh = mine().filter(n => !n.read && !seen.has(n.id));
       fresh.forEach(n => seen.add(n.id));
-      fresh.slice(0, 3).reverse().forEach(n => showToast(n.type, plain(n), n.taskId, n.detail, n.link));
+      fresh.slice(0, 3).reverse().forEach(n => toast(n.type, plain(n), n.taskId, n.detail, n.link));
     }
     updateBadge();
     // Local changes are mostly "mark as read"; keep the unread highlight visible until the panel reopens.
@@ -126,7 +126,42 @@ const NotificationManager = (() => {
   function clearAll() {
     const u = me();
     if (u) DataStore.removeWhere('notifications', n => n.recipientId === u.userId);
+    clearActivity();
     renderPanel();
+  }
+
+  /* ── Your recent activity ──
+     Confirmations of what you did yourself (task moved, created, planned…).
+     Kept only on this device, per person, never sent anywhere and not counted
+     in the unread badge. Errors and hints are not activity. */
+  const ACTIVITY_TYPES = new Set(['created', 'updated', 'moved', 'deleted', 'completed', 'member', 'invite', 'planned', 'unplanned', 'undone']);
+  const ACTIVITY_MAX = 30;
+  const activityKey = () => { const u = me(); return u ? `vertex_activity:${u.userId}` : null; };
+
+  function myActivity() {
+    const key = activityKey();
+    if (!key) return [];
+    try {
+      const list = JSON.parse(localStorage.getItem(key) || '[]');
+      return Array.isArray(list) ? list.filter(a => a && typeof a.text === 'string' && typeof a.at === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function recordActivity(type, text) {
+    const key = activityKey();
+    if (!key || !ACTIVITY_TYPES.has(type) || !text) return;
+    const entry = { id: Utils.uid(), type, text: String(text).slice(0, 300), at: new Date().toISOString() };
+    try {
+      localStorage.setItem(key, JSON.stringify([entry, ...myActivity()].slice(0, ACTIVITY_MAX)));
+    } catch { /* storage full or blocked: activity is a convenience */ }
+    if (document.getElementById('notifPanel')?.classList.contains('open')) renderPanel();
+  }
+
+  function clearActivity() {
+    const key = activityKey();
+    if (key) localStorage.removeItem(key);
   }
 
   function getUnreadCount() { return mine().filter(n => !n.read).length; }
@@ -143,18 +178,33 @@ const NotificationManager = (() => {
     const list = document.getElementById('notifList');
     if (!list) return;
     const all = mine();
-    if (!all.length) {
-      list.innerHTML = '<div class="notif-empty">No notifications yet</div>';
+    const activity = myActivity();
+    if (!all.length && !activity.length) {
+      list.innerHTML = `<div class="notif-empty">No notifications yet
+        <small>You'll see here when someone assigns, moves, reviews or comments on your tasks, and what you did yourself recently.</small></div>`;
       return;
     }
-    list.innerHTML = all.map(n => `
+    const fromOthers = all.length
+      ? all.map(n => `
       <div class="notif-item ${n.read ? '' : 'unread'}" ${n.taskId ? `data-task-id="${Utils.esc(n.taskId)}"` : n.link ? `data-link="${Utils.esc(n.link)}"` : ''}>
         <div class="notif-icon ${Utils.esc(n.type)}">${ICONS[n.type] || 'ℹ'}</div>
         <div style="min-width:0">
           <div class="notif-text">${describe(n)}</div>
           <div class="notif-time">${Utils.timeAgo(n.createdAt)}</div>
         </div>
-      </div>`).join('');
+      </div>`).join('')
+      : '<div class="notif-none">Nothing from others yet.</div>';
+    const mineHtml = activity.length ? `
+      <div class="notif-section" title="Kept on this device only">Your recent activity</div>
+      ${activity.map(a => `
+      <div class="notif-item own">
+        <div class="notif-icon ${Utils.esc(a.type)}">${ICONS[a.type] || 'ℹ'}</div>
+        <div style="min-width:0">
+          <div class="notif-text">${Utils.esc(a.text)}</div>
+          <div class="notif-time">${Utils.timeAgo(a.at)}</div>
+        </div>
+      </div>`).join('')}` : '';
+    list.innerHTML = fromOthers + mineHtml;
 
     list.querySelectorAll('.notif-item[data-task-id], .notif-item[data-link]').forEach(item => {
       item.addEventListener('click', () => {
@@ -187,7 +237,18 @@ const NotificationManager = (() => {
     });
   }
 
+  /* Listeners see every toast (the desktop app turns some into system notifications). */
+  const toastListeners = new Set();
+  function onToast(fn) { toastListeners.add(fn); return () => toastListeners.delete(fn); }
+
+  /** A confirmation of something you did: shown, and kept in "Your recent activity". */
   function showToast(type, message, taskId, detail, link, action) {
+    recordActivity(type, message);
+    toast(type, message, taskId, detail, link, action);
+  }
+
+  function toast(type, message, taskId, detail, link, action) {
+    toastListeners.forEach(fn => { try { fn({ type, title: TITLES[type] || 'Notification', message, taskId, detail }); } catch (e) { console.error(e); } });
     const container = document.getElementById('toastContainer');
     if (!container) return;
     const toast = document.createElement('div');
@@ -282,6 +343,6 @@ const NotificationManager = (() => {
 
   return {
     notify, notifySelf, mine, primeSeen, onStoreChange, clearAll, markAllRead, getUnreadCount,
-    updateBadge, renderPanel, showToast, showUndo, startReminderChecker, stopReminderChecker
+    updateBadge, renderPanel, showToast, showUndo, onToast, myActivity, startReminderChecker, stopReminderChecker
   };
 })();

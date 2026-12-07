@@ -55,6 +55,9 @@ node tests/app/usecases.test.mjs
 | UC-I5 | The Today list "−" removes one day only and leaves Top 3 |
 | UC-I6 | An undo never touches another person's plan |
 | UC-I7 | A stale undo reports it instead of guessing |
+| UC-J1 | Your own move is listed under "Your recent activity", never sent to yourself |
+| UC-J2 | Activity is per person; other people's actions arrive as notifications |
+| UC-J3 | Errors, hints and reminders are not activity; last 30 kept; Clear All empties it |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
