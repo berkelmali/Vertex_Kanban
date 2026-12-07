@@ -463,6 +463,7 @@ const App = (() => {
 
   /* ═════════ VIEWS ═════════ */
   function showAuthView() {
+    document.title = 'Vertex KANBAN System';
     $('authView').classList.add('active');
     $('appView').classList.remove('active');
     $('loginForm').reset();
@@ -764,6 +765,7 @@ const App = (() => {
     // Footer
     const profile = AuthManager.getProfile();
     $('userName').textContent = user.name;
+    document.title = user.name ? `Vertex KANBAN System - ${user.name}` : 'Vertex KANBAN System';
     $('userEmail').textContent = profile?.handle ? '@' + profile.handle : user.email;
     $('accountLink').classList.toggle('active', currentView === 'account');
     $('userAvatar').textContent = Utils.initials(user.name);
