@@ -315,7 +315,7 @@ body:not([data-view="board"]) .board-tools{display:none}
   .board:not(.is-dragging) .task-card:hover{transform:translateY(-4px) scale(1.035);box-shadow:var(--shadow-lift);z-index:20;border-color:rgba(26,138,125,0.45)}
   .board:not(.is-dragging) .task-card:hover .task-card-desc{-webkit-line-clamp:8}
   .board:not(.is-dragging) .task-card:hover .task-card-actions{max-height:64px;opacity:1;margin-top:12px}
-  .board:not(.is-dragging) .column-body:has(.task-card:hover) .task-card:not(:hover){opacity:.45;transform:scale(.97);filter:blur(.8px) saturate(.75)}
+  .board:not(.is-dragging) .column-body:has(.task-card:hover) .task-card:not(:hover):not(.chain-peer){opacity:.45;transform:scale(.97);filter:blur(.8px) saturate(.75)}
 }
 .board:not(.is-dragging) .task-card:focus-visible{outline:none;transform:translateY(-3px) scale(1.02);box-shadow:var(--shadow-lift),0 0 0 2px var(--accent-cyan);z-index:20}
 
@@ -326,6 +326,8 @@ body:not([data-view="board"]) .board-tools{display:none}
 .board.density-compact .task-card-header{margin-bottom:0}
 .board.density-compact .task-card-title{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .board.density-compact .task-card-details{max-height:0;opacity:0;overflow:hidden;transition:max-height .35s var(--ease-spring),opacity .25s ease,margin-top .3s ease}
+.board.density-compact .card-parent-crumb{max-height:0;opacity:0;margin-bottom:0;overflow:hidden;transition:max-height .35s var(--ease-spring),opacity .25s ease,margin-bottom .3s ease}
+.board.density-compact .task-card:focus-within .card-parent-crumb{max-height:24px;opacity:.9;margin-bottom:4px}
 .board.density-compact .task-card:focus-within .task-card-details{max-height:360px;opacity:1;margin-top:10px}
 .board.density-compact .task-card:focus-within .task-card-title{white-space:normal}
 /* Opening waits ~0.18s (hover intent): sweeping the pointer down the deck only lifts
@@ -333,19 +335,82 @@ body:not([data-view="board"]) .board-tools{display:none}
    The opened card sits above its neighbour (z-index), so neighbours do not move apart. */
 @media (hover:hover) and (pointer:fine){
   .board.density-compact:not(.is-dragging) .task-card:hover{transform:translateY(-2px) scale(1.03)}
+  .board.density-compact:not(.is-dragging) .task-card:hover .card-parent-crumb{max-height:24px;opacity:.9;margin-bottom:4px;transition-delay:.18s}
   .board.density-compact:not(.is-dragging) .task-card:hover .task-card-details{max-height:360px;opacity:1;margin-top:10px;transition-delay:.18s}
   .board.density-compact:not(.is-dragging) .task-card:hover .task-card-actions{transition-delay:.18s}
   /* The title unwraps with the same delay (discrete transition; older browsers unwrap at once). */
   .board.density-compact:not(.is-dragging) .task-card:hover .task-card-title{white-space:normal;transition:white-space 0s linear .18s;transition-behavior:allow-discrete}
 }
 @media (hover:none){
+  .board.density-compact .card-parent-crumb{max-height:none;opacity:.9;margin-bottom:4px}
   .board.density-compact .task-card-details{max-height:none;opacity:1;margin-top:8px}
   .board.density-compact .task-card + .task-card{margin-top:8px}
 }
 @media (prefers-reduced-motion:reduce){
-  .task-card,.task-card-actions,.task-card-details{transition:none!important;animation:none!important}
-  .board .task-card:hover,.board .column-body:has(.task-card:hover) .task-card:not(:hover){transform:none!important;filter:none!important}
+  .task-card,.task-card-actions,.task-card-details,.card-parent-crumb,.thread-line{transition:none!important;animation:none!important}
+  .board .task-card:hover,.board .column-body:has(.task-card:hover) .task-card:not(:hover),.board.has-chain .task-card{transform:none!important;filter:none!important}
 }
+
+/* ── Cascade delegation, Spotlight ink threads & Ink stamp ── */
+.board-threads{position:absolute;top:0;left:0;pointer-events:none;z-index:15;overflow:visible}
+.thread-line{fill:none;stroke:var(--accent-cyan);stroke-width:2;stroke-linecap:round;stroke-dasharray:5 4;opacity:0.78;animation:threadIn .22s ease}
+.thread-line.s-done{stroke:var(--status-done);stroke-dasharray:none;opacity:0.85}
+.thread-line.s-inprogress{stroke:var(--status-progress)}
+.thread-line.s-inreview{stroke:var(--status-review)}
+.thread-line.s-todo{stroke:#9a8b7a}
+.thread-line.sibling{opacity:0.55;stroke-dasharray:3 5}
+.thread-pin{fill:var(--paper);stroke:var(--accent-cyan);stroke-width:2}
+.thread-pin.s-done{stroke:var(--status-done)}
+.thread-pin.s-inprogress{stroke:var(--status-progress)}
+.thread-pin.s-inreview{stroke:var(--status-review)}
+.thread-pin.s-todo{stroke:#9a8b7a}
+@keyframes threadIn{from{opacity:0}to{opacity:.82}}
+
+.board.has-chain:not(.is-dragging) .column-body:has(.task-card.chain-focus) .task-card:not(.chain-focus):not(.chain-peer){opacity:.34;transform:scale(.97);filter:blur(.8px) saturate(.7)}
+.board.has-chain:not(.is-dragging) .task-card.chain-peer{opacity:1!important;filter:none!important;transform:translateY(-2px) scale(1.015);border-color:rgba(26,138,125,0.55);box-shadow:0 8px 22px -8px rgba(26,138,125,0.28);z-index:16}
+.board.has-chain:not(.is-dragging) .task-card.chain-focus{opacity:1!important;filter:none!important;z-index:22}
+.board.has-chain:not(.is-dragging) .task-card.chain-root.chain-peer{border-color:rgba(26,138,125,0.75);background:#f6fcfb}
+
+.card-parent-crumb{font-size:11px;font-weight:600;color:var(--accent-cyan);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:4px;opacity:.9}
+.card-chain-bar{display:flex;align-items:center;gap:8px;padding:6px 8px;margin-bottom:10px;border-radius:8px;background:#f5efe4;border:1px solid #e6dccd;font-size:11px;font-weight:600;color:var(--text-secondary)}
+.card-chain-bar.ready{background:#e7f8f0;border-color:#a8dfc4;color:#0c7a53}
+.chain-pips{display:flex;align-items:center;gap:3px;flex-wrap:wrap}
+.chain-pip{width:7px;height:7px;border-radius:50%;background:var(--status-todo)}
+.chain-pip.s-inprogress{background:var(--status-progress)}
+.chain-pip.s-inreview{background:var(--status-review)}
+.chain-pip.s-done{background:var(--status-done)}
+.chain-label{margin-left:auto;white-space:nowrap}
+
+.flag-stamp{border:1.5px solid #0c7a53;background:#ebfaf3;color:#0c7a53;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;letter-spacing:.4px;text-transform:uppercase;transform:rotate(-1deg);border-radius:4px;padding:1px 6px}
+
+.modal-parent-pill{display:inline-flex;align-items:center;gap:4px;background:#eef7f5;border:1px solid #b9ddd6;color:#13695f;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;margin-left:4px;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.parent-link,.parent-context{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;margin:2px 0 8px;border-radius:8px;background:#f5efe4;border:1px solid #e6dccd;font-size:12.5px;color:var(--text-secondary);text-align:left}
+.parent-link{cursor:pointer;transition:var(--transition)}
+.parent-link:hover{border-color:var(--accent-cyan);background:#eef7f5;color:var(--text-primary)}
+.chain-section{margin-top:14px;padding:12px 14px;background:#faf6ef;border:1px solid #e6dccd;border-radius:12px}
+.chain-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.chain-head .activity-title{margin-bottom:0}
+.chain-progress-bar{height:6px;border-radius:999px;background:#e8dfd1;overflow:hidden;margin-bottom:10px}
+.chain-progress-bar span{display:block;height:100%;background:var(--accent-gradient);transition:width .3s ease}
+.chain-child-list{display:flex;flex-direction:column;gap:6px}
+.chain-child-row{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border-radius:8px;background:var(--paper);border:1px solid #e8dfd1;text-align:left;font-size:12.5px;transition:var(--transition)}
+.chain-child-row:hover{border-color:var(--accent-cyan);background:#f4fbf9}
+.chain-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:var(--status-todo)}
+.chain-dot.s-inprogress{background:var(--status-progress)}
+.chain-dot.s-inreview{background:var(--status-review)}
+.chain-dot.s-done{background:var(--status-done)}
+.chain-child-title{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chain-child-row .assignee-stack .task-avatar{width:20px;height:20px;font-size:8.5px}
+.chain-child-row .detail-status{font-size:10.5px;padding:1px 8px}
+
+.plan-parent-tag{font-size:10.5px;font-weight:600;color:var(--accent-cyan);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px}
+.org-node.clickable{cursor:pointer;transition:var(--transition)}
+.org-node.clickable:hover{transform:translateY(-2px);box-shadow:var(--shadow-md);border-color:var(--accent-cyan)}
+.org-node.has-review{box-shadow:0 0 0 2px rgba(108,92,231,0.32),var(--shadow-sm)}
+.org-node.has-overdue{box-shadow:0 0 0 2px rgba(214,48,49,0.28),var(--shadow-sm)}
+.org-node-metrics{display:flex;flex-wrap:wrap;gap:6px;margin-top:3px;font-size:10.5px;font-weight:700}
+.org-node-review{color:var(--status-review)}
+.org-node-overdue{color:var(--priority-critical)}
 
 /* ═══════════════ MODAL ═══════════════ */
 .modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.55);backdrop-filter:blur(4px);z-index:1000;display:flex;align-items:center;justify-content:center;opacity:0;visibility:hidden;transition:var(--transition)}

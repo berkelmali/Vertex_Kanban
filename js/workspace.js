@@ -48,7 +48,11 @@ const WorkspaceViews = (() => {
         const r = TaskManager.update(task.id, { assigneeIds: next });
         if (!r.ok) NotificationManager.showToast('info', r.msg);
       }
-      if (sel.id === 'dashboardMember') { dashboardMember = sel.value; renderDashboard(); }
+      if (sel.id === 'dashboardMember') {
+        dashboardMember = sel.value;
+        Router.replace('dashboard', sel.value || null);
+        renderDashboard(sel.value);
+      }
     });
   }
 
@@ -107,10 +111,12 @@ const WorkspaceViews = (() => {
       if (t.status !== 'done' && !PersonalPlanner.isPlanned(t.id)) actions.push(`<button class="btn btn-ghost btn-sm" data-ws-action="plan" data-task-id="${esc(t.id)}">☀ Add to today</button>`);
       const lastRevision = t.revisionCount && t.status === 'inprogress'
         ? TaskManager.getComments(t.id).filter(c => c.kind === 'revision').pop() : null;
+      const pTitle = t.parentTaskId ? (TaskManager.getById(t.parentTaskId)?.title || t.parentTitle) : '';
+      const stats = t.parentTaskId ? null : TaskManager.getChainStats(t.id);
       return `
         <div class="ws-row" data-open-task="${esc(t.id)}">
           <div class="ws-row-main">
-            <div class="ws-row-title">${esc(t.title)} ${t.requiresApproval && t.status !== 'done' ? '<span class="card-flag flag-approval">🔒 Approval</span>' : ''}${PersonalPlanner.isPlanned(t.id) ? '<span class="card-flag flag-today">☀ Planned</span>' : ''}</div>
+            <div class="ws-row-title">${esc(t.title)} ${t.requiresApproval && t.status !== 'done' ? '<span class="card-flag flag-approval">🔒 Approval</span>' : ''}${pTitle ? `<span class="card-flag flag-from">↳ ${esc(pTitle)}</span>` : ''}${stats && stats.total ? `<span class="card-flag">↳ ${stats.done}/${stats.total}</span>` : ''}${PersonalPlanner.isPlanned(t.id) ? '<span class="card-flag flag-today">☀ Planned</span>' : ''}</div>
             <div class="ws-row-meta">${taskRowMeta(t)}<span class="muted">from ${esc(OrgManager.userName(t.assignedBy))}</span>
               <span class="detail-status s-${esc(t.status)}">${TaskManager.STATUS_LABELS[t.status]}</span></div>
             ${lastRevision ? `<div class="ws-note revision">🔁 ${esc(OrgManager.userName(lastRevision.userId))}: ${esc(lastRevision.text)}</div>` : ''}
@@ -143,6 +149,11 @@ const WorkspaceViews = (() => {
 
     const cards = list.map(t => {
       const submit = TaskManager.getComments(t.id).filter(c => c.kind === 'submit').pop();
+      const pTitle = t.parentTaskId ? (TaskManager.getById(t.parentTaskId)?.title || t.parentTitle) : '';
+      const stats = t.parentTaskId ? null : TaskManager.getChainStats(t.id);
+      const chainBadge = pTitle
+        ? `<span class="card-flag flag-from">↳ Part of ${esc(pTitle)}</span>`
+        : stats && stats.total ? `<span class="card-flag">↳ ${stats.done}/${stats.total} delegated done</span>` : '';
       return `
         <div class="review-card" data-open-task="${esc(t.id)}">
           <div class="review-card-head">
@@ -153,6 +164,7 @@ const WorkspaceViews = (() => {
             </div>
           </div>
           <div class="review-card-title">${esc(t.title)}</div>
+          ${chainBadge ? `<div>${chainBadge}</div>` : ''}
           <div class="ws-row-meta">${taskRowMeta(t)}</div>
           ${submit && submit.text ? `<div class="ws-note">“${esc(submit.text)}”</div>` : ''}
           <div class="review-card-actions">
@@ -176,7 +188,7 @@ const WorkspaceViews = (() => {
   }
 
   /* ═════════ WORKLOAD DASHBOARD ═════════ */
-  function renderDashboard() {
+  function renderDashboard(focusMemberId) {
     const el = $('viewDashboard');
     bindCommon(el, 'dashboard');
     const orgId = AuthManager.getActiveOrgId();
@@ -184,6 +196,9 @@ const WorkspaceViews = (() => {
     if (!PermissionGuard.canSeeManagement(orgId)) { el.innerHTML = '<div class="ws-empty">Only owners and managers can see team workload.</div>'; return; }
 
     const memberIds = PermissionGuard.visibleMemberIds(orgId);
+    if (focusMemberId !== undefined) {
+      dashboardMember = (focusMemberId && memberIds.includes(focusMemberId)) ? focusMemberId : '';
+    }
     if (dashboardMember && !memberIds.includes(dashboardMember)) dashboardMember = '';
     const orgTasks = TaskManager.getAll().filter(t => t.orgId === orgId && t.scope === 'org');
     const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();

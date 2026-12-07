@@ -7,6 +7,7 @@
 const ModalController = (() => {
   let editingTaskId = null;
   let modalProjectId = null;
+  let modalParentTaskId = null;
   let selectedAssignees = [];
   let detailTaskId = null;
   let projectScope = 'personal';
@@ -165,19 +166,28 @@ const ModalController = (() => {
   }
 
   /* ── Task modal ── */
-  function openTaskModal(status, taskId) {
+  function openTaskModal(status, taskId, opts = {}) {
     const task = taskId ? TaskManager.getById(taskId) : null;
     if (taskId && !task) return;
     if (task && !PermissionGuard.canEditTask(task)) {
       NotificationManager.showToast('info', 'Only the person who assigned this task can edit it.');
       return;
     }
-    const project = ProjectManager.getById(task ? task.projectId : ProjectManager.getActive());
+    let parent = null;
+    if (!task && opts && opts.parentTaskId) {
+      parent = TaskManager.getById(opts.parentTaskId);
+      if (!parent || !PermissionGuard.canDelegate(parent)) {
+        NotificationManager.showToast('info', 'You cannot delegate from this task.');
+        return;
+      }
+    }
+    const project = ProjectManager.getById(task ? task.projectId : parent ? parent.projectId : ProjectManager.getActive());
     if (!project) { NotificationManager.showToast('info', 'Select a board first.'); return; }
     if (!task && !PermissionGuard.canCreateTaskIn(project)) { NotificationManager.showToast('info', 'You cannot add tasks to this board.'); return; }
 
     editingTaskId = taskId || null;
     modalProjectId = project.id;
+    modalParentTaskId = parent ? parent.id : null;
     const isOrg = project.scope === 'org';
     const team = project.scope !== 'personal';
 
@@ -187,7 +197,9 @@ const ModalController = (() => {
 
     $('taskStatus').innerHTML = TaskManager.statusesFor(project)
       .map(s => `<option value="${s}">${TaskManager.STATUS_LABELS[s]}</option>`).join('');
-    $('taskModalProject').innerHTML = `<span class="project-dot" style="background:${esc(project.color)}"></span>${esc(project.name)} · ${isOrg ? 'Company project' : team ? 'Shared board' : 'Personal board 🔒'}`;
+    const parentName = parent ? parent.title : (task && task.parentTaskId ? (TaskManager.getById(task.parentTaskId)?.title || task.parentTitle) : '');
+    const parentPill = parentName ? ` <span class="modal-parent-pill">↳ Part of: ${esc(parentName)}</span>` : '';
+    $('taskModalProject').innerHTML = `<span class="project-dot" style="background:${esc(project.color)}"></span>${esc(project.name)} · ${isOrg ? 'Company project' : team ? 'Shared board' : 'Personal board 🔒'}${parentPill}`;
     $('assigneeGroup').style.display = team ? '' : 'none';
     $('approvalGroup').style.display = isOrg ? '' : 'none';
 
@@ -203,11 +215,12 @@ const ModalController = (() => {
       $('taskRequiresApproval').checked = !!task.requiresApproval;
       selectedAssignees = [...(task.assigneeIds || [])];
     } else {
-      $('taskModalTitle').textContent = team ? 'Assign a Task' : 'Create Task';
-      $('taskModalSave').textContent = 'Create Task';
+      $('taskModalTitle').textContent = parent ? (isOrg ? 'Delegate a Piece' : 'Add Sub-task') : (team ? 'Assign a Task' : 'Create Task');
+      $('taskModalSave').textContent = parent ? (isOrg ? 'Delegate Task' : 'Create Sub-task') : 'Create Task';
       $('taskForm').reset();
-      $('taskPriority').value = 'medium';
+      $('taskPriority').value = parent ? parent.priority : 'medium';
       $('taskStatus').value = TaskManager.statusesFor(project).includes(status) ? status : 'todo';
+      if (parent && parent.dueDate) $('taskDue').value = parent.dueDate;
       const lead = isOrg && PermissionGuard.isLead(project.orgId);
       $('taskRequiresApproval').checked = lead;
       selectedAssignees = (isOrg && !lead) || project.scope === 'shared' ? [me()] : [];
@@ -229,6 +242,7 @@ const ModalController = (() => {
     $('taskModal').classList.remove('active');
     $('assigneeSuggestionsDropdown').classList.remove('open');
     editingTaskId = null;
+    modalParentTaskId = null;
     selectedAssignees = [];
   }
 
@@ -262,6 +276,7 @@ const ModalController = (() => {
       assigneeIds: team ? [...selectedAssignees] : [me()],
       requiresApproval: isOrg && $('taskRequiresApproval').checked
     };
+    if (!editingTaskId && modalParentTaskId) data.parentTaskId = modalParentTaskId;
     const result = editingTaskId ? TaskManager.update(editingTaskId, data) : TaskManager.create(data);
     if (!result.ok) { NotificationManager.showToast('info', result.msg); return; }
     if (result.warning) NotificationManager.showToast('info', result.warning);
@@ -271,6 +286,7 @@ const ModalController = (() => {
   /* ── Task detail ── */
   const ACTIVITY = {
     comment: { icon: '💬', verb: 'commented' },
+    delegate: { icon: '↳', verb: 'delegated a piece' },
     submit: { icon: '📤', verb: 'sent it for review' },
     approve: { icon: '✅', verb: 'approved it' },
     revision: { icon: '🔁', verb: 'requested a revision' },
@@ -313,6 +329,47 @@ const ModalController = (() => {
       else approvalHtml = '<span class="muted">Not required</span>';
     }
 
+    let parentHtml = '';
+    if (task.parentTaskId) {
+      const parent = TaskManager.getById(task.parentTaskId);
+      if (parent && PermissionGuard.canViewTask(parent)) {
+        parentHtml = `<button type="button" class="parent-link" data-open-chain-task="${esc(parent.id)}">↳ Part of <strong>${esc(parent.title)}</strong> <span class="detail-status s-${esc(parent.status)}">${TaskManager.STATUS_LABELS[parent.status]}</span></button>`;
+      } else {
+        parentHtml = `<div class="parent-context">↳ Part of <strong>${esc(task.parentTitle || 'Parent task')}</strong></div>`;
+      }
+    }
+
+    let chainHtml = '';
+    if (!task.parentTaskId) {
+      const stats = TaskManager.getChainStats(task.id);
+      const canDel = PermissionGuard.canDelegate(task);
+      if (stats.total > 0 || canDel) {
+        const pct = stats.total ? Math.round((stats.done / stats.total) * 100) : 0;
+        const rows = stats.children.map(c => {
+          const avatars = team && (c.assigneeIds || []).length
+            ? `<div class="assignee-stack">${(c.assigneeIds || []).slice(0, 2).map(id => Utils.avatar(id, OrgManager.userName(id))).join('')}</div>`
+            : '';
+          return `
+            <button type="button" class="chain-child-row" data-open-chain-task="${esc(c.id)}">
+              <span class="chain-dot s-${esc(c.status)}"></span>
+              <span class="chain-child-title">${esc(c.title)}</span>
+              ${avatars}
+              ${c.dueDate ? `<span class="muted small">${Utils.fmtShort(c.dueDate)}</span>` : ''}
+              <span class="detail-status s-${esc(c.status)}">${TaskManager.STATUS_LABELS[c.status]}</span>
+            </button>`;
+        }).join('');
+        chainHtml = `
+          <div class="chain-section">
+            <div class="chain-head">
+              <div class="activity-title">${isOrg ? 'Delegated work' : 'Sub-tasks'} (${stats.done}/${stats.total})</div>
+              ${canDel ? `<button type="button" class="btn btn-ghost btn-sm" id="detailDelegateBtn">↳ ${isOrg ? 'Delegate a piece' : 'Add sub-task'}</button>` : ''}
+            </div>
+            ${stats.total ? `<div class="chain-progress-bar"><span style="width:${pct}%"></span></div>` : ''}
+            ${stats.total ? `<div class="chain-child-list">${rows}</div>` : `<div class="muted small">${isOrg ? 'Break this task into pieces and assign them down your team.' : 'Break this task into smaller sub-tasks.'}</div>`}
+          </div>`;
+      }
+    }
+
     const activity = TaskManager.getComments(task.id);
     const activityHtml = activity.length ? activity.map(c => {
       const meta = ACTIVITY[c.kind] || ACTIVITY.comment;
@@ -329,6 +386,7 @@ const ModalController = (() => {
     $('detailTitle').textContent = task.title;
     $('detailBody').innerHTML = `
       <div class="detail-project"><span class="project-dot" style="background:${esc(project?.color || '#999')}"></span>${esc(project?.name || 'Unknown project')} <span class="scope-badge ${esc(task.scope)}">${isOrg ? 'Company' : team ? 'Shared' : 'Personal 🔒'}</span></div>
+      ${parentHtml}
       ${task.description ? `<div class="detail-row"><div class="detail-label">Description</div><div class="detail-value desc">${esc(task.description)}</div></div>` : ''}
       <div class="detail-row"><div class="detail-label">Status</div><div class="detail-value"><span class="detail-status s-${esc(task.status)}">${TaskManager.STATUS_LABELS[task.status]}</span>${task.revisionCount ? ` <span class="card-flag flag-revision">↻ Revision ${task.revisionCount}</span>` : ''}</div></div>
       <div class="detail-row"><div class="detail-label">Priority</div><div class="detail-value"><span class="task-badge badge-${esc(task.priority)}">${TaskManager.PRIORITY_LABELS[task.priority]}</span></div></div>
@@ -340,6 +398,7 @@ const ModalController = (() => {
       ${task.reminder ? `<div class="detail-row"><div class="detail-label">Reminder</div><div class="detail-value">${Utils.fmtDateTime(task.reminder)}</div></div>` : ''}
       ${PersonalPlanner.isPlanned(task.id) ? `<div class="detail-row"><div class="detail-label">My plan</div><div class="detail-value">☀ ${esc(PersonalPlanner.describePlacement(task.id))} <span class="muted">(only you see this)</span></div></div>` : ''}
       <div class="detail-row"><div class="detail-label">Created</div><div class="detail-value muted small">By ${esc(OrgManager.userName(task.createdBy))} · ${Utils.fmtDate(task.createdAt)}</div></div>
+      ${chainHtml}
       <div class="activity">
         <div class="activity-title">Activity & comments</div>
         <div class="activity-list">${activityHtml}</div>
@@ -349,6 +408,17 @@ const ModalController = (() => {
           <button class="btn btn-primary btn-sm" id="commentPost">Post</button>
         </div>` : ''}
       </div>`;
+
+    $('detailBody').querySelectorAll('[data-open-chain-task]').forEach(btn => {
+      btn.addEventListener('click', () => openDetailModal(btn.dataset.openChainTask));
+    });
+    const delBtn = $('detailDelegateBtn');
+    if (delBtn) {
+      delBtn.addEventListener('click', () => {
+        closeDetailModal();
+        openTaskModal('todo', null, { parentTaskId: task.id });
+      });
+    }
 
     const post = $('commentPost');
     if (post) {
@@ -402,10 +472,18 @@ const ModalController = (() => {
     }
     if (isOrg && PermissionGuard.canSubmitForReview(task) && !canReview && task.status !== 'todo') {
       add('submit', '📤 Send for review', 'btn-primary', async () => {
-        const note = await prompt({ title: 'Send for review', message: 'Add a short note for your reviewer (optional).', placeholder: 'What did you finish? Anything to check?', okLabel: 'Send for review' });
-        if (note === null) return;
-        const r = TaskManager.submitForReview(task.id, note);
-        if (!r.ok) NotificationManager.showToast('info', r.msg);
+        const openCount = TaskManager.getChainStats(task.id).open;
+        const doSubmit = async () => {
+          const note = await prompt({ title: 'Send for review', message: 'Add a short note for your reviewer (optional).', placeholder: 'What did you finish? Anything to check?', okLabel: 'Send for review' });
+          if (note === null) return;
+          const r = TaskManager.submitForReview(task.id, note);
+          if (!r.ok) NotificationManager.showToast('info', r.msg);
+        };
+        if (openCount > 0) {
+          showConfirm('Delegated pieces still open', `${openCount} delegated piece${openCount === 1 ? ' is' : 's are'} still open. Continue anyway?`, doSubmit, 'Continue', 'primary');
+        } else {
+          await doSubmit();
+        }
       });
     }
     if (task.status === 'inreview' && canReview) {
@@ -420,7 +498,14 @@ const ModalController = (() => {
         if (!r.ok) NotificationManager.showToast('info', r.msg);
       });
     } else if (task.status !== 'done' && task.status !== 'todo' && PermissionGuard.canMoveTask(task, 'done') && !(isOrg && task.requiresApproval && !canReview)) {
-      add('complete', '🏁 Complete', 'btn-primary', () => runMove(task.id, 'done'));
+      add('complete', '🏁 Complete', 'btn-primary', () => {
+        const openCount = TaskManager.getChainStats(task.id).open;
+        if (openCount > 0) {
+          showConfirm('Delegated pieces still open', `${openCount} delegated piece${openCount === 1 ? ' is' : 's are'} still open. Continue anyway?`, () => runMove(task.id, 'done'), 'Continue', 'primary');
+        } else {
+          runMove(task.id, 'done');
+        }
+      });
     }
     add('close', 'Close', buttons.some(b => b.cls.includes('btn-primary')) ? 'btn-ghost' : 'btn-primary', closeDetailModal);
 

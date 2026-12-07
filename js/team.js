@@ -13,6 +13,23 @@ const TeamView = (() => {
     return TaskManager.getAll().filter(t => t.orgId === orgId && t.status !== 'done' && (t.assigneeIds || []).includes(userId)).length;
   }
 
+  function memberMetrics(orgId, userId) {
+    const org = OrgManager.getOrg(orgId);
+    const isOwner = org && org.ownerId === userId;
+    const orgTasks = TaskManager.getAll().filter(t => t.orgId === orgId && t.scope === 'org');
+    const mine = orgTasks.filter(t => (t.assigneeIds || []).includes(userId));
+    const open = mine.filter(t => t.status !== 'done').length;
+    const overdue = mine.filter(TaskManager.isOverdue).length;
+    const awaitingReview = orgTasks.filter(t => {
+      if (t.status !== 'inreview') return false;
+      if (isOwner) return true;
+      const ids = t.assigneeIds || [];
+      if (t.assignedBy === userId && !ids.includes(userId)) return true;
+      return ids.some(a => a !== userId && OrgManager.isAncestor(orgId, userId, a));
+    }).length;
+    return { open, awaitingReview, overdue };
+  }
+
   function render() {
     const el = $('viewTeam');
     bind(el);
@@ -116,12 +133,25 @@ const TeamView = (() => {
     const node = (m, depth) => {
       const kids = depth < 8 ? childrenOf(m.userId) : [];
       const canSee = PermissionGuard.canViewWorkloadOf(orgId, m.userId);
+      const metrics = canSee ? memberMetrics(orgId, m.userId) : null;
+      const nodeCls = [
+        'org-node',
+        `role-${esc(m.role)}`,
+        m.userId === me() ? 'is-me' : '',
+        canSee ? 'clickable' : '',
+        metrics && metrics.awaitingReview > 0 ? 'has-review' : '',
+        metrics && metrics.overdue > 0 ? 'has-overdue' : ''
+      ].filter(Boolean).join(' ');
       return `<li>
-        <div class="org-node role-${esc(m.role)}${m.userId === me() ? ' is-me' : ''}">
+        <div class="${nodeCls}"${canSee ? ` data-org-node-user="${esc(m.userId)}" title="View ${esc(OrgManager.userName(m.userId))}'s workload"` : ''}>
           ${Utils.avatar(m.userId, OrgManager.userName(m.userId))}
           <div><div class="org-node-name">${esc(OrgManager.userName(m.userId))}</div>
           <div class="org-node-sub">${esc(m.jobTitle || OrgManager.ROLE_LABELS[m.role])}${m.department ? ' · ' + esc(m.department) : ''}</div>
-          ${canSee ? `<div class="org-node-load">${openCount(orgId, m.userId)} open</div>` : ''}</div>
+          ${metrics ? `<div class="org-node-metrics">
+            <span class="org-node-load">${metrics.open} open</span>
+            ${metrics.awaitingReview ? `<span class="org-node-review">· ${metrics.awaitingReview} to review</span>` : ''}
+            ${metrics.overdue ? `<span class="org-node-overdue">· ${metrics.overdue} overdue</span>` : ''}
+          </div>` : ''}</div>
         </div>
         ${kids.length ? `<ul>${kids.map(k => node(k, depth + 1)).join('')}</ul>` : ''}
       </li>`;
@@ -134,6 +164,8 @@ const TeamView = (() => {
     if (bound) return;
     bound = true;
     el.addEventListener('click', async e => {
+      const orgNode = e.target.closest('[data-org-node-user]');
+      if (orgNode) { Router.go('dashboard', orgNode.dataset.orgNodeUser); return; }
       const orgBtn = e.target.closest('[data-org-action]');
       if (orgBtn) { App.orgAction(orgBtn.dataset.orgAction); return; }
       const btn = e.target.closest('[data-team-action]');

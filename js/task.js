@@ -36,6 +36,46 @@ const TaskManager = (() => {
     return getAll().filter(t => t.scope === 'org' && t.orgId === orgId && t.status === 'inreview' && PermissionGuard.canReview(t));
   }
 
+  function getChildren(parentId) {
+    return getAll()
+      .filter(t => t.parentTaskId === parentId && PermissionGuard.canViewTask(t))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  function getChainStats(parentId) {
+    const children = getChildren(parentId);
+    const total = children.length;
+    let todo = 0;
+    let inprogress = 0;
+    let inreview = 0;
+    let done = 0;
+    children.forEach(c => {
+      if (c.status === 'todo') todo++;
+      else if (c.status === 'inprogress') inprogress++;
+      else if (c.status === 'inreview') inreview++;
+      else if (c.status === 'done') done++;
+    });
+    return { total, todo, inprogress, inreview, done, open: total - done, allDone: total > 0 && done === total, children };
+  }
+
+  function getFamilyIds(taskId) {
+    const task = getById(taskId);
+    if (!task || !PermissionGuard.canViewTask(task)) {
+      return { rootId: taskId, parentVisible: false, childIds: [], ids: new Set() };
+    }
+    const rootId = task.parentTaskId || task.id;
+    const root = getById(rootId);
+    const parentVisible = !!(root && PermissionGuard.canViewTask(root));
+    const children = getChildren(rootId);
+    const childIds = children.map(c => c.id);
+    return {
+      rootId,
+      parentVisible,
+      childIds,
+      ids: new Set([...(parentVisible ? [root.id] : []), ...childIds])
+    };
+  }
+
   function statusesFor(project) {
     return project && project.scope === 'org' ? STATUSES : ['todo', 'inprogress', 'done'];
   }
@@ -135,6 +175,14 @@ const TaskManager = (() => {
     const project = ProjectManager.getById(data.projectId);
     if (!PermissionGuard.canCreateTaskIn(project)) return fail('You cannot add tasks to this project');
     if (!data.title || !data.title.trim()) return fail('Title is required');
+    let parent = null;
+    if (data.parentTaskId) {
+      parent = getById(data.parentTaskId);
+      if (!parent) return fail('Parent task not found');
+      if (parent.projectId !== project.id) return fail('Delegated tasks must stay on the same board');
+      if (parent.parentTaskId) return fail('Tasks can only be split one level deep');
+      if (!PermissionGuard.canDelegate(parent)) return fail('You cannot delegate from this task');
+    }
     const assigneeIds = cleanAssignees(project, data.assigneeIds);
     if (!assigneeIds.length) return fail('Pick at least one person you are allowed to assign');
 
@@ -146,6 +194,8 @@ const TaskManager = (() => {
       projectId: project.id,
       orgId: isOrg ? project.orgId : null,
       scope: project.scope,
+      parentTaskId: parent ? parent.id : null,
+      parentTitle: parent ? parent.title : '',
       title: data.title.trim(),
       description: (data.description || '').trim(),
       status: statuses.includes(data.status) ? data.status : 'todo',
@@ -171,7 +221,14 @@ const TaskManager = (() => {
 
     if (isOrg) task.visibleTo = computeVisibleTo(task);
     const saved = DataStore.insert('tasks', task);
-    if (team) notify(assigneeIds, 'assigned', saved, 'assigned you');
+    if (team) {
+      const detail = saved.parentTitle ? `Part of "${saved.parentTitle}"` : '';
+      notify(assigneeIds, 'assigned', saved, 'assigned you', detail);
+    }
+    if (saved.parentTaskId) {
+      addActivity(saved.parentTaskId, 'delegate', saved.title + (team ? ' → ' + assigneeIds.map(OrgManager.userName).join(', ') : ''));
+      if (saved.status === 'done') checkParentReady(saved);
+    }
     NotificationManager.showToast('created', `Task "${saved.title}" created`);
     return { ok: true, task: saved };
   }
@@ -202,6 +259,10 @@ const TaskManager = (() => {
     }
 
     let updated = DataStore.update('tasks', id, patch);
+    if (patch.title && patch.title !== task.title) {
+      getAll().filter(c => c.parentTaskId === id && PermissionGuard.canViewTask(c))
+        .forEach(c => DataStore.update('tasks', c.id, { parentTitle: patch.title }));
+    }
     if (patch.assigneeIds) { syncVisibility(updated); updated = getById(id); }
     if (task.scope !== 'personal') {
       if (added.length) notify(added, 'assigned', updated, 'assigned you');
@@ -214,6 +275,22 @@ const TaskManager = (() => {
     }
     NotificationManager.showToast('updated', `Task "${updated.title}" updated`);
     return { ok: true, task: getById(id) };
+  }
+
+  function checkParentReady(childTask) {
+    if (!childTask || !childTask.parentTaskId) return;
+    const parent = getById(childTask.parentTaskId);
+    if (!parent || parent.status === 'done') return;
+    // In cloud mode, employees lack sibling tasks in their local Firestore cache.
+    if (DataStore.adapterName !== 'local' && parent.scope === 'org' && !(PermissionGuard.canViewTask(parent) && PermissionGuard.isLead(parent.orgId))) return;
+    const children = getAll().filter(t => t.parentTaskId === parent.id);
+    if (!children.length || children.some(t => t.status !== 'done')) return;
+    if (parent.scope !== 'personal') {
+      notify(parent.assigneeIds, 'completed', parent, 'all delegated pieces finished for');
+    }
+    if (PermissionGuard.isAssignee(parent)) {
+      NotificationManager.showToast('completed', `All delegated pieces of "${parent.title}" are done!`);
+    }
   }
 
   /* ── Status flow ── */
@@ -262,6 +339,7 @@ const TaskManager = (() => {
         notify(watchers(updated), 'moved', updated, 'moved', `to ${STATUS_LABELS[toStatus]}`);
       }
     }
+    if (toStatus === 'done') checkParentReady(updated);
     if (!opts.silent) NotificationManager.showToast('moved', `"${updated.title}" moved to ${STATUS_LABELS[toStatus]}`);
     return { ok: true, task: updated };
   }
@@ -284,6 +362,7 @@ const TaskManager = (() => {
     });
     addActivity(id, 'approve', note);
     notify(updated.assigneeIds, 'approved', updated, 'approved', note);
+    checkParentReady(updated);
     NotificationManager.showToast('created', `"${updated.title}" approved`);
     return { ok: true, task: updated };
   }
@@ -331,6 +410,8 @@ const TaskManager = (() => {
     const task = getById(id);
     if (!task) return fail('Task not found');
     if (!PermissionGuard.canEditTask(task)) return fail('Only the person who assigned this task can delete it');
+    getAll().filter(c => c.parentTaskId === id && PermissionGuard.canViewTask(c))
+      .forEach(c => DataStore.update('tasks', c.id, { parentTaskId: null, parentTitle: '' }));
     if (task.scope !== 'personal') notify(task.assigneeIds, 'deleted', task, 'deleted');
     DataStore.removeWhere('comments', c => c.taskId === id);
     DataStore.remove('tasks', id);
@@ -361,6 +442,7 @@ const TaskManager = (() => {
   return {
     STATUS_LABELS, PRIORITY_LABELS, STATUSES, statusesFor,
     getAll, getById, getVisible, getByProject, getAssignedTo, getAwaitingMyReview,
+    getChildren, getChainStats, getFamilyIds,
     create, update, moveTask, submitForReview, approve, requestRevision, requestChange,
     addComment, getComments, deleteTask, deleteByProject, isOverdue, isDueSoon, watchers,
     computeVisibleTo, refreshOrgVisibility, setAssignees

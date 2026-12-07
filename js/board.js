@@ -18,6 +18,9 @@ const BoardRenderer = (() => {
   let draggingId = null;
   let didDrag = false;
   let bound = false;
+  let activeChainId = null;
+  let threadRaf = null;
+  let threadTimer = null;
 
   const boardEl = () => document.getElementById('board');
   const me = () => AuthManager.getCurrentUser()?.userId;
@@ -29,6 +32,7 @@ const BoardRenderer = (() => {
     if (!el) return;
     bindOnce();
     applyDensity();
+    clearChain();
 
     const project = ProjectManager.getById(ProjectManager.getActive());
     if (!project || !PermissionGuard.canViewProject(project)) {
@@ -49,7 +53,8 @@ const BoardRenderer = (() => {
     const tasks = applyFilters(TaskManager.getByProject(project.id))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     el.dataset.columns = String(statuses.length);
-    el.innerHTML = statuses.map(s => renderColumn(s, tasks.filter(t => t.status === s), project)).join('');
+    el.innerHTML = statuses.map(s => renderColumn(s, tasks.filter(t => t.status === s), project)).join('') +
+      '<svg class="board-threads" id="boardThreads" aria-hidden="true"></svg>';
     el.querySelectorAll('.column').forEach(c => {
       const body = c.querySelector('.column-body');
       if (body) body.scrollTop = scroll[c.dataset.status] || 0;
@@ -116,14 +121,22 @@ const BoardRenderer = (() => {
     const commentCount = DataStore.find('comments', c => c.taskId === task.id && c.kind === 'comment').length;
     const planned = PersonalPlanner.isPlanned(task.id);
     const mine = PermissionGuard.isAssignee(task);
+    const stats = task.parentTaskId ? null : TaskManager.getChainStats(task.id);
+    const pTitle = task.parentTaskId ? (TaskManager.getById(task.parentTaskId)?.title || task.parentTitle) : '';
 
     const flags = [];
     if (isOrg && task.requiresApproval && task.status !== 'done') flags.push('<span class="card-flag flag-approval" title="Needs approval to be marked Done">🔒 Approval</span>');
-    if (task.approvedBy && task.status === 'done') flags.push(`<span class="card-flag flag-approved" title="Approved by ${esc(OrgManager.userName(task.approvedBy))}">✓ Approved</span>`);
+    if (task.approvedBy && task.status === 'done') flags.push(`<span class="card-flag flag-approved flag-stamp" title="Approved by ${esc(OrgManager.userName(task.approvedBy))}">✓ Approved · ${esc(Utils.initials(OrgManager.userName(task.approvedBy)))}</span>`);
     if (task.revisionCount && task.status !== 'done') flags.push(`<span class="card-flag flag-revision">↻ Revision ${task.revisionCount}</span>`);
     if (team && mine && task.assignedBy && task.assignedBy !== u) flags.push(`<span class="card-flag flag-from">From ${esc(OrgManager.userName(task.assignedBy).split(' ')[0])}</span>`);
     if (planned) flags.push('<span class="card-flag flag-today" title="In your personal plan">☀ Planned</span>');
     if (commentCount) flags.push(`<span class="card-flag flag-comments">💬 ${commentCount}</span>`);
+
+    const chainHtml = stats && stats.total > 0 ? `
+      <div class="card-chain-bar${stats.allDone && task.status !== 'done' ? ' ready' : ''}">
+        <div class="chain-pips">${stats.children.map(c => `<span class="chain-pip s-${esc(c.status)}" title="${esc(c.title)} · ${TaskManager.STATUS_LABELS[c.status]}"></span>`).join('')}</div>
+        <span class="chain-label">${stats.allDone && task.status !== 'done' ? `✓ All ${stats.total} ready` : `↳ ${stats.done}/${stats.total} ${isOrg ? 'delegated' : 'sub-tasks'}`}</span>
+      </div>` : '';
 
     const avatars = team && assignees.length
       ? `<div class="assignee-stack">${assignees.slice(0, 3).map(a => Utils.avatar(a.id, a.name)).join('')}${assignees.length > 3 ? `<div class="task-avatar more" title="${assignees.length - 3} more">+${assignees.length - 3}</div>` : ''}</div>`
@@ -133,6 +146,7 @@ const BoardRenderer = (() => {
     const canPlan = !team || mine;
     const actions = [
       primary ? `<button class="card-action primary" data-card-action="${primary.action}">${primary.label}</button>` : '',
+      PermissionGuard.canDelegate(task) ? `<button class="card-action" data-card-action="delegate" title="${isOrg ? 'Delegate a piece to your team' : 'Split into a sub-task'}">↳ ${isOrg ? 'Delegate' : 'Split'}</button>` : '',
       canPlan && !planned && task.status !== 'done' ? '<button class="card-action" data-card-action="plan" title="Add to today\'s plan">☀ Today</button>' : '',
       PermissionGuard.canEditTask(task) ? '<button class="card-action" data-card-action="edit">Edit</button>' : '',
       '<button class="card-action" data-card-action="open">Open</button>'
@@ -140,6 +154,7 @@ const BoardRenderer = (() => {
 
     return `
       <div class="task-card priority-${esc(task.priority)}${draggable ? '' : ' locked'}" ${draggable ? 'draggable="true"' : ''} tabindex="0" data-task-id="${esc(task.id)}">
+        ${pTitle ? `<div class="card-parent-crumb" title="Part of ${esc(pTitle)}">↳ ${esc(pTitle)}</div>` : ''}
         <div class="task-card-header">
           <div class="task-card-title">${esc(task.title)}</div>
           <button class="btn-icon task-card-menu" data-card-action="menu" aria-label="Task menu">
@@ -149,6 +164,7 @@ const BoardRenderer = (() => {
         <div class="task-card-details">
           ${task.description ? `<div class="task-card-desc">${esc(task.description)}</div>` : ''}
           ${flags.length ? `<div class="task-card-flags">${flags.join('')}</div>` : ''}
+          ${chainHtml}
           <div class="task-card-footer">
             <div class="task-card-meta">
               <span class="task-badge badge-${esc(task.priority)}">${esc(task.priority)}</span>
@@ -169,17 +185,172 @@ const BoardRenderer = (() => {
     const task = TaskManager.getById(taskId);
     if (!task) return;
     let result = { ok: true };
+    const openChildren = (action === 'submit' || action === 'complete') ? TaskManager.getChainStats(taskId).open : 0;
+    const runOrConfirm = fn => {
+      if (openChildren > 0) {
+        ModalController.showConfirm(
+          'Delegated pieces still open',
+          `${openChildren} delegated piece${openChildren === 1 ? ' is' : 's are'} still open. Continue anyway?`,
+          () => {
+            const r = fn();
+            if (r && !r.ok) NotificationManager.showToast('info', r.msg);
+          },
+          'Continue',
+          'primary'
+        );
+        return;
+      }
+      result = fn();
+    };
+
     switch (action) {
       case 'menu': App.showCardMenu(event, taskId); return;
       case 'open': ModalController.openDetailModal(taskId); return;
       case 'edit': ModalController.openTaskModal(null, taskId); return;
+      case 'delegate': ModalController.openTaskModal('todo', null, { parentTaskId: taskId }); return;
       case 'start': result = TaskManager.moveTask(taskId, 'inprogress'); break;
-      case 'complete': result = TaskManager.moveTask(taskId, 'done'); break;
-      case 'submit': result = TaskManager.submitForReview(taskId, ''); break;
+      case 'complete': runOrConfirm(() => TaskManager.moveTask(taskId, 'done')); break;
+      case 'submit': runOrConfirm(() => TaskManager.submitForReview(taskId, '')); break;
       case 'approve': result = TaskManager.approve(taskId, ''); break;
       case 'plan': result = PersonalPlanner.addTaskToDay(taskId); break;
     }
     if (result && !result.ok) NotificationManager.showToast('info', result.msg);
+  }
+
+  /* ── Spotlight ink threads ── */
+  function clearChain() {
+    activeChainId = null;
+    clearTimeout(threadTimer);
+    if (threadRaf) { cancelAnimationFrame(threadRaf); threadRaf = null; }
+    const el = boardEl();
+    if (!el) return;
+    el.classList.remove('has-chain');
+    el.querySelectorAll('.chain-focus, .chain-peer, .chain-root').forEach(c => c.classList.remove('chain-focus', 'chain-peer', 'chain-root'));
+    const svg = document.getElementById('boardThreads');
+    if (svg) svg.innerHTML = '';
+  }
+
+  function highlightChain(taskId) {
+    const el = boardEl();
+    if (!el || el.classList.contains('is-dragging')) return;
+    if (activeChainId === taskId) return;
+    const family = TaskManager.getFamilyIds(taskId);
+    const cards = [...el.querySelectorAll('.task-card')].filter(c => family.ids.has(c.dataset.taskId));
+    if (cards.length < 2) {
+      clearChain();
+      return;
+    }
+    activeChainId = taskId;
+    el.classList.add('has-chain');
+    el.querySelectorAll('.chain-focus, .chain-peer, .chain-root').forEach(c => c.classList.remove('chain-focus', 'chain-peer', 'chain-root'));
+    cards.forEach(c => {
+      const id = c.dataset.taskId;
+      if (id === taskId) c.classList.add('chain-focus');
+      else c.classList.add('chain-peer');
+      if (id === family.rootId) c.classList.add('chain-root');
+    });
+    drawThreads();
+    clearTimeout(threadTimer);
+    threadTimer = setTimeout(drawThreads, 240);
+  }
+
+  function scheduleThreads() {
+    if (threadRaf) return;
+    threadRaf = requestAnimationFrame(() => {
+      threadRaf = null;
+      drawThreads();
+    });
+  }
+
+  function drawThreads() {
+    const el = boardEl();
+    const svg = document.getElementById('boardThreads');
+    if (!el || !svg || !activeChainId) {
+      if (svg) svg.innerHTML = '';
+      return;
+    }
+    const family = TaskManager.getFamilyIds(activeChainId);
+    const allCards = [...el.querySelectorAll('.task-card')];
+    const cardById = id => allCards.find(c => c.dataset.taskId === id) || null;
+    const bRect = el.getBoundingClientRect();
+
+    svg.setAttribute('width', '0');
+    svg.setAttribute('height', '0');
+    const width = Math.max(el.clientWidth, el.scrollWidth);
+    const height = Math.max(el.clientHeight, el.scrollHeight);
+    svg.setAttribute('width', width);
+    svg.setAttribute('height', height);
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+
+    function cardAnchor(cardEl) {
+      if (!cardEl) return null;
+      const rect = cardEl.getBoundingClientRect();
+      const colBody = cardEl.closest('.column-body');
+      const colRect = colBody ? colBody.getBoundingClientRect() : rect;
+      if (rect.bottom < colRect.top + 4 || rect.top > colRect.bottom - 4) return null;
+      const rawY = rect.top + rect.height / 2;
+      const clampedY = Math.max(colRect.top + 10, Math.min(colRect.bottom - 10, rawY));
+      return {
+        left: rect.left - bRect.left + el.scrollLeft,
+        right: rect.right - bRect.left + el.scrollLeft,
+        midX: rect.left - bRect.left + el.scrollLeft + rect.width / 2,
+        midY: clampedY - bRect.top + el.scrollTop
+      };
+    }
+
+    function connect(aCard, bCard, status, dashed = false) {
+      const a = cardAnchor(aCard);
+      const b = cardAnchor(bCard);
+      if (!a || !b) return '';
+      let x1;
+      const y1 = a.midY;
+      let x2;
+      const y2 = b.midY;
+      let c1x;
+      let c2x;
+      if (b.midX > a.midX + 40) {
+        x1 = a.right;
+        x2 = b.left;
+        const dx = Math.max(40, Math.abs(x2 - x1) * 0.45);
+        c1x = x1 + dx;
+        c2x = x2 - dx;
+      } else if (b.midX < a.midX - 40) {
+        x1 = a.left;
+        x2 = b.right;
+        const dx = Math.max(40, Math.abs(x2 - x1) * 0.45);
+        c1x = x1 - dx;
+        c2x = x2 + dx;
+      } else {
+        x1 = a.right - 2;
+        x2 = b.right - 2;
+        c1x = x1 + 26;
+        c2x = x2 + 26;
+      }
+      return `<path class="thread-line s-${esc(status)}${dashed ? ' sibling' : ''}" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${c1x.toFixed(1)} ${y1.toFixed(1)}, ${c2x.toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}"/>` +
+        `<circle class="thread-pin s-${esc(status)}" cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="3.5"/>` +
+        `<circle class="thread-pin s-${esc(status)}" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="3.5"/>`;
+    }
+
+    const rootCard = family.parentVisible ? cardById(family.rootId) : null;
+    const chunks = [];
+    if (rootCard && cardAnchor(rootCard)) {
+      family.childIds.forEach(cid => {
+        const childCard = cardById(cid);
+        const childTask = TaskManager.getById(cid);
+        if (childCard && childTask) chunks.push(connect(rootCard, childCard, childTask.status, false));
+      });
+    } else {
+      const focusedCard = cardById(activeChainId);
+      if (focusedCard) {
+        family.childIds.forEach(cid => {
+          if (cid === activeChainId) return;
+          const sibCard = cardById(cid);
+          const sibTask = TaskManager.getById(cid);
+          if (sibCard && sibTask) chunks.push(connect(focusedCard, sibCard, sibTask.status, true));
+        });
+      }
+    }
+    svg.innerHTML = chunks.join('');
   }
 
   /* ── Events (delegated once on the board container) ── */
@@ -210,9 +381,40 @@ const BoardRenderer = (() => {
       }
     });
 
+    el.addEventListener('pointerover', e => {
+      if (e.pointerType === 'touch') return;
+      const card = e.target.closest?.('.task-card');
+      if (card) highlightChain(card.dataset.taskId);
+      else clearChain();
+    });
+
+    el.addEventListener('pointerleave', clearChain);
+
+    el.addEventListener('focusin', e => {
+      const card = e.target.closest?.('.task-card');
+      if (card) highlightChain(card.dataset.taskId);
+    });
+
+    el.addEventListener('focusout', e => {
+      if (!el.contains(e.relatedTarget)) clearChain();
+    });
+
+    el.addEventListener('scroll', () => {
+      if (activeChainId) scheduleThreads();
+    }, { capture: true, passive: true });
+
+    window.addEventListener('resize', () => {
+      if (activeChainId) scheduleThreads();
+    });
+
+    el.addEventListener('transitionend', e => {
+      if (activeChainId && e.target.closest?.('.task-card')) scheduleThreads();
+    });
+
     el.addEventListener('dragstart', e => {
       const card = e.target.closest?.('.task-card');
       if (!card || !card.hasAttribute('draggable')) return;
+      clearChain();
       draggingId = card.dataset.taskId;
       didDrag = true;
       card.classList.add('dragging');
@@ -276,6 +478,7 @@ const BoardRenderer = (() => {
       btn.classList.toggle('active', btn.dataset.density === mode);
       btn.setAttribute('aria-pressed', btn.dataset.density === mode ? 'true' : 'false');
     });
+    if (activeChainId) scheduleThreads();
   }
 
   /* ── Filters ── */

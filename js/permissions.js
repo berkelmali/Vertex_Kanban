@@ -147,6 +147,15 @@ const PermissionGuard = (() => {
 
   function canComment(task) { return canViewTask(task); }
 
+  function canDelegate(task) {
+    if (!task || !canViewTask(task) || task.parentTaskId || task.status === 'done') return false;
+    if (task.scope === 'org') {
+      return isLead(task.orgId) && (canEditTask(task) || isAssignee(task) || canReview(task)) && assignableUserIds(task.orgId).length > 0;
+    }
+    if (task.scope === 'shared') return canEditTask(task);
+    return task.createdBy === me();
+  }
+
   /** Personal plans are private to their owner — no role can open someone else's. */
   function canViewPlan(plan) { return !!plan && plan.userId === me(); }
 
@@ -154,6 +163,6 @@ const PermissionGuard = (() => {
     roleIn, isOwner, isLead, isAssignee, canManageOrg, canSeeManagement, canViewWorkloadOf, visibleMemberIds,
     projectRole, canViewProject, canCreateProject, canDeleteProject, canManageProjectMembers, canCreateTaskIn,
     assignableUserIds, canAssignTo, assignableForProject, canViewTask, canEditTask, canReview, canMoveTask,
-    movesIntoReviewInstead, canSubmitForReview, canRequestChange, canComment, canViewPlan
+    movesIntoReviewInstead, canSubmitForReview, canRequestChange, canComment, canDelegate, canViewPlan
   };
 })();

@@ -43,6 +43,11 @@ node tests/app/usecases.test.mjs
 | UC-F1 | Day plans are private, even from the owner |
 | UC-F2 | Notifications reach only their recipient |
 | UC-G1 | Sample company "Örnek Yazılım": invite → project → tasks → approval / revision |
+| UC-H1 | Manager delegates an owner task; owner/manager see chain, employee sees piece + parentTitle |
+| UC-H2 | Hierarchy, 1-level depth, and done guards on task delegation |
+| UC-H3 | Roll-up stats, delegate activity log, and all-pieces-done notification |
+| UC-H4 | Renaming parent syncs `parentTitle`; deleting parent unlinks children |
+| UC-H5 | Shared/personal board task splitting respects Editor/Viewer roles |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix; a new code is checked against existing ones and

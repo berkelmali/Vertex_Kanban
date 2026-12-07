@@ -196,6 +196,7 @@ const PersonalPlanner = (() => {
     const tasksHtml = tasks.length ? tasks.slice(0, 15).map(t => {
       const project = ProjectManager.getById(t.projectId);
       const planned = plan.blocks.some(b => b.taskId === t.id);
+      const pTitle = t.parentTaskId ? (TaskManager.getById(t.parentTaskId)?.title || t.parentTitle) : t.parentTitle;
       return `
         <div class="plan-task ${esc(t.scope)}${planned ? ' planned' : ''}" draggable="true" data-task-id="${esc(t.id)}">
           <span class="plan-task-dot" style="background:${esc(project?.color || '#999')}"></span>
@@ -203,6 +204,7 @@ const PersonalPlanner = (() => {
             <div class="plan-task-title">${esc(t.title)}</div>
             <div class="plan-task-meta">
               <span class="scope-tag ${esc(t.scope)}">${scopeLabel(t)}</span>
+              ${pTitle ? `<span class="plan-parent-tag" title="Part of ${esc(pTitle)}">↳ ${esc(pTitle)}</span>` : ''}
               ${t.dueDate ? `<span class="${TaskManager.isOverdue(t) ? 'overdue-text' : ''}">Due ${Utils.fmtShort(t.dueDate)}</span>` : ''}
               ${planned ? '<span>· planned</span>' : ''}
             </div>
@@ -267,12 +269,13 @@ const PersonalPlanner = (() => {
     const project = task ? ProjectManager.getById(task.projectId) : null;
     const title = task ? task.title : b.title;
     const linkCls = b.taskId ? (task ? ` linked-${task.scope}` : ' linked-missing') : '';
+    const pTitle = task && (task.parentTaskId || task.parentTitle) ? (TaskManager.getById(task.parentTaskId)?.title || task.parentTitle) : '';
     return `
       <div class="plan-block${b.done ? ' done' : ''}${linkCls}" draggable="true" data-block-id="${esc(b.id)}">
         <input type="checkbox" class="plan-check" data-plan-action="toggle-block" data-id="${esc(b.id)}" ${b.done ? 'checked' : ''} aria-label="Mark block done">
         <div class="plan-block-main">
           <div class="plan-block-title">${esc(title)}${b.taskId && !task ? ' <span class="muted">(task deleted)</span>' : ''}</div>
-          ${task ? `<div class="plan-block-meta"><span class="detail-status s-${esc(task.status)}">${TaskManager.STATUS_LABELS[task.status]}</span>${esc(project?.name || '')}</div>` : ''}
+          ${task ? `<div class="plan-block-meta"><span class="detail-status s-${esc(task.status)}">${TaskManager.STATUS_LABELS[task.status]}</span>${esc(project?.name || '')}${pTitle ? `<span class="plan-parent-tag" title="Part of ${esc(pTitle)}">↳ ${esc(pTitle)}</span>` : ''}</div>` : ''}
         </div>
         ${task ? `<button class="icon-btn" data-plan-action="open-task" data-task-id="${esc(task.id)}" title="Open task">↗</button>` : ''}
         <button class="icon-btn" data-plan-action="remove-block" data-id="${esc(b.id)}" title="Remove">×</button>

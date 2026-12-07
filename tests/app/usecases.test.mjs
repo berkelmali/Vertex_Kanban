@@ -425,4 +425,163 @@ await test('UC-G1 a company runs a project from invite to approval', async () =>
   eq(w.TaskManager.getByProject(app.id).map(t => t.title), ['API bağlantısı'], 'Burak should only see his task');
 });
 
+/* ═════════ H. Cascade delegation & task chains ═════════ */
+group('H. Cascade delegation & task chains');
+
+await test('UC-H1 manager delegates owner task; employee sees piece + parentTitle only', async () => {
+  const { w, project } = await company();
+  const root = w.TaskManager.create({
+    projectId: project.id, title: 'Launch v2', dueDate: '2026-12-20',
+    assigneeIds: [id(w, 'mert.manager')], requiresApproval: true
+  }).task;
+
+  await as(w, 'mert@t.io');
+  ok(w.PermissionGuard.canDelegate(root), 'manager should be able to delegate assigned task');
+  const p1 = w.TaskManager.create({
+    projectId: project.id, parentTaskId: root.id, title: 'Build UI', dueDate: '2026-12-18',
+    assigneeIds: [id(w, 'can.employee')], requiresApproval: true
+  });
+  const p2 = w.TaskManager.create({
+    projectId: project.id, parentTaskId: root.id, title: 'Build API', dueDate: '2026-12-19',
+    assigneeIds: [id(w, 'zeynep.employee')]
+  });
+  ok(p1.ok && p2.ok, p1.msg || p2.msg);
+  eq(w.TaskManager.getChainStats(root.id).total, 2);
+
+  await as(w, 'can@t.io');
+  const fam = w.TaskManager.getFamilyIds(p1.task.id);
+  eq([fam.parentVisible, fam.childIds], [false, [p1.task.id]], 'employee must not see parent or sibling');
+  eq(w.TaskManager.getById(p1.task.id).parentTitle, 'Launch v2');
+
+  await as(w, 'olga@t.io');
+  const ownerFam = w.TaskManager.getFamilyIds(root.id);
+  eq([ownerFam.parentVisible, ownerFam.childIds.length], [true, 2]);
+});
+
+await test('UC-H2 hierarchy, depth (1 level) and done guards for delegation', async () => {
+  const { w, project } = await company();
+  const root = w.TaskManager.create({
+    projectId: project.id, title: 'Core', dueDate: '2026-12-20', assigneeIds: [id(w, 'mert.manager')]
+  }).task;
+  const doneTask = w.TaskManager.create({
+    projectId: project.id, title: 'Finished', dueDate: '2026-12-10', status: 'done', assigneeIds: [id(w, 'mert.manager')]
+  }).task;
+
+  await as(w, 'mert@t.io');
+  ok(!w.PermissionGuard.canDelegate(doneTask), 'done task should not be delegatable');
+  ok(!w.TaskManager.create({
+    projectId: project.id, parentTaskId: doneTask.id, title: 'Sub', dueDate: '2026-12-11', assigneeIds: [id(w, 'can.employee')]
+  }).ok, 'delegated from done task');
+  ok(!w.TaskManager.create({
+    projectId: project.id, parentTaskId: root.id, title: 'Outside team', dueDate: '2026-12-18', assigneeIds: [id(w, 'ece.employee')]
+  }).ok, 'manager delegated outside subtree');
+
+  const child = w.TaskManager.create({
+    projectId: project.id, parentTaskId: root.id, title: 'Child', dueDate: '2026-12-18', assigneeIds: [id(w, 'can.employee')]
+  }).task;
+  ok(!w.PermissionGuard.canDelegate(child), 'child task should not allow 2nd level');
+  ok(!w.TaskManager.create({
+    projectId: project.id, parentTaskId: child.id, title: 'Grandchild', dueDate: '2026-12-19', assigneeIds: [id(w, 'zeynep.employee')]
+  }).ok, '2nd level delegation accepted');
+
+  await as(w, 'can@t.io');
+  ok(!w.PermissionGuard.canDelegate(child), 'employee cannot delegate');
+});
+
+await test('UC-H3 roll-up stats, delegate activity log, and allDone notification', async () => {
+  const { w, project } = await company();
+  const root = w.TaskManager.create({
+    projectId: project.id, title: 'Release', dueDate: '2026-12-20', assigneeIds: [id(w, 'mert.manager')]
+  }).task;
+  await as(w, 'mert@t.io');
+  const a = w.TaskManager.create({
+    projectId: project.id, parentTaskId: root.id, title: 'Part A', dueDate: '2026-12-18',
+    assigneeIds: [id(w, 'can.employee')], requiresApproval: true
+  }).task;
+  const b = w.TaskManager.create({
+    projectId: project.id, parentTaskId: root.id, title: 'Part B', dueDate: '2026-12-18',
+    assigneeIds: [id(w, 'zeynep.employee')]
+  }).task;
+  ok(w.TaskManager.getComments(root.id).some(c => c.kind === 'delegate'), 'missing delegate activity on parent');
+
+  await as(w, 'can@t.io');
+  w.TaskManager.moveTask(a.id, 'inprogress');
+  w.TaskManager.submitForReview(a.id, 'ready');
+  await as(w, 'mert@t.io');
+  w.TaskManager.approve(a.id);
+  let stats = w.TaskManager.getChainStats(root.id);
+  eq([stats.done, stats.open, stats.allDone], [1, 1, false]);
+  ok(!w.NotificationManager.mine().some(n => n.type === 'completed' && n.taskId === root.id), 'premature completed notification when sibling still open');
+
+  await as(w, 'zeynep@t.io');
+  w.TaskManager.moveTask(b.id, 'done');
+  await as(w, 'mert@t.io');
+  stats = w.TaskManager.getChainStats(root.id);
+  eq([stats.done, stats.open, stats.allDone], [2, 0, true]);
+  ok(w.NotificationManager.mine().some(n => n.type === 'completed' && n.taskId === root.id), 'manager not notified when all pieces finished');
+
+  // Employee A finishes directly while hidden sibling Employee B is still open: no premature notification
+  await as(w, 'olga@t.io');
+  const root2 = w.TaskManager.create({
+    projectId: project.id, title: 'Parallel Release', dueDate: '2026-12-21', assigneeIds: [id(w, 'mert.manager')]
+  }).task;
+  await as(w, 'mert@t.io');
+  const pA = w.TaskManager.create({
+    projectId: project.id, parentTaskId: root2.id, title: 'Piece A', dueDate: '2026-12-19',
+    assigneeIds: [id(w, 'can.employee')]
+  }).task;
+  const pB = w.TaskManager.create({
+    projectId: project.id, parentTaskId: root2.id, title: 'Piece B', dueDate: '2026-12-19',
+    assigneeIds: [id(w, 'zeynep.employee')]
+  }).task;
+
+  await as(w, 'can@t.io');
+  w.TaskManager.moveTask(pA.id, 'done');
+  await as(w, 'mert@t.io');
+  ok(!w.NotificationManager.mine().some(n => n.type === 'completed' && n.taskId === root2.id), 'employee finishing first piece triggered premature parent notification');
+
+  await as(w, 'zeynep@t.io');
+  w.TaskManager.moveTask(pB.id, 'done');
+  await as(w, 'mert@t.io');
+  ok(w.NotificationManager.mine().some(n => n.type === 'completed' && n.taskId === root2.id), 'manager not notified after second employee finished');
+});
+
+await test('UC-H4 renaming parent syncs parentTitle; deleting parent unlinks children', async () => {
+  const { w, project } = await company();
+  const root = w.TaskManager.create({
+    projectId: project.id, title: 'Old Title', dueDate: '2026-12-20', assigneeIds: [id(w, 'mert.manager')]
+  }).task;
+  await as(w, 'mert@t.io');
+  const child = w.TaskManager.create({
+    projectId: project.id, parentTaskId: root.id, title: 'Sub piece', dueDate: '2026-12-19', assigneeIds: [id(w, 'can.employee')]
+  }).task;
+  await as(w, 'olga@t.io');
+  w.TaskManager.update(root.id, { title: 'New Title' });
+  eq(w.TaskManager.getById(child.id).parentTitle, 'New Title');
+  w.TaskManager.deleteTask(root.id);
+  const orphan = w.TaskManager.getById(child.id);
+  ok(orphan, 'child should remain after parent deleted');
+  eq([orphan.parentTaskId, orphan.parentTitle], [null, '']);
+});
+
+await test('UC-H5 shared and personal board splitting respects Editor / Viewer roles', async () => {
+  const { w, board, seed } = await sharedBoard();
+  const sharedSeed = w.TaskManager.getById(seed.id);
+  const ownSub = w.TaskManager.create({
+    projectId: board.id, parentTaskId: sharedSeed.id, title: 'Owner sub-task', dueDate: '2026-12-19', assigneeIds: [id(w, 'bora.owner')]
+  });
+  ok(ownSub.ok, ownSub.msg);
+  await as(w, 'emre@t.io');
+  ok(w.PermissionGuard.canDelegate(sharedSeed), 'editor should be able to split task');
+  const edSub = w.TaskManager.create({
+    projectId: board.id, parentTaskId: sharedSeed.id, title: 'Editor sub-task', dueDate: '2026-12-19', assigneeIds: [id(w, 'emre.editor')]
+  });
+  ok(edSub.ok, edSub.msg);
+  await as(w, 'vera@t.io');
+  ok(!w.PermissionGuard.canDelegate(sharedSeed), 'viewer must not split task');
+  ok(!w.TaskManager.create({
+    projectId: board.id, parentTaskId: sharedSeed.id, title: 'Viewer nope', dueDate: '2026-12-19', assigneeIds: [id(w, 'vera.viewer')]
+  }).ok, 'viewer created sub-task');
+});
+
 process.exit(summary() ? 1 : 0);

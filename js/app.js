@@ -537,7 +537,7 @@ const App = (() => {
       case 'week': PersonalPlanner.renderWeek(param); break;
       case 'assigned': WorkspaceViews.renderAssigned(); break;
       case 'review': WorkspaceViews.renderReview(); break;
-      case 'dashboard': WorkspaceViews.renderDashboard(); break;
+      case 'dashboard': WorkspaceViews.renderDashboard(param); break;
       case 'team': TeamView.render(); break;
       case 'account': AccountView.render(); break;
     }
@@ -882,11 +882,13 @@ const App = (() => {
     const task = TaskManager.getById(taskId);
     if (!task) return;
     const canPlan = task.status !== 'done' && (task.scope === 'personal' || PermissionGuard.isAssignee(task)) && !PersonalPlanner.isPlanned(taskId);
+    const canDel = PermissionGuard.canDelegate(task);
     const menu = document.createElement('div');
     menu.className = 'context-menu';
     menu.innerHTML = `
       <button data-menu="view">👁️ View details</button>
       ${PermissionGuard.canEditTask(task) ? '<button data-menu="edit">✏️ Edit</button>' : ''}
+      ${canDel ? `<button data-menu="delegate">↳ ${task.scope === 'org' ? 'Delegate a piece' : 'Split sub-task'}</button>` : ''}
       ${canPlan ? '<button data-menu="plan">☀ Add to today</button>' : ''}
       ${PermissionGuard.canEditTask(task) ? '<button class="danger" data-menu="delete">🗑️ Delete</button>' : ''}`;
     document.body.appendChild(menu);
@@ -900,6 +902,7 @@ const App = (() => {
       closeMenus();
       if (btn.dataset.menu === 'view') ModalController.openDetailModal(taskId);
       if (btn.dataset.menu === 'edit') ModalController.openTaskModal(null, taskId);
+      if (btn.dataset.menu === 'delegate') ModalController.openTaskModal('todo', null, { parentTaskId: taskId });
       if (btn.dataset.menu === 'plan') { const r = PersonalPlanner.addTaskToDay(taskId); if (!r.ok) NotificationManager.showToast('info', r.msg); }
       if (btn.dataset.menu === 'delete') {
         ModalController.showConfirm('Delete Task', `Delete "${task.title}"? This cannot be undone.`, () => {
