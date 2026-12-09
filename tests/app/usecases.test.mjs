@@ -3,7 +3,10 @@
  *   node tests/app/usecases.test.mjs
  * Each test name starts with its use-case id (see tests/README.md).
  */
-import { newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD } from './harness.mjs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD, FakeElement, fakeDom } from './harness.mjs';
+
+const src = file => readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 
 const CODE_RE = /^(VX|PJ)-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 
@@ -771,6 +774,37 @@ await test('UC-K3 the demo company: a demo person sets a photo and the others se
   ok(w.AuthManager.switchDemoUser(owner.id).ok, 'could not switch back to the owner');
   eq(w.Utils.photoOf(ece.id), PHOTO, 'the owner does not see Ece\'s photo');
   eq(demo.filter(u => w.Utils.photoOf(u.id)).map(u => u.name), ['Ece Koç'], 'photo on the wrong demo people');
+});
+
+await test('UC-K4 the photo shows wherever the person\'s avatar is drawn; without one avatars stay as they were', async () => {
+  const { w } = await company();
+  const olga = id(w, 'olga.owner');
+  const can = id(w, 'can.employee');
+  const plain = w.Utils.avatar(can, 'Can Employee');
+  eq(plain, `<div class="task-avatar" title="Can Employee" style="background:${w.Utils.colorFor(can)}">CE</div>`, 'an avatar without a photo changed');
+  ok((await w.AuthManager.updateProfile({ avatarPhoto: PHOTO })).ok, 'saving the photo failed');
+  eq(w.Utils.avatar(can, 'Can Employee'), plain, 'someone else\'s avatar changed');
+  ok(w.Utils.avatar(olga, 'Olga Owner', 'avatar').includes(`data-avatar-of="${olga}"`), 'the photo holder\'s avatar is not marked');
+
+  // A rendered list (team table, assignees, comments…): marked avatars get the photo, others keep their initials.
+  fakeDom(w);
+  const list = new FakeElement('div');
+  const withPhoto = list.appendChild(new FakeElement('div', { dataset: { avatarOf: olga } }));
+  const without = list.appendChild(new FakeElement('div'));
+  w.Utils.paintAvatars(list);
+  eq([withPhoto.children.length && withPhoto.children[0].src, without.children.length], [PHOTO, 0]);
+
+  // Every view draws people with Utils.avatar(); the two avatars written by hand are painted explicitly.
+  const handMade = [];
+  for (const file of readdirSync(new URL('../../js/', import.meta.url)).filter(f => f.endsWith('.js') && f !== 'utils.js')) {
+    const code = src(`js/${file}`);
+    for (const [tag] of code.matchAll(/class="(?:task-)?avatar\b[^"]*"[^>]*/g)) handMade.push(`${file}: ${tag}`);
+  }
+  eq(handMade.map(h => h.replace(/ style=.*/, '')), ['account.js: class="avatar avatar-xl" id="accAvatar"', 'board.js: class="task-avatar more" title="${assignees.length - 3} more"'],
+    'an avatar is built by hand instead of with Utils.avatar()');
+  ok(src('js/account.js').includes("Utils.paintAvatar($('accAvatar')"), 'the account page avatar does not show the photo');
+  ok(src('js/app.js').includes("Utils.paintAvatar($('userAvatar'), Utils.photoOf(user.userId))"), 'the sidebar avatar does not show the photo');
+  ok(/async function init\(\) \{\s+Utils\.watchAvatars\(document\.body\);/.test(src('js/app.js')), 'avatars added by views are not painted');
 });
 
 process.exit(summary() ? 1 : 0);

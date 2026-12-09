@@ -136,8 +136,53 @@ const Utils = (() => {
     return photoMemo.get(user);
   }
 
+  /**
+   * Initials on the person's colour. When they have a photo the element is marked with
+   * data-avatar-of, and paintAvatars() adds the picture through the DOM once it is on
+   * the page: the photo itself never becomes part of an HTML string.
+   */
   function avatar(userId, name, cls = 'task-avatar') {
-    return `<div class="${esc(cls)}" title="${esc(name)}" style="background:${safeColor(colorFor(userId))}">${esc(initials(name))}</div>`;
+    const mark = photoOf(userId) ? ` data-avatar-of="${esc(userId)}"` : '';
+    return `<div class="${esc(cls)}" title="${esc(name)}" style="background:${safeColor(colorFor(userId))}"${mark}>${esc(initials(name))}</div>`;
+  }
+
+  /**
+   * Shows `photo` over an avatar's initials (they stay underneath as the fallback), or
+   * takes a shown photo away when `photo` is not a valid one. The value is checked again
+   * here and given to the image as its src property, never written as markup.
+   */
+  function paintAvatar(el, photo) {
+    if (!el || !el.classList) return;
+    const url = isAvatarPhoto(photo) ? photo : null;
+    const shown = el.querySelector('img.avatar-photo');
+    if (shown && url && shown.getAttribute('src') === url) return;
+    if (shown) shown.remove();
+    el.classList.toggle('has-photo', !!url);
+    if (!url) return;
+    const img = document.createElement('img');
+    img.className = 'avatar-photo';
+    img.alt = '';
+    img.draggable = false;
+    img.addEventListener('error', () => { img.remove(); el.classList.remove('has-photo'); });
+    img.src = url;
+    el.appendChild(img);
+  }
+
+  /** Paints every avatar marked with data-avatar-of in root (root included). */
+  function paintAvatars(root) {
+    if (!root || root.nodeType !== 1) return;
+    const marked = root.matches('[data-avatar-of]') ? [root] : [];
+    marked.push(...root.querySelectorAll('[data-avatar-of]'));
+    marked.forEach(el => paintAvatar(el, photoOf(el.dataset.avatarOf)));
+  }
+
+  /** Paints avatars as soon as any view adds them (views build their markup with avatar()). */
+  function watchAvatars(root) {
+    if (!root || typeof MutationObserver === 'undefined') return null;
+    paintAvatars(root);
+    const observer = new MutationObserver(records => records.forEach(r => r.addedNodes.forEach(paintAvatars)));
+    observer.observe(root, { childList: true, subtree: true });
+    return observer;
   }
 
   function debounce(fn, ms) {
@@ -179,6 +224,6 @@ const Utils = (() => {
   return {
     uid, esc, pad, dayStr, parseDay, addDays, startOfWeek, fmtShort, fmtDate, fmtDateTime,
     fmtDayLong, dayName, hourLabel, timeAgo, initials, safeColor, colorFor, avatar, debounce, slugify, copyText, inviteLink,
-    isAvatarPhoto, photoOf, AVATAR_COLORS, AVATAR_PHOTO_MAX
+    isAvatarPhoto, photoOf, paintAvatar, paintAvatars, watchAvatars, AVATAR_COLORS, AVATAR_PHOTO_MAX
   };
 })();

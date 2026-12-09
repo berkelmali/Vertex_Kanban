@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD } from './harness.mjs';
+import { newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD, FakeElement, fakeDom } from './harness.mjs';
 
 const root = file => readFileSync(fileURLToPath(new URL(`../../${file}`, import.meta.url)), 'utf8');
 const CODE_RE = /^(VX|PJ)-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
@@ -305,6 +305,38 @@ await test('SEC-18 cloud profile fields, photo size and format match firestore.r
   const ruleRe = new RegExp(fn.match(/matches\('([^']+)'\)/)[1].replace(/\\\\/g, '\\')); // rules strings escape backslashes
   const samples = [PHOTO, 'data:image/jpeg;base64,QUJD', 'data:image/webp;base64,QUJD==', ...NOT_PHOTOS.slice(1)];
   samples.forEach(v => eq(ruleRe.test(v), w.Utils.isAvatarPhoto(v), `client and rules disagree on ${JSON.stringify(v.slice(0, 40))}`));
+});
+
+await test('SEC-19 a photo never becomes markup; forged ones are never shown', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const me = w.AuthManager.getProfile();
+  const created = fakeDom(w);
+  // Values that reached a profile some other way: old data, a modified client, edited local storage.
+  for (const forged of [...NOT_PHOTOS, 'data:image/png;base64,QUJD"><img src=x onerror=alert(1)>', 42]) {
+    w.DataStore.update('users', me.id, { avatarPhoto: forged });
+    const html = w.Utils.avatar(me.id, me.name);
+    ok(!/data-avatar-of|data:|<img|onerror|javascript|evil/i.test(html), `forged photo reached the markup: ${html.slice(0, 90)}`);
+    eq(w.Utils.photoOf(me.id), null, 'a forged photo counts as a photo');
+    const el = new FakeElement('div', { dataset: { avatarOf: me.id } });
+    w.Utils.paintAvatars(el);
+    w.Utils.paintAvatar(el, forged);
+    eq([el.children.length, el.classList.contains('has-photo')], [0, false], `forged photo painted: ${String(forged).slice(0, 40)}`);
+  }
+  eq(created.length, 0, 'an image element was created for a forged photo');
+
+  w.DataStore.update('users', me.id, { avatarPhoto: PHOTO });
+  const html = w.Utils.avatar(me.id, me.name);
+  ok(html.includes(` data-avatar-of="${me.id}"`), 'the avatar is not marked for its photo');
+  ok(!/data:|base64|<img|src=/.test(html), 'the photo was written into the HTML');
+  const el = new FakeElement('div', { dataset: { avatarOf: me.id } }); // its innerHTML throws
+  w.Utils.paintAvatars(el);
+  const [img] = el.children;
+  eq([el.children.length, img.tagName, img.src, img.alt, el.classList.contains('has-photo')], [1, 'IMG', PHOTO, '', true]);
+  w.Utils.paintAvatars(el);
+  eq(el.children.length, 1, 'painting again stacked a second image');
+  img.dispatch('error');
+  eq([el.children.length, el.classList.contains('has-photo')], [0, false], 'a broken image hides the initials');
 });
 
 process.exit(summary() ? 1 : 0);

@@ -123,6 +123,7 @@ const AccountView = (() => {
           </div>
         </div>
       </div>`;
+    Utils.paintAvatar($('accAvatar'), Utils.photoOf(user.id));
   }
 
   function showHandleStatus() {
