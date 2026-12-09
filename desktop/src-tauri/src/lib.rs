@@ -5,6 +5,8 @@
 //! signed-in person can already see and publishes it here; the widget only reads
 //! that feed and sends back a few validated actions (see `widget.rs`).
 
+#[cfg(windows)]
+mod desktop_layer;
 mod widget;
 
 use std::sync::Mutex;
@@ -77,6 +79,8 @@ async fn widget_set_mode(app: AppHandle, mode: widget::Mode) -> Result<(), Strin
     let w = app.get_webview_window(WIDGET).ok_or("the widget is not open")?;
     let _one_at_a_time = LAYER_LOCK.lock().map_err(|_| "layer lock poisoned")?;
     let (top, bottom) = mode.layers();
+    // Off the desktop first: an owned window follows its owner's layer.
+    on_desktop(&w, false)?;
     // tao's flags: "always on bottom" also keeps the widget down when it is clicked.
     // Clear both before setting one (tao handles only one of the two at a time).
     w.set_always_on_bottom(false).map_err(|e| e.to_string())?;
@@ -87,7 +91,27 @@ async fn widget_set_mode(app: AppHandle, mode: widget::Mode) -> Result<(), Strin
     if bottom {
         w.set_always_on_bottom(true).map_err(|e| e.to_string())?;
     }
+    if mode.on_desktop() {
+        on_desktop(&w, true)?;
+    }
     settle_layer(&w, mode)
+}
+
+/// Puts the widget on the desktop (it stays there through Win+D) or takes it off.
+#[cfg(windows)]
+fn on_desktop(w: &WebviewWindow, on: bool) -> Result<(), String> {
+    let hwnd = w.hwnd().map_err(|e| e.to_string())?.0 as *mut std::ffi::c_void;
+    if on {
+        desktop_layer::enter(hwnd)
+    } else {
+        desktop_layer::leave(hwnd);
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn on_desktop(_: &WebviewWindow, _: bool) -> Result<(), String> {
+    Ok(())
 }
 
 /// Puts the window in its layer now and for certain. tao sends its z-order changes to
