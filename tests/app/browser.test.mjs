@@ -1,0 +1,301 @@
+/*
+ * The board in a real browser engine: hover spotlight and drag and drop.
+ * Serves the app with the production headers (tests/serve.mjs), opens it in a headless
+ * Chrome, Edge or Chromium with a fresh profile, and signs in to the on-device demo
+ * company. Pointer and drag input go through DevTools to that hidden window only: the
+ * real mouse and keyboard are not used.
+ *   node tests/app/browser.test.mjs
+ * Another browser: VERTEX_BROWSER=<path to chrome / msedge / chromium>
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { group, test, ok, eq, summary } from './harness.mjs';
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const BROWSERS = [
+  process.env.VERTEX_BROWSER,
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe'),
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge'
+].filter(Boolean);
+const BROWSER = BROWSERS.find(p => existsSync(p));
+if (!BROWSER) {
+  console.log('No Chrome, Edge or Chromium found. Set VERTEX_BROWSER to one.');
+  process.exit(1);
+}
+
+const freePort = () => new Promise(done => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => done(p)); }); });
+
+/* ── App server and browser ── */
+const port = await freePort();
+const server = spawn(process.execPath, [ROOT + 'tests/serve.mjs', String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
+await new Promise((done, fail) => {
+  server.stdout.on('data', d => { if (String(d).includes('Vertex on')) done(); });
+  server.on('exit', code => fail(new Error(`tests/serve.mjs exited (${code})`)));
+});
+const profile = mkdtempSync(join(tmpdir(), 'vertex-browser-test-'));
+const browser = spawn(BROWSER, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+  '--no-default-browser-check', '--disable-extensions', '--window-size=1600,1000', 'about:blank'], { stdio: 'ignore' });
+const browserExit = new Promise(done => browser.on('exit', done));
+
+async function finish(code) {
+  browser.kill();
+  server.kill();
+  await Promise.race([browserExit, sleep(5000)]);
+  try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* the OS cleans temp */ }
+  process.exit(code);
+}
+
+/* ── DevTools connection ── */
+let send, evaluate;
+const events = [];
+try {
+  let devtools;
+  for (let i = 0; i < 150 && !devtools; i++) {
+    try { devtools = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim(); } catch { await sleep(100); }
+  }
+  ok(devtools, 'the browser did not open its DevTools port');
+  const page = (await (await fetch(`http://127.0.0.1:${devtools}/json/list`)).json()).find(t => t.type === 'page');
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((done, fail) => { ws.onopen = done; ws.onerror = () => fail(new Error('DevTools connection failed')); });
+  let n = 0;
+  const waiting = new Map();
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } else events.push(m);
+  };
+  send = (method, params = {}) => new Promise((done, fail) => {
+    const i = ++n;
+    waiting.set(i, m => (m.error ? fail(new Error(`${method}: ${m.error.message}`)) : done(m.result)));
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+  evaluate = async expression => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+} catch (e) {
+  console.log(`Could not drive ${BROWSER}: ${e.message}`);
+  await finish(1);
+}
+
+async function until(expression, label, timeout = 20000) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try { if (await evaluate(expression)) return; } catch (e) { last = e.message; }
+    await sleep(100);
+  }
+  throw new Error(`timed out waiting for ${label}${last ? ` (${last})` : ''}`);
+}
+
+/** Lets style changes land, then ends running transitions so their end state can be read. */
+const settle = () => evaluate(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => {
+  document.getAnimations().forEach(a => { try { a.finish(); } catch { /* endless */ } });
+  requestAnimationFrame(() => done(true));
+})))`);
+
+/* ── Pointer input (DevTools events into the hidden page) ── */
+const mouse = (type, { x, y }, extra = {}) => send('Input.dispatchMouseEvent', { type, x, y, ...extra });
+const point = async at => { await mouse('mouseMoved', at); await settle(); };
+async function click(at) {
+  await mouse('mouseMoved', at);
+  await mouse('mousePressed', at, { button: 'left', buttons: 1, clickCount: 1 });
+  await mouse('mouseReleased', at, { button: 'left', buttons: 0, clickCount: 1 });
+  await settle();
+}
+/** A real HTML5 drag: the browser starts it, DevTools carries it to `to` (or cancels it). */
+async function drag(from, to, { cancel = false } = {}) {
+  events.length = 0;
+  await send('Input.setInterceptDrags', { enabled: true });
+  try {
+    await mouse('mouseMoved', from);
+    await mouse('mousePressed', from, { button: 'left', buttons: 1, clickCount: 1 });
+    for (let i = 1; i <= 5; i++) await mouse('mouseMoved', { x: from.x + i * 12, y: from.y + i * 6 }, { button: 'left', buttons: 1 });
+    let started;
+    for (let i = 0; i < 60 && !started; i++) { started = events.find(e => e.method === 'Input.dragIntercepted'); if (!started) await sleep(50); }
+    ok(started, 'the browser did not start a drag from the card');
+    const data = started.params.data;
+    if (cancel) {
+      await send('Input.dispatchDragEvent', { type: 'dragCancel', ...to, data });
+    } else {
+      for (const type of ['dragEnter', 'dragOver', 'drop']) await send('Input.dispatchDragEvent', { type, ...to, data });
+    }
+    await mouse('mouseReleased', to, { button: 'left', buttons: 0, clickCount: 1 });
+  } finally {
+    await send('Input.setInterceptDrags', { enabled: false });
+  }
+  await sleep(250); // the board ignores clicks for 100 ms after a drag
+  await settle();
+}
+
+/* ── The page ── */
+const card = title => `#board .task-card[data-title-test="${title}"]`;
+async function centre(selector) {
+  const at = await evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(24, r.height / 2)) };
+  })()`);
+  ok(at, `${selector} is not on the page`);
+  return at;
+}
+const column = status => `#board .column[data-status="${status}"] .column-body`;
+const NOWHERE = { x: 20, y: 980 }; // the sidebar's foot: no card there
+
+/** Every card's look: scale and vertical shift (from its transform), opacity, blur. */
+async function looks() {
+  return JSON.parse(await evaluate(`JSON.stringify(Object.fromEntries([...document.querySelectorAll('#board .task-card')].map(c => {
+    const s = getComputedStyle(c);
+    const m = s.transform.match(/matrix\\(([^)]+)\\)/);
+    const v = m ? m[1].split(',').map(Number) : [1, 0, 0, 1, 0, 0];
+    return [c.dataset.titleTest, { scale: v[0], y: v[5], opacity: Number(s.opacity), blur: s.filter.includes('blur') }];
+  })))`));
+}
+const lifted = c => c.scale > 1 && c.y < 0 && c.opacity === 1 && !c.blur;
+const receded = c => c.opacity < 1 && c.blur && c.scale < 1;
+const plain = c => c.scale === 1 && c.y === 0 && c.opacity === 1 && !c.blur;
+const show = c => JSON.stringify(c);
+
+const boardState = () => evaluate(`JSON.stringify({ dragging: document.getElementById('board').classList.contains('is-dragging'), detailOpen: document.getElementById('taskDetailModal').classList.contains('active') })`).then(JSON.parse);
+
+/** Closes the details window and waits out its fade (until then it still covers the board). */
+async function closeDetails() {
+  await evaluate(`ModalController.closeDetailModal()`);
+  await settle();
+}
+
+let boards = 0;
+/** A new personal board: To Do holds Alpha, Beta and Gamma, In Progress holds Delta. */
+async function freshBoard(density = 'comfort') {
+  await closeDetails();
+  const ids = await evaluate(`(() => {
+    BoardRenderer.setDensity(${JSON.stringify(density)});
+    const me = AuthManager.getCurrentUser().userId;
+    const project = ProjectManager.create({ name: 'Spotlight check ${++boards}' }).project;
+    const ids = {};
+    for (const [title, status] of [['Alpha', 'todo'], ['Beta', 'todo'], ['Gamma', 'todo'], ['Delta', 'inprogress']]) {
+      const r = TaskManager.create({ projectId: project.id, title, status, priority: 'medium', assigneeIds: [me],
+        description: 'A description long enough to need a second line on the card.' });
+      if (!r.ok) throw new Error(r.msg);
+      ids[title] = r.task.id;
+    }
+    Router.go('board', project.id);
+    return ids;
+  })()`);
+  await until(`Object.entries(${JSON.stringify(ids)}).every(([title, id]) => {
+    const c = document.querySelector('#board .task-card[data-task-id="' + id + '"]');
+    if (c) c.dataset.titleTest = title;
+    return !!c;
+  })`, 'the new board');
+  await point(NOWHERE);
+  return ids;
+}
+/** Re-labels the cards after the board redraws (a drop replaces them). */
+const relabel = ids => evaluate(`Object.entries(${JSON.stringify(ids)}).forEach(([title, id]) => {
+  const c = document.querySelector('#board .task-card[data-task-id="' + id + '"]');
+  if (c) c.dataset.titleTest = title;
+})`);
+
+try {
+  await send('Page.enable');
+  await send('Runtime.enable');
+  // Local mode, so the test never talks to Firebase.
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: "try { sessionStorage.setItem('vertex_mode', 'local'); } catch (e) {}" });
+  await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+  const ready = `!document.getElementById('bootOverlay').classList.contains('active') && (document.getElementById('authView').classList.contains('active') || document.getElementById('appView').classList.contains('active'))`;
+  await until(ready, 'the app to start', 30000);
+  ok(await evaluate(`matchMedia('(hover: hover) and (pointer: fine)').matches`), `${BROWSER} does not report a mouse (hover: hover, pointer: fine)`);
+  await evaluate(`document.getElementById('demoBtn').click()`);
+  await until(`Backend.active === 'local' && !!AuthManager.getCurrentUser() && document.getElementById('appView').classList.contains('active')`, 'the demo sign-in', 30000);
+} catch (e) {
+  console.log(`The app did not start in ${BROWSER}: ${e.message}`);
+  await finish(1);
+}
+
+/* ═════════ U1. Spotlight ═════════ */
+group('U1. Board spotlight');
+
+await test('UI-1 pointing at a card lifts it, its column-mates recede, other columns stay as they are', async () => {
+  await freshBoard();
+  await point(await centre(card('Alpha')));
+  const s = await looks();
+  ok(lifted(s.Alpha), `Alpha is not lifted: ${show(s.Alpha)}`);
+  ok(receded(s.Beta) && receded(s.Gamma), `Beta / Gamma do not recede: ${show(s.Beta)} ${show(s.Gamma)}`);
+  ok(plain(s.Delta), `Delta in another column changed: ${show(s.Delta)}`);
+  await point(NOWHERE);
+  const after = await looks();
+  ok(Object.values(after).every(plain), `cards stay changed after the pointer leaves: ${JSON.stringify(after)}`);
+});
+
+await test('UI-2 Stacked: pointing at a folded card lifts it and its column-mates recede', async () => {
+  await freshBoard('compact');
+  ok(await evaluate(`document.getElementById('board').classList.contains('density-compact')`), 'the board is not stacked');
+  await point(await centre(card('Beta')));
+  const s = await looks();
+  ok(lifted(s.Beta), `Beta is not lifted: ${show(s.Beta)}`);
+  ok(receded(s.Alpha) && receded(s.Gamma), `Alpha / Gamma do not recede: ${show(s.Alpha)} ${show(s.Gamma)}`);
+});
+
+/* ═════════ U2. Drag and drop ═════════ */
+group('U2. After a drag');
+
+await test('UI-3 a card dropped on another column moves, and the board leaves drag mode', async () => {
+  const ids = await freshBoard();
+  await drag(await centre(card('Beta')), await centre(column('inprogress')));
+  eq(await evaluate(`TaskManager.getById(${JSON.stringify(ids.Beta)}).status`), 'inprogress', 'Beta did not move');
+  eq((await boardState()).dragging, false, 'the board is still in drag mode after the drop');
+});
+
+await test('UI-4 after a drop, pointing at a card brings the spotlight back', async () => {
+  const ids = await freshBoard();
+  await drag(await centre(card('Beta')), await centre(column('inprogress')));
+  await relabel(ids);
+  await point(await centre(card('Alpha')));
+  const s = await looks();
+  ok(lifted(s.Alpha), `Alpha is not lifted after the drop: ${show(s.Alpha)}`);
+  ok(receded(s.Gamma), `Gamma does not recede after the drop: ${show(s.Gamma)}`);
+});
+
+await test('UI-5 after a drop, clicking a card opens its details (as it does before any drag)', async () => {
+  const ids = await freshBoard();
+  await click(await centre(card('Gamma')));
+  ok((await boardState()).detailOpen, 'clicking a card does not open its details (a drag in an earlier test may have left the board stuck)');
+  await closeDetails();
+  await drag(await centre(card('Beta')), await centre(column('inprogress')));
+  await relabel(ids);
+  await click(await centre(card('Alpha')));
+  ok((await boardState()).detailOpen, 'clicking a card after a drop does not open its details');
+  await closeDetails();
+});
+
+await test('UI-6 Stacked: after a drop, pointing at a folded card still opens it', async () => {
+  const ids = await freshBoard('compact');
+  await drag(await centre(card('Beta')), await centre(column('inprogress')));
+  await relabel(ids);
+  await point(await centre(card('Alpha')));
+  const s = await looks();
+  ok(lifted(s.Alpha) && receded(s.Gamma), `no spotlight in the stacked board after a drop: ${JSON.stringify(s)}`);
+});
+
+await test('UI-7 a drag that is let go nowhere moves nothing and leaves drag mode', async () => {
+  const ids = await freshBoard();
+  await drag(await centre(card('Beta')), NOWHERE, { cancel: true });
+  eq(await evaluate(`TaskManager.getById(${JSON.stringify(ids.Beta)}).status`), 'todo', 'a cancelled drag moved the card');
+  eq((await boardState()).dragging, false, 'the board is still in drag mode after a cancelled drag');
+  await point(await centre(card('Alpha')));
+  ok(lifted((await looks()).Alpha), 'no spotlight after a cancelled drag');
+});
+
+await finish(summary() ? 1 : 0);
