@@ -114,6 +114,28 @@ const Utils = (() => {
     return AVATAR_COLORS[Math.abs(h) % AVATAR_COLORS.length];
   }
 
+  /* ── Profile photos ──
+     A photo is a small image re-encoded in the browser before it is saved, kept in the
+     profile as a data: URL. Only base64 JPEG / PNG / WebP data URLs up to
+     AVATAR_PHOTO_MAX characters count; firestore.rules checks the same. In cloud mode
+     photos come from other people's documents, so anything else is ignored. */
+  const AVATAR_PHOTO_MAX = 65536;
+  const AVATAR_PHOTO_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+  const photoMemo = new WeakMap(); // profile document → its valid photo or null
+
+  function isAvatarPhoto(value) {
+    return typeof value === 'string' && value.length <= AVATAR_PHOTO_MAX && AVATAR_PHOTO_RE.test(value);
+  }
+
+  /** The person's photo when they have a valid one, else null. */
+  function photoOf(userId) {
+    let user = null;
+    try { user = typeof DataStore !== 'undefined' ? DataStore.get('users', userId) : null; } catch { user = null; }
+    if (!user || typeof user !== 'object') return null;
+    if (!photoMemo.has(user)) photoMemo.set(user, isAvatarPhoto(user.avatarPhoto) ? user.avatarPhoto : null);
+    return photoMemo.get(user);
+  }
+
   function avatar(userId, name, cls = 'task-avatar') {
     return `<div class="${esc(cls)}" title="${esc(name)}" style="background:${safeColor(colorFor(userId))}">${esc(initials(name))}</div>`;
   }
@@ -157,6 +179,6 @@ const Utils = (() => {
   return {
     uid, esc, pad, dayStr, parseDay, addDays, startOfWeek, fmtShort, fmtDate, fmtDateTime,
     fmtDayLong, dayName, hourLabel, timeAgo, initials, safeColor, colorFor, avatar, debounce, slugify, copyText, inviteLink,
-    AVATAR_COLORS
+    isAvatarPhoto, photoOf, AVATAR_COLORS, AVATAR_PHOTO_MAX
   };
 })();

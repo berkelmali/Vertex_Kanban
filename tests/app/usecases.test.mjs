@@ -723,4 +723,54 @@ await test('UC-J3 errors and hints are not activity; the list keeps the last 30;
   eq(w.NotificationManager.myActivity(), [], 'Clear All kept the activity');
 });
 
+/* ═════════ K. Profile photos ═════════ */
+group('K. Profile photos');
+
+const PHOTO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+await test('UC-K1 a person saves a photo, colleagues see it, and it can be removed later', async () => {
+  const { w } = await company();
+  const olga = id(w, 'olga.owner');
+  eq(w.Utils.photoOf(olga), null, 'a new account already has a photo');
+  ok((await w.AuthManager.updateProfile({ avatarPhoto: PHOTO })).ok, 'saving the photo failed');
+  eq(w.AuthManager.getProfile().avatarPhoto, PHOTO, 'photo not on the profile');
+  await as(w, 'can@t.io');
+  eq(w.Utils.photoOf(olga), PHOTO, 'a colleague does not see the photo');
+  eq(w.Utils.photoOf(id(w, 'can.employee')), null, 'someone without a photo got one');
+  await as(w, 'olga@t.io');
+  ok((await w.AuthManager.updateProfile({ avatarPhoto: null })).ok, 'removing the photo failed');
+  eq(w.DataStore.get('users', olga).avatarPhoto, null, 'photo not removed');
+  eq(w.Utils.photoOf(olga), null, 'a removed photo still shows');
+});
+
+await test('UC-K2 saving name, Vertex ID or colour keeps the photo and does not send it again', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  ok((await w.AuthManager.updateProfile({ avatarPhoto: PHOTO })).ok, 'saving the photo failed');
+  const patches = [];
+  const update = w.DataStore.update;
+  w.DataStore.update = (col, docId, patch) => { if (col === 'users') patches.push(patch); return update(col, docId, patch); };
+  try {
+    ok((await w.AuthManager.updateProfile({ name: 'Ada King', handle: 'ada.king', email: 'ada@t.io', avatarColor: '#0984e3' })).ok, 'profile save failed');
+  } finally {
+    w.DataStore.update = update;
+  }
+  eq(patches.length, 1, 'expected one profile write');
+  ok(!('avatarPhoto' in patches[0]), 'the photo was written again with the other fields');
+  const me = w.AuthManager.getProfile();
+  eq([me.name, me.handle, me.avatarColor, me.avatarPhoto], ['Ada King', 'ada.king', '#0984e3', PHOTO]);
+});
+
+await test('UC-K3 the demo company: a demo person sets a photo and the others see it', async () => {
+  const w = newWorld();
+  const owner = await w.DemoSeeder.ensureDemoCompany();
+  const demo = w.DataStore.find('users', u => u.isDemo);
+  const ece = demo.find(u => u.name === 'Ece Koç');
+  ok(w.AuthManager.switchDemoUser(ece.id).ok, 'could not switch to Ece');
+  ok((await w.AuthManager.updateProfile({ avatarPhoto: PHOTO })).ok, 'demo person could not save a photo');
+  ok(w.AuthManager.switchDemoUser(owner.id).ok, 'could not switch back to the owner');
+  eq(w.Utils.photoOf(ece.id), PHOTO, 'the owner does not see Ece\'s photo');
+  eq(demo.filter(u => w.Utils.photoOf(u.id)).map(u => u.name), ['Ece Koç'], 'photo on the wrong demo people');
+});
+
 process.exit(summary() ? 1 : 0);

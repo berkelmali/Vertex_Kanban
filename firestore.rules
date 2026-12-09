@@ -6,7 +6,7 @@ rules_version = '2';
 // The browser app checks permissions to hide what you cannot do;
 // these rules are the real boundary. They enforce who can read
 // which documents and who may write them:
-//   • users/handles     public profile + unique Vertex ID
+//   • users/handles     public profile (with an optional small photo) + unique Vertex ID
 //   • orgs/members      company membership (member id = orgId_userId)
 //   • invites           links (id = code) and invitations by Vertex ID
 //   • projects          personal / shared / company boards
@@ -39,6 +39,12 @@ service cloud.firestore {
     // Colours end up in style attributes: only #rrggbb (or nothing) is allowed.
     function isColorOrNull(v) { return v == null || (v is string && v.matches('^#[0-9a-fA-F]{6}$')); }
     function isText(v, max) { return v is string && v.size() <= max; }
+    // Profile photos are small images the browser re-encoded, kept inline as data: URLs.
+    // Only base64 JPEG / PNG / WebP up to 64 KiB (same check as Utils.isAvatarPhoto), or nothing.
+    function isPhotoOrNull(v) {
+      return v == null || (v is string && v.size() <= 65536
+        && v.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$'));
+    }
     function ownsHandle(handle) { return handle is string && exists(handlePath(handle)) && get(handlePath(handle)).data.uid == uid(); }
 
     // Live invite that the signed-in user may use (by link, or addressed to them).
@@ -54,9 +60,10 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if signedIn();
       allow create, update: if signedIn() && uid() == userId
-        && request.resource.data.keys().hasOnly(['id', 'name', 'handle', 'avatarColor', 'lastOrgId', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['id', 'name', 'handle', 'avatarColor', 'avatarPhoto', 'lastOrgId', 'createdAt'])
         && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60
         && isColorOrNull(request.resource.data.get('avatarColor', null))
+        && isPhotoOrNull(request.resource.data.get('avatarPhoto', null))
         && ownsHandle(request.resource.data.handle);
     }
 

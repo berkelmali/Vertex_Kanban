@@ -58,6 +58,9 @@ node tests/app/usecases.test.mjs
 | UC-J1 | Your own move is listed under "Your recent activity", never sent to yourself |
 | UC-J2 | Activity is per person; other people's actions arrive as notifications |
 | UC-J3 | Errors, hints and reminders are not activity; last 30 kept; Clear All empties it |
+| UC-K1 | A person saves a profile photo, colleagues see it, and it can be removed later |
+| UC-K2 | Saving name, Vertex ID or colour keeps the photo and does not send it again |
+| UC-K3 | Demo company: a demo person sets a photo and the others see it |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -79,6 +82,7 @@ node tests/app/security.test.mjs
 | SEC-9…11 | Client writes match the rules: bounded notifications, one-write handover, no `lastOrgId` in cloud profiles |
 | SEC-12 | Only `#rrggbb` colours reach `style` attributes |
 | SEC-13…15 | `vercel.json` and `firebase.json` send the same headers; the CSP allows exactly what the app loads; no inline scripts or handlers |
+| SEC-16…18 | Profile photos: only base64 JPEG / PNG / WebP `data:` URLs up to 64 KiB count; a photo is saved only on your own profile and only when valid; `cloud.js` and `firestore.rules` agree on the profile fields, the size limit and the format |
 
 To try the app with the production headers (CSP and friends) before deploying:
 
@@ -126,6 +130,7 @@ npm test        # starts the emulator, runs the tests, stops it
 
 With the emulator already running (`firebase emulators:start --only firestore`), `node rules.test.mjs` is enough.
 
-`hardening.test.mjs` (H1–H25) attacks the rules the way a modified client could: forged invite joins, self-approval,
-cross-company task moves, fake notification senders, oversized or markup-carrying fields. Every attack must fail and
+`hardening.test.mjs` (H1–H29) attacks the rules the way a modified client could: forged invite joins, self-approval,
+cross-company task moves, fake notification senders, oversized or markup-carrying fields, and profile photos that are
+someone else's, too large, or not a base64 JPEG / PNG / WebP `data:` URL (SVG, links, `javascript:`). Every attack must fail and
 every legitimate action next to it must still succeed.

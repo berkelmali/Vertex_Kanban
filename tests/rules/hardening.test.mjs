@@ -78,6 +78,30 @@ await check('H2 a #rrggbb avatar colour is accepted', () => assertSucceeds(updat
 await check('H3 a profile cannot claim someone else’s Vertex ID', () => assertFails(updateDoc(doc(db('out'), 'users', 'out'), { handle: 'emp.x' })));
 await check('H3 a profile can use its own Vertex ID', () => assertSucceeds(updateDoc(doc(db('out'), 'users', 'out'), { name: 'Oscar O.' })));
 
+console.log('Profile photos');
+const PHOTO_HEAD = 'data:image/webp;base64,';
+const setPhoto = (as, userId, avatarPhoto) => updateDoc(doc(db(as), 'users', userId), { avatarPhoto });
+await check('H26 a person can set a small JPEG, PNG or WebP photo on their own profile', async () => {
+  for (const type of ['jpeg', 'png', 'webp']) await assertSucceeds(setPhoto('out', 'out', `data:image/${type};base64,${'QUJD'.repeat(2000)}`));
+});
+await check('H26 a photo exactly at the 64 KiB limit is accepted', () => assertSucceeds(setPhoto('out', 'out', PHOTO_HEAD + 'A'.repeat(65536 - PHOTO_HEAD.length))));
+await check('H26 a person can remove their photo', () => assertSucceeds(setPhoto('out', 'out', null)));
+await check('H27 nobody can set another person’s photo', () => assertFails(setPhoto('out', 'emp', PHOTO_HEAD + 'QUJD')));
+await check('H27 nobody can remove another person’s photo', () => assertFails(setPhoto('out', 'emp', null)));
+// Sending a Vertex ID the attacker owns gets past the handle check: only the uid check is left.
+await check('H27 nobody can set another person’s photo, even with a Vertex ID they own', () => assertFails(
+  updateDoc(doc(db('out'), 'users', 'emp'), { avatarPhoto: PHOTO_HEAD + 'QUJD', handle: 'out.x' })));
+await check('H28 a photo over 64 KiB is refused', () => assertFails(setPhoto('out', 'out', PHOTO_HEAD + 'A'.repeat(65536 - PHOTO_HEAD.length + 1))));
+await check('H29 a photo must be a base64 JPEG, PNG or WebP data URL', async () => {
+  const refused = [
+    'https://evil.example/me.png', '//evil.example/me.png', 'javascript:alert(1)', 'blob:https://x.example/0b1e',
+    'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+', 'data:image/gif;base64,R0lGODlh', 'data:text/html;base64,PGI+',
+    'data:image/png,<svg onload=alert(1)>', 'data:image/png;base64,QUJD" onerror="alert(1)', 'data:image/png;base64,QUJD\nPGI+',
+    'DATA:IMAGE/PNG;BASE64,QUJD', 'data:image/png;base64,', 42, { src: 'data:image/png;base64,QUJD' }
+  ];
+  for (const value of refused) await assertFails(setPhoto('out', 'out', value));
+});
+
 console.log('Shared board joins and leaves');
 await check('H5 a viewer link cannot make you an editor', () => assertFails(updateDoc(doc(db('out'), 'projects', 'hack'), {
   scope: 'shared', members: arrayUnion({ userId: 'out', role: 'viewer', addedAt: 'x' }), memberIds: arrayUnion('out'),

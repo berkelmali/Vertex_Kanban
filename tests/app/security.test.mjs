@@ -237,4 +237,74 @@ await test('SEC-15 index.html has no inline scripts or on* handlers (CSP would b
   ok(scripts.every(([, attrs, body]) => /\bsrc=/.test(attrs) && !body.trim()), 'inline script found');
 });
 
+/* ═════════ S6. Profile photos ═════════ */
+group('S6. Profile photos');
+
+const PHOTO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+const WEBP_HEAD = 'data:image/webp;base64,';
+/** Values that must never count as a photo (each could reach <img src> or carry markup). */
+const NOT_PHOTOS = [
+  WEBP_HEAD + 'A'.repeat(65536 - WEBP_HEAD.length + 1),        // one character over the limit
+  'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+',   // SVG can carry script
+  'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
+  'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==',
+  'data:image/png,<svg onload=alert(1)>',
+  'data:image/png;base64,QUJD" onerror="alert(1)',
+  "data:image/png;base64,QUJD');background:url(//evil.example",
+  'data:image/png;base64,QUJD\nPHNjcmlwdD4=',
+  'javascript:alert(1)',
+  'https://evil.example/me.png',
+  '//evil.example/me.png',
+  'blob:https://vertex-kanban.vercel.app/0b1e',
+  ' data:image/png;base64,QUJD',
+  'DATA:IMAGE/PNG;BASE64,QUJD',
+  'data:image/png;base64,'
+];
+
+await test('SEC-16 only base64 JPEG / PNG / WebP data URLs up to 64 KiB count as photos', async () => {
+  const w = newWorld();
+  eq(w.Utils.AVATAR_PHOTO_MAX, 65536);
+  ok(['jpeg', 'png', 'webp'].every(t => w.Utils.isAvatarPhoto(`data:image/${t};base64,QUJD`)), 'a valid photo was refused');
+  ok(w.Utils.isAvatarPhoto(PHOTO), 'a real PNG data URL was refused');
+  ok(w.Utils.isAvatarPhoto(WEBP_HEAD + 'A'.repeat(65536 - WEBP_HEAD.length)), 'a photo exactly at the limit was refused');
+  NOT_PHOTOS.forEach(v => ok(!w.Utils.isAvatarPhoto(v), `accepted ${JSON.stringify(v.slice(0, 45))}`));
+  [null, undefined, 42, { src: PHOTO }, [PHOTO]].forEach(v => ok(!w.Utils.isAvatarPhoto(v), `accepted ${typeof v}`));
+});
+
+await test('SEC-17 a photo is saved only on your own profile, and only when it is a valid photo', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const ada = w.AuthManager.getProfile().id;
+  await signUp(w, 'Alan Turing', 'alan@t.io');
+  const alan = w.AuthManager.getProfile().id;
+  for (const bad of [...NOT_PHOTOS, 42, { src: PHOTO }]) {
+    const r = await w.AuthManager.updateProfile({ name: 'Alan T.', avatarPhoto: bad });
+    ok(!r.ok && /JPEG, PNG or WebP/.test(r.msg), `accepted ${JSON.stringify(String(bad).slice(0, 45))}`);
+  }
+  const me = w.DataStore.get('users', alan);
+  eq([me.name, me.avatarPhoto], ['Alan Turing', undefined], 'a refused photo still changed the profile');
+  ok((await w.AuthManager.updateProfile({ id: ada, userId: ada, avatarPhoto: PHOTO })).ok, 'a valid photo was refused');
+  eq(w.DataStore.get('users', alan).avatarPhoto, PHOTO, 'photo not saved on the signed-in profile');
+  eq(w.DataStore.get('users', ada).avatarPhoto, undefined, 'someone else’s profile changed');
+  await w.AuthManager.logout();
+  ok(!(await w.AuthManager.updateProfile({ avatarPhoto: PHOTO })).ok, 'saved a photo while signed out');
+});
+
+await test('SEC-18 cloud profile fields, photo size and format match firestore.rules', async () => {
+  const w = newWorld();
+  const rules = root('firestore.rules');
+  const list = s => s.match(/'([^']+)'/g).map(q => q.slice(1, -1));
+  const allowed = list(rules.match(/match \/users\/\{userId\}[\s\S]*?keys\(\)\.hasOnly\(\[([^\]]*)\]\)/)[1]);
+  const written = list(root('js/cloud.js').match(/PROFILE_FIELDS = \[([^\]]*)\]/)[1]);
+  eq(written, allowed, 'cloud.js writes other profile fields than the rules allow');
+  ok(allowed.includes('avatarPhoto'), 'the photo is not a profile field');
+  ok(/match \/users\/\{userId\}[\s\S]*?isPhotoOrNull\(request\.resource\.data\.get\('avatarPhoto', null\)\)[\s\S]*?match \/handles/.test(rules),
+    'the users rule does not check the photo');
+  const fn = rules.match(/function isPhotoOrNull\(v\) \{([\s\S]*?)\n {4}\}/)[1];
+  ok(fn.includes(`v.size() <= ${w.Utils.AVATAR_PHOTO_MAX}`), 'the rules allow a different photo size than the client');
+  const ruleRe = new RegExp(fn.match(/matches\('([^']+)'\)/)[1].replace(/\\\\/g, '\\')); // rules strings escape backslashes
+  const samples = [PHOTO, 'data:image/jpeg;base64,QUJD', 'data:image/webp;base64,QUJD==', ...NOT_PHOTOS.slice(1)];
+  samples.forEach(v => eq(ruleRe.test(v), w.Utils.isAvatarPhoto(v), `client and rules disagree on ${JSON.stringify(v.slice(0, 40))}`));
+});
+
 process.exit(summary() ? 1 : 0);
