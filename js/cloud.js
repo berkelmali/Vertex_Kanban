@@ -30,20 +30,43 @@ const CloudBackend = (() => {
   let db = null;
 
   /* ── Startup ── */
-  async function start({ config, emulator }) {
-    const [appMod, authMod, fsMod] = await Promise.all([
-      import(`${SDK_BASE}/firebase-app.js`),
-      import(`${SDK_BASE}/firebase-auth.js`),
-      import(`${SDK_BASE}/firebase-firestore.js`)
-    ]);
+  /** One SDK module from Google's CDN (the tests pass a stand-in loader). */
+  const loadSdk = name => import(`${SDK_BASE}/${name}.js`);
+
+  async function start({ config, emulator, appCheck }, load = loadSdk) {
+    const [appMod, authMod, fsMod] = await Promise.all(['firebase-app', 'firebase-auth', 'firebase-firestore'].map(load));
     A = authMod;
     F = fsMod;
     const app = appMod.initializeApp(config);
+    // App Check goes first, so Auth and Firestore send its token with every request.
+    if (appCheck && !emulator) await startAppCheck(app, appCheck, load);
     auth = A.initializeAuth(app, { persistence: [A.browserLocalPersistence, A.browserSessionPersistence] });
     db = F.initializeFirestore(app, { ignoreUndefinedProperties: true });
     if (emulator) {
       A.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
       F.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+    }
+  }
+
+  /*
+   * Firebase App Check: the API key is public by design (every visitor's browser gets it), so
+   * on its own anyone could call the project with it. With App Check on, Google's invisible
+   * reCAPTCHA vouches that a request comes from Vertex itself; once App Check is enforced in
+   * the Firebase Console, requests without that token are refused.
+   */
+  const APP_CHECK_PROVIDERS = { 'recaptcha-v3': 'ReCaptchaV3Provider', 'recaptcha-enterprise': 'ReCaptchaEnterpriseProvider' };
+
+  async function startAppCheck(app, { provider = 'recaptcha-v3', siteKey } = {}, load) {
+    const Provider = APP_CHECK_PROVIDERS[provider];
+    if (!siteKey || !Provider) return false;
+    try {
+      const mod = await load('firebase-app-check');
+      mod.initializeAppCheck(app, { provider: new mod[Provider](siteKey), isTokenAutoRefreshEnabled: true });
+      return true;
+    } catch (e) {
+      // Until App Check is enforced, the app works without it; once it is, Firebase refuses the requests.
+      console.warn('[cloud] App Check could not start; requests go without its token', e);
+      return false;
     }
   }
 

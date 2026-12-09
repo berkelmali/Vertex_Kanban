@@ -22,6 +22,11 @@ window.VERTEX_FIREBASE = {
     // Analytics is not loaded by the app; kept here so it can be enabled later.
     measurementId: 'G-PSF9MDL8GE'
   },
+  // Firebase App Check: lets the project refuse requests that do not come from Vertex.
+  // Firebase Console → App Check → register the web app with reCAPTCHA v3 (or reCAPTCHA
+  // Enterprise: provider 'recaptcha-enterprise') and paste its site key here. The site key
+  // is public too, like apiKey. Empty: App Check stays off. See README → Cloud Mode, step 5.
+  appCheck: { provider: 'recaptcha-v3', siteKey: '' },
   // true: use the Firebase Emulator Suite on this computer instead of the real project
   // (same as opening the app with ?emulator=1).
   useEmulator: false

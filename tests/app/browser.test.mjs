@@ -298,4 +298,34 @@ await test('UI-7 a drag that is let go nowhere moves nothing and leaves drag mod
   ok(lifted((await looks()).Alpha), 'no spotlight after a cancelled drag');
 });
 
+/* ═════════ U3. App Check under the site's CSP ═════════ */
+group('U3. App Check');
+
+// Needs the internet (Google's CDN and reCAPTCHA). Uses a made-up project and site key:
+// no real project and no real key are involved, and the token itself is refused, as expected.
+const SDK_BASE = `https://www.gstatic.com/firebasejs/${readFileSync(ROOT + 'js/cloud.js', 'utf8').match(/SDK_VERSION = '([^']+)'/)[1]}`;
+const online = await fetch(`${SDK_BASE}/firebase-app-check.js`, { method: 'HEAD', signal: AbortSignal.timeout(8000) }).then(r => r.ok, () => false);
+if (!online) {
+  console.log('  - UI-8 skipped: Google\'s CDN cannot be reached from here');
+} else {
+  await test('UI-8 App Check\'s SDK and reCAPTCHA load under the production CSP, with nothing blocked', async () => {
+    const result = JSON.parse(await evaluate(`(async () => {
+      const blocked = [];
+      document.addEventListener('securitypolicyviolation', e => blocked.push(e.effectiveDirective + ' ' + e.blockedURI));
+      const { initializeApp } = await import('${SDK_BASE}/firebase-app.js');
+      const AC = await import('${SDK_BASE}/firebase-app-check.js');
+      const app = initializeApp({ apiKey: 'not-a-real-key', projectId: 'demo-csp-check', appId: '1:1:web:1' }, 'csp-check');
+      const check = AC.initializeAppCheck(app, { provider: new AC.ReCaptchaV3Provider('not-a-real-site-key'), isTokenAutoRefreshEnabled: false });
+      AC.getToken(check).catch(() => {}); // refused: the key is made up
+      const frame = () => [...document.querySelectorAll('iframe')].find(f => /^https:\\/\\/www\\.google\\.com\\/recaptcha\\//.test(f.src));
+      for (let i = 0; i < 100 && !(window.grecaptcha && frame()); i++) await new Promise(r => setTimeout(r, 100));
+      await new Promise(r => setTimeout(r, 500));
+      return JSON.stringify({ blocked, grecaptcha: !!window.grecaptcha, frame: !!frame() });
+    })()`));
+    eq(result.blocked, [], 'the CSP blocked part of App Check or reCAPTCHA');
+    ok(result.grecaptcha, 'the reCAPTCHA script did not run');
+    ok(result.frame, 'the reCAPTCHA frame did not open');
+  });
+}
+
 await finish(summary() ? 1 : 0);

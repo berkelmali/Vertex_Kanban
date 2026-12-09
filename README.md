@@ -252,6 +252,23 @@ Without this step Firestore keeps its default rules, which block the app.
 ### 4. Host it
 Any static host works (Vercel as today, or `firebase deploy --only hosting`). The sidebar shows **☁ Cloud** when a tab is connected and **💻 Local mode** otherwise.
 
+### 5. Keep the API key to Vertex (recommended)
+Every visitor's browser downloads `apiKey`, so anyone can copy it. That cannot be avoided in a browser app, and it does not expose data: the security rules still decide who reads and writes what. These two steps stop a copied key from being used outside Vertex.
+
+**Limit the key** in [Google Cloud Console](https://console.cloud.google.com) → APIs & Services → Credentials → *Browser key (auto created by Firebase)*:
+- **Application restrictions → Websites:** `https://vertex-kanban.vercel.app/*`, `https://vertex-kanban.web.app/*`, `https://vertex-kanban.firebaseapp.com/*`, and `http://tauri.localhost/*` for the Windows app. Vercel preview links then cannot sign in to the cloud; their demo still works.
+- **API restrictions:** Identity Toolkit API, Token Service API, Cloud Firestore API.
+
+This stops other websites. A script can still pretend to be your site, which is what App Check is for.
+
+**Turn on App Check:**
+1. Firebase Console → **App Check** → register the web app with **reCAPTCHA v3**. Domains: `vertex-kanban.vercel.app`, `vertex-kanban.web.app`, `vertex-kanban.firebaseapp.com`, `tauri.localhost` (Windows app), `localhost`.
+2. Put the site key in [`js/firebase-config.js`](js/firebase-config.js) → `appCheck.siteKey` and deploy. For reCAPTCHA Enterprise, set `provider: 'recaptcha-enterprise'`. The site key is public too.
+3. Leave it **unenforced** for a few days. App Check → APIs shows how many requests are verified, and some are not: old tabs, the Windows app if reCAPTCHA does not vouch for it there. Check that signing in on the site *and* in the Windows app keeps working.
+4. Then **Enforce** for Cloud Firestore, and for Authentication if the console offers it. From then on, requests without a valid App Check token are refused, even with the right key.
+
+With a site key set, cloud mode loads Google's reCAPTCHA. It shows its badge in the bottom-right corner, and Google sees the visit, which is worth a line in your privacy notice. The demo and local mode never load it. The emulator never uses App Check.
+
 ### How it behaves
 - **Accounts:** sign up with email + password; the Vertex ID (`@username`) is reserved in Firestore so it stays unique. In cloud mode you sign in with your **email**; the Vertex ID is how teammates find and invite you (it is never mapped back to an email publicly).
 - **Keep me signed in:** checked keeps you signed in on the device; unchecked signs you out when the tab closes (handy for testing two accounts in two tabs).

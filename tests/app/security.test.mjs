@@ -376,4 +376,103 @@ await test('SEC-20 only real JPEG / PNG / WebP files are read: checked by type, 
   ok(!bomb.ok && /too large/.test(bomb.msg) && huge.closed === 1, 'a 50-megapixel image was drawn');
 });
 
+/* ═════════ S7. App Check ═════════ */
+group('S7. App Check');
+
+/** Stand-in Firebase SDK that records what cloud mode starts, and in which order. */
+function fakeSdk({ appCheck = true } = {}) {
+  const calls = [];
+  const modules = {
+    'firebase-app': { initializeApp: config => { calls.push('app'); return { config }; } },
+    'firebase-auth': {
+      initializeAuth: () => { calls.push('auth'); return {}; },
+      browserLocalPersistence: 'local', browserSessionPersistence: 'session',
+      connectAuthEmulator: () => calls.push('auth emulator')
+    },
+    'firebase-firestore': {
+      initializeFirestore: () => { calls.push('firestore'); return {}; },
+      connectFirestoreEmulator: () => calls.push('firestore emulator')
+    }
+  };
+  if (appCheck) modules['firebase-app-check'] = {
+    ReCaptchaV3Provider: class { constructor(key) { this.kind = 'v3'; this.key = key; } },
+    ReCaptchaEnterpriseProvider: class { constructor(key) { this.kind = 'enterprise'; this.key = key; } },
+    initializeAppCheck: (app, options) => {
+      calls.push(`app check ${options.provider.kind} ${options.provider.key} refresh=${options.isTokenAutoRefreshEnabled}`);
+    }
+  };
+  const loaded = [];
+  const load = async name => {
+    loaded.push(name);
+    if (!modules[name]) throw new Error(`could not load ${name}`);
+    return modules[name];
+  };
+  return { calls, loaded, load };
+}
+const CONFIG = { apiKey: 'not-a-real-key', projectId: 'demo-vertex', appId: '1:1:web:1' };
+
+await test('SEC-21 App Check starts before Auth and Firestore, with the configured reCAPTCHA key, and keeps its token fresh', async () => {
+  for (const [provider, kind] of [['recaptcha-v3', 'v3'], ['recaptcha-enterprise', 'enterprise']]) {
+    const w = newWorld();
+    const sdk = fakeSdk();
+    await w.run('CloudBackend').start({ config: CONFIG, emulator: false, appCheck: { provider, siteKey: 'site-key-1' } }, sdk.load);
+    eq(sdk.calls, ['app', `app check ${kind} site-key-1 refresh=true`, 'auth', 'firestore'], `${provider}: wrong start-up order`);
+  }
+});
+
+await test('SEC-22 without a site key, with an unknown provider or on the emulator, App Check stays off and cloud mode starts as before', async () => {
+  const cases = [
+    [{ config: CONFIG, emulator: false }, ['app', 'auth', 'firestore']],
+    [{ config: CONFIG, emulator: false, appCheck: { provider: 'recaptcha-v3', siteKey: '' } }, ['app', 'auth', 'firestore']],
+    [{ config: CONFIG, emulator: false, appCheck: { provider: 'captcha-of-my-own', siteKey: 'k' } }, ['app', 'auth', 'firestore']],
+    [{ config: CONFIG, emulator: true, appCheck: { provider: 'recaptcha-v3', siteKey: 'k' } }, ['app', 'auth', 'firestore', 'auth emulator', 'firestore emulator']]
+  ];
+  for (const [settings, expected] of cases) {
+    const w = newWorld();
+    const sdk = fakeSdk();
+    await w.run('CloudBackend').start(settings, sdk.load);
+    eq(sdk.calls, expected, `${JSON.stringify(settings.appCheck)} emulator=${settings.emulator}`);
+    ok(!sdk.loaded.includes('firebase-app-check'), 'the App Check SDK was loaded although App Check is off');
+  }
+});
+
+await test('SEC-23 if App Check cannot load, cloud mode still starts (requests go without its token) and the console says why', async () => {
+  const w = newWorld();
+  const sdk = fakeSdk({ appCheck: false });
+  const warnings = [];
+  const warn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    await w.run('CloudBackend').start({ config: CONFIG, emulator: false, appCheck: { provider: 'recaptcha-v3', siteKey: 'k' } }, sdk.load);
+  } finally {
+    console.warn = warn;
+  }
+  eq(sdk.calls, ['app', 'auth', 'firestore']);
+  ok(warnings.some(m => /App Check/.test(m)), 'no console warning about App Check');
+});
+
+await test('SEC-24 settings: cloud mode gets the config\'s App Check entry, the emulator gets none; firebase-config.js has the entry', async () => {
+  const w = newWorld();
+  const shipped = w.run('window.VERTEX_FIREBASE.appCheck');
+  ok(shipped && typeof shipped.siteKey === 'string' && ['recaptcha-v3', 'recaptcha-enterprise'].includes(shipped.provider),
+    'js/firebase-config.js has no appCheck { provider, siteKey } entry');
+  w.run(`window.VERTEX_FIREBASE = { config: ${JSON.stringify(CONFIG)}, appCheck: { provider: 'recaptcha-enterprise', siteKey: 'k1' } }`);
+  eq(w.Backend.firebaseSettings().appCheck, { provider: 'recaptcha-enterprise', siteKey: 'k1' });
+  w.run(`sessionStorage.setItem('vertex_emulator', '1')`);
+  eq(w.Backend.firebaseSettings().appCheck, null, 'the emulator must not run App Check');
+});
+
+await test('SEC-25 CSP: reCAPTCHA only under /recaptcha/ (script and frames), and App Check\'s token endpoint; no broader Google hosts', async () => {
+  for (const [name, csp] of [['vercel.json', headerMap(vercel.headers[0].headers)['content-security-policy']],
+    ['firebase.json', headerMap(firebase.hosting.headers[0].headers)['content-security-policy']]]) {
+    const dir = Object.fromEntries(csp.split(';').map(s => s.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
+    ok(dir['script-src'].includes('https://www.google.com/recaptcha/'), `${name}: reCAPTCHA script blocked`);
+    ok(dir['frame-src'].includes('https://www.google.com/recaptcha/') && dir['frame-src'].includes('https://recaptcha.google.com/recaptcha/'), `${name}: reCAPTCHA frames blocked`);
+    ok(dir['connect-src'].includes('https://content-firebaseappcheck.googleapis.com'), `${name}: App Check token exchange blocked`);
+    const all = Object.values(dir).flat();
+    ok(!all.includes('https://www.google.com') && !all.includes('https://recaptcha.google.com'), `${name}: all of www.google.com is allowed, not just /recaptcha/`);
+    ok(!all.some(s => s.includes('*')), `${name}: wildcard source`);
+  }
+});
+
 process.exit(summary() ? 1 : 0);

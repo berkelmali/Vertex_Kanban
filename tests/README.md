@@ -88,6 +88,11 @@ node tests/app/security.test.mjs
 | SEC-16…18 | Profile photos: only base64 JPEG / PNG / WebP `data:` URLs up to 64 KiB count; a photo is saved only on your own profile and only when valid; `cloud.js` and `firestore.rules` agree on the profile fields, the size limit and the format |
 | SEC-19 | A photo never becomes markup: avatars are only marked, the image is created in the DOM and gets the checked value as its `src`; forged values are never shown; a broken image falls back to the initials |
 | SEC-20 | Only real JPEG / PNG / WebP files are read: declared type, 10 MB limit and the file's first bytes are checked before decoding (a renamed SVG or HTML file is refused); oversized images are not drawn |
+| SEC-21 | App Check starts before Auth and Firestore, with the configured reCAPTCHA (v3 or Enterprise) site key, and refreshes its token by itself |
+| SEC-22 | Without a site key, with an unknown provider or on the emulator, App Check stays off (its SDK is not even loaded) and cloud mode starts as before |
+| SEC-23 | If App Check cannot load, cloud mode still starts and the console says why |
+| SEC-24 | Cloud settings carry the config's App Check entry, the emulator's none; `firebase-config.js` has the entry |
+| SEC-25 | The CSP allows reCAPTCHA only under `/recaptcha/` (script, frames) plus App Check's token endpoint; no whole Google host, no wildcards |
 
 To try the app with the production headers (CSP and friends) before deploying:
 
@@ -148,6 +153,7 @@ keyboard are not used, and nothing appears on screen.
 | UI-3 | A card dropped on another column moves, and the board leaves drag mode |
 | UI-4…6 | After a drop the spotlight comes back (Comfort and Stacked), and clicking a card opens its details again |
 | UI-7 | A drag let go nowhere moves nothing and leaves drag mode |
+| UI-8 | App Check's SDK and reCAPTCHA load under the production CSP with nothing blocked (needs the internet, skipped offline; a made-up project and site key, no real one) |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in

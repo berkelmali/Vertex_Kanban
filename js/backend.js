@@ -41,7 +41,12 @@ const Backend = (() => {
 
   function firebaseSettings() {
     const emulator = usesEmulator();
-    return { emulator, config: emulator ? EMULATOR_CONFIG : settingsObject().config };
+    return {
+      emulator,
+      config: emulator ? EMULATOR_CONFIG : settingsObject().config,
+      // The emulator accepts every request, and reCAPTCHA would not vouch for a demo project.
+      appCheck: emulator ? null : settingsObject().appCheck || null
+    };
   }
 
   function setActive(mode, reason = '') { active = mode; fallbackReason = reason; }
