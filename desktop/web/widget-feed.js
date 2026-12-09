@@ -1,0 +1,100 @@
+/* ═══════════════════════════════════════════
+   WIDGET FEED — what the desktop widget shows (desktop app only)
+   Vertex KANBAN System
+
+   Built in the app window from data the signed-in person can already see:
+   their own private day plan (time blocks, Top 3) and the open tasks that
+   are theirs (personal tasks, tasks assigned to them on shared boards and in
+   the active company). Nothing about other people's plans is ever included.
+
+   The result is plain JSON for two days, today and tomorrow. It contains no
+   timestamps, so an unchanged day produces an identical feed and nothing is
+   re-sent to the widget.
+   ═══════════════════════════════════════════ */
+
+const WidgetFeed = (() => {
+  const VERSION = 1;
+  const MAX_ITEMS = 40;
+  const PRIORITY = { critical: 0, high: 1, medium: 2, low: 3 };
+
+  const projectOf = task => (task ? ProjectManager.getById(task.projectId) : null);
+  const colorOf = task => Utils.safeColor(projectOf(task)?.color);
+
+  function blocksFor(plan) {
+    return plan.blocks
+      .slice()
+      .sort((a, b) => a.hour - b.hour || String(a.title || '').localeCompare(String(b.title || '')))
+      .slice(0, MAX_ITEMS)
+      .map(b => {
+        const task = b.taskId ? TaskManager.getById(b.taskId) : null;
+        return {
+          id: b.id,
+          hour: b.hour,
+          time: Utils.hourLabel(b.hour),
+          title: task ? task.title : String(b.title || ''),
+          done: !!b.done,
+          taskId: task ? task.id : null,
+          status: task ? task.status : null,
+          color: task ? colorOf(task) : null
+        };
+      });
+  }
+
+  function focusFor(plan) {
+    return plan.top
+      .filter(Boolean)
+      .map(slot => {
+        const task = slot.taskId ? TaskManager.getById(slot.taskId) : null;
+        return { title: task ? task.title : String(slot.text || ''), done: !!slot.done, taskId: task ? task.id : null };
+      })
+      .filter(f => f.title);
+  }
+
+  /** Open tasks due that day (today also lists overdue ones), unless already in a time block. */
+  function dueFor(date, today, tasks, planned) {
+    return tasks
+      .filter(t => !planned.has(t.id) && t.dueDate && (t.dueDate === date || (date === today && t.dueDate < today)))
+      .map(t => ({ t, overdue: t.dueDate < today }))
+      .sort((a, b) => (b.overdue - a.overdue)
+        || ((PRIORITY[a.t.priority] ?? 9) - (PRIORITY[b.t.priority] ?? 9))
+        || a.t.title.localeCompare(b.t.title))
+      .slice(0, MAX_ITEMS)
+      .map(({ t, overdue }) => ({
+        taskId: t.id,
+        title: t.title,
+        status: t.status,
+        priority: t.priority,
+        overdue,
+        color: colorOf(t),
+        project: projectOf(t)?.name || ''
+      }));
+  }
+
+  function day(date, label, today, tasks) {
+    const plan = PersonalPlanner.getPlan(date);
+    const blocks = blocksFor(plan);
+    const planned = new Set(plan.blocks.map(b => b.taskId).filter(Boolean));
+    const due = dueFor(date, today, tasks, planned);
+    return {
+      date, label, blocks, focus: focusFor(plan), due,
+      counts: { blocks: blocks.length, done: blocks.filter(b => b.done).length, due: due.length }
+    };
+  }
+
+  /** The feed for the signed-in person, or a signed-out feed. */
+  function build(now = new Date()) {
+    const user = AuthManager.getCurrentUser();
+    if (!user) return { version: VERSION, signedIn: false, days: [] };
+    const today = Utils.dayStr(now);
+    const tasks = PersonalPlanner.plannableTasks();
+    return {
+      version: VERSION,
+      signedIn: true,
+      user: { name: user.name },
+      today,
+      days: [day(today, 'Today', today, tasks), day(Utils.addDays(today, 1), 'Tomorrow', today, tasks)]
+    };
+  }
+
+  return { VERSION, MAX_ITEMS, build };
+})();

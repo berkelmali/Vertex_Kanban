@@ -12,7 +12,8 @@
       "**/.*",
       "**/node_modules/**",
       "UML_Diagram.jpg",
-      "vercel.json"
+      "vercel.json",
+      "desktop/**"
     ],
     "headers": [
       {

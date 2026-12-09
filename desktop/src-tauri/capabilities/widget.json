@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "widget-window",
+  "description": "The desktop widget: reads the feed and asks the app window to act. Nothing else.",
+  "windows": ["widget"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "allow-widget-feed",
+    "allow-widget-action",
+    "allow-widget-toggle",
+    "allow-widget-set-mode"
+  ]
+}

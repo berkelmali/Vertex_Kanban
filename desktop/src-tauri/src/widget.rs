@@ -1,0 +1,177 @@
+//! Rules for what passes between the app window and the desktop widget.
+//! Kept free of Tauri types so it can be unit tested on its own.
+
+use serde::Deserialize;
+use serde_json::Value;
+
+/// Largest feed the app window may publish (two days of tasks fit easily).
+pub const MAX_FEED_BYTES: usize = 256 * 1024;
+/// Feed layout version the widget understands.
+pub const FEED_VERSION: u64 = 1;
+
+/// Checks a feed published by the app window: bounded size, JSON object, known version.
+pub fn validate_feed(raw: &str) -> Result<Value, String> {
+    if raw.len() > MAX_FEED_BYTES {
+        return Err(format!("feed is {} bytes, the limit is {MAX_FEED_BYTES}", raw.len()));
+    }
+    let value: Value = serde_json::from_str(raw).map_err(|e| format!("feed is not JSON: {e}"))?;
+    match value.get("version").and_then(Value::as_u64) {
+        Some(FEED_VERSION) if value.is_object() => Ok(value),
+        Some(v) => Err(format!("unknown feed version {v}")),
+        None => Err("feed has no version".into()),
+    }
+}
+
+/// What the widget may ask the app window to do.
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Action {
+    /// Tick or untick a time block in the person's own day plan.
+    ToggleBlock {
+        date: String,
+        #[serde(rename = "blockId")]
+        block_id: String,
+        done: bool,
+    },
+    /// Bring the app forward with this task open.
+    OpenTask {
+        #[serde(rename = "taskId")]
+        task_id: String,
+    },
+    /// Bring the app forward. (A struct variant: serde ignores deny_unknown_fields on unit variants.)
+    OpenApp {},
+}
+
+impl Action {
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Action::ToggleBlock { date, block_id, .. } => {
+                if !is_day(date) {
+                    return Err(format!("not a YYYY-MM-DD date: {date:?}"));
+                }
+                check_id(block_id)
+            }
+            Action::OpenTask { task_id } => check_id(task_id),
+            Action::OpenApp {} => Ok(()),
+        }
+    }
+
+    /// Actions that should bring the app window to the front.
+    pub fn shows_main(&self) -> bool {
+        matches!(self, Action::OpenTask { .. } | Action::OpenApp {})
+    }
+}
+
+fn is_day(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+/// Ids are UUIDs or Firestore ids: short, letters, digits, '-' and '_'.
+fn check_id(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty()
+        && id.len() <= 128
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if ok { Ok(()) } else { Err(format!("not an id: {id:?}")) }
+}
+
+/// Where the widget sits relative to other windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Above other windows.
+    Top,
+    /// Behind other windows, like a desktop gadget.
+    Desktop,
+    /// An ordinary window.
+    Normal,
+}
+
+impl Mode {
+    /// (always on top, always on bottom)
+    pub fn layers(self) -> (bool, bool) {
+        match self {
+            Mode::Top => (true, false),
+            Mode::Desktop => (false, true),
+            Mode::Normal => (false, false),
+        }
+    }
+
+    /// The Win32 `SetWindowPos` insert-after handle that puts a window in this layer.
+    pub fn insert_after(self) -> isize {
+        match self {
+            Mode::Top => HWND_TOPMOST,
+            Mode::Desktop => HWND_BOTTOM,
+            Mode::Normal => HWND_NOTOPMOST,
+        }
+    }
+}
+
+// Values from WinUser.h.
+pub const HWND_TOPMOST: isize = -1;
+pub const HWND_NOTOPMOST: isize = -2;
+pub const HWND_BOTTOM: isize = 1;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_a_versioned_feed() {
+        let v = validate_feed(r#"{"version":1,"signedIn":false,"days":[]}"#).unwrap();
+        assert_eq!(v["signedIn"], false);
+    }
+
+    #[test]
+    fn rejects_bad_feeds() {
+        assert!(validate_feed("not json").is_err());
+        assert!(validate_feed("[1,2]").is_err(), "arrays are not feeds");
+        assert!(validate_feed(r#"{"days":[]}"#).is_err(), "missing version");
+        assert!(validate_feed(r#"{"version":2}"#).is_err(), "future version");
+        let huge = format!(r#"{{"version":1,"pad":"{}"}}"#, "x".repeat(MAX_FEED_BYTES));
+        assert!(validate_feed(&huge).unwrap_err().contains("limit"));
+    }
+
+    #[test]
+    fn parses_widget_actions() {
+        let a: Action = serde_json::from_str(r#"{"kind":"toggle-block","date":"2026-12-07","blockId":"b-1","done":true}"#).unwrap();
+        assert_eq!(a, Action::ToggleBlock { date: "2026-12-07".into(), block_id: "b-1".into(), done: true });
+        assert!(a.validate().is_ok());
+        assert!(!a.shows_main());
+
+        let o: Action = serde_json::from_str(r#"{"kind":"open-task","taskId":"abc_DEF-123"}"#).unwrap();
+        assert!(o.validate().is_ok() && o.shows_main());
+        let app: Action = serde_json::from_str(r#"{"kind":"open-app"}"#).unwrap();
+        assert!(app.validate().is_ok() && app.shows_main());
+    }
+
+    #[test]
+    fn rejects_unknown_or_malformed_actions() {
+        assert!(serde_json::from_str::<Action>(r#"{"kind":"delete-everything"}"#).is_err());
+        assert!(serde_json::from_str::<Action>(r#"{"kind":"open-app","extra":1}"#).is_err());
+        let bad_date = Action::ToggleBlock { date: "07.12.2026".into(), block_id: "b".into(), done: true };
+        assert!(bad_date.validate().is_err());
+        for id in ["", "../etc", "a b", "<script>", &"x".repeat(129)] {
+            assert!(Action::OpenTask { task_id: id.to_string() }.validate().is_err(), "accepted {id:?}");
+        }
+    }
+
+    #[test]
+    fn modes_map_to_window_layers() {
+        assert_eq!(Mode::Top.layers(), (true, false));
+        assert_eq!(Mode::Desktop.layers(), (false, true));
+        assert_eq!(Mode::Normal.layers(), (false, false));
+        assert_eq!(serde_json::from_str::<Mode>(r#""desktop""#).unwrap(), Mode::Desktop);
+        assert!(serde_json::from_str::<Mode>(r#""fullscreen""#).is_err());
+    }
+
+    #[test]
+    fn modes_map_to_win32_z_order() {
+        assert_eq!(Mode::Top.insert_after(), -1, "HWND_TOPMOST");
+        assert_eq!(Mode::Desktop.insert_after(), 1, "HWND_BOTTOM");
+        assert_eq!(Mode::Normal.insert_after(), -2, "HWND_NOTOPMOST");
+    }
+}

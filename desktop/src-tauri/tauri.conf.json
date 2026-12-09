@@ -1,0 +1,58 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Vertex",
+  "version": "1.0.0",
+  "identifier": "io.github.berkelmali.vertex",
+  "build": {
+    "frontendDist": "../dist",
+    "beforeDevCommand": "node build-web.mjs",
+    "beforeBuildCommand": "node build-web.mjs"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Vertex",
+        "url": "index.html",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 900,
+        "minHeight": 600,
+        "center": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self' https://www.gstatic.com",
+        "style-src": "'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src": "'self' https://fonts.gstatic.com",
+        "img-src": "'self' data: blob:",
+        "connect-src": "'self' ipc: http://ipc.localhost https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://www.gstatic.com",
+        "frame-src": "https://vertex-kanban.firebaseapp.com",
+        "base-uri": "'self'",
+        "form-action": "'self'",
+        "object-src": "'none'"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Berk Elmalı",
+    "copyright": "© 2026 Berk Elmalı",
+    "category": "Productivity",
+    "shortDescription": "Kanban boards, team approvals and a private day planner",
+    "longDescription": "Vertex is a Kanban system with company hierarchy, approvals, shared boards and a private day planner. The Windows app adds a tray icon, start with Windows, notifications and a Today / Tomorrow desktop widget.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "languages": ["English", "Turkish"]
+      }
+    }
+  }
+}
