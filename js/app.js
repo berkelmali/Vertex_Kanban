@@ -23,6 +23,7 @@ const App = (() => {
   let resolveConnected = null;
 
   async function init() {
+    Utils.watchAvatars(document.body);
     captureInviteFromUrl();
     // An invite link opened while the app is already running (before the router sees the hash).
     window.addEventListener('hashchange', () => {
@@ -794,6 +795,7 @@ const App = (() => {
     $('accountLink').classList.toggle('active', currentView === 'account');
     $('userAvatar').textContent = Utils.initials(user.name);
     $('userAvatar').style.background = Utils.colorFor(user.userId);
+    Utils.paintAvatar($('userAvatar'), Utils.photoOf(user.userId));
     $('userRole').textContent = org ? OrgManager.ROLE_LABELS[role] : 'Personal';
     $('userRole').className = `role-badge role-${org ? role : 'personal'}`;
 

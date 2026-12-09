@@ -59,7 +59,7 @@ export function newWorld({ extra = [] } = {}) {
   for (const file of extra) vm.runInContext(readFileSync(ROOT + file, 'utf8'), context, { filename: file });
   const world = vm.runInContext(`({
     Utils, DataStore, LocalAdapter, Backend, AuthManager, OrgManager, InviteManager, PermissionGuard,
-    ProjectManager, TaskManager, NotificationManager, PersonalPlanner, DemoSeeder, Router
+    ProjectManager, TaskManager, NotificationManager, PersonalPlanner, DemoSeeder, Router, ProfilePhoto
   })`, context);
   world.run = code => vm.runInContext(code, context);
   return world;
@@ -118,3 +118,109 @@ export async function as(w, email) {
 }
 
 export const id = (w, handle) => w.AuthManager.findByHandle(handle).id;
+
+/* ── A minimal DOM element, for code that builds nodes itself (e.g. avatar photos) ──
+   Writing markup into it (innerHTML, insertAdjacentHTML, on* attributes) throws, so a
+   test fails if user data is ever turned into HTML on this path. */
+export class FakeElement {
+  constructor(tag = 'div', { dataset = {}, classes = [] } = {}) {
+    this.tagName = tag.toUpperCase();
+    this.nodeType = 1;
+    this.children = [];
+    this.parentNode = null;
+    this.dataset = { ...dataset };
+    this.attributes = {};
+    this.listeners = {};
+    this.text = '';
+    const set = new Set(classes);
+    this.classList = {
+      add: c => set.add(c), remove: c => set.delete(c), contains: c => set.has(c),
+      toggle: (c, force) => { const on = force === undefined ? !set.has(c) : !!force; if (on) set.add(c); else set.delete(c); return on; }
+    };
+    Object.defineProperty(this, 'className', {
+      get: () => [...set].join(' '),
+      set: v => { set.clear(); String(v).split(/\s+/).filter(Boolean).forEach(c => set.add(c)); }
+    });
+  }
+  set innerHTML(_) { throw new Error('innerHTML was used'); }
+  get innerHTML() { throw new Error('innerHTML was read'); }
+  insertAdjacentHTML() { throw new Error('insertAdjacentHTML was used'); }
+  set src(v) { this.attributes.src = String(v); }
+  get src() { return this.attributes.src ?? ''; }
+  setAttribute(k, v) { if (/^on/i.test(k)) throw new Error(`${k} attribute was set`); this.attributes[k] = String(v); }
+  getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; }
+  set textContent(v) { this.children.forEach(c => { c.parentNode = null; }); this.children = []; this.text = String(v); }
+  get textContent() { return this.text; }
+  appendChild(child) { child.remove(); child.parentNode = this; this.children.push(child); return child; }
+  remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(c => c !== this); this.parentNode = null; }
+  addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+  dispatch(type) { (this.listeners[type] || []).forEach(fn => fn({ type, target: this })); }
+  descendants() { return this.children.flatMap(c => [c, ...c.descendants()]); }
+  matches(selector) {
+    if (selector === '[data-avatar-of]') return this.dataset.avatarOf !== undefined;
+    const m = selector.match(/^([a-z]+)?(?:\.([\w-]+))?$/);
+    if (!m) throw new Error(`FakeElement does not support the selector ${selector}`);
+    return (!m[1] || this.tagName === m[1].toUpperCase()) && (!m[2] || this.classList.contains(m[2]));
+  }
+  querySelector(selector) { return this.descendants().find(e => e.matches(selector)) || null; }
+  querySelectorAll(selector) { return this.descendants().filter(e => e.matches(selector)); }
+}
+
+/**
+ * Stands in for the browser's image decoding and canvas in world w (ProfilePhoto.prepare).
+ *   bitmap   size of the decoded image ({ width, height }), or an Error to throw when decoding
+ *   webp     whether canvas.toDataURL can write WebP (browsers without it return PNG)
+ *   length   (type, quality, canvasSize) → base64 length of each encoding
+ * Returns logs of decodes, drawImage calls (with the canvas size) and encodings.
+ */
+export function fakeImaging(w, { bitmap = { width: 1200, height: 800 }, webp = true, length = () => 4000 } = {}) {
+  const log = { decoded: [], draws: [], encodes: [], fills: [], closed: 0 };
+  w.run('window').createImageBitmap = async file => {
+    log.decoded.push(file);
+    if (bitmap instanceof Error) throw bitmap;
+    return { ...bitmap, close: () => { log.closed++; } };
+  };
+  w.run('document').createElement = tag => {
+    if (tag !== 'canvas') return new FakeElement(tag);
+    const canvas = {
+      width: 0, height: 0,
+      getContext: () => ({
+        set fillStyle(v) { canvas.fill = v; },
+        fillRect: (...args) => log.fills.push({ size: canvas.width, color: canvas.fill, args }),
+        drawImage: (source, ...args) => log.draws.push({ size: canvas.width, source, args })
+      }),
+      toDataURL(type, quality) {
+        const actual = type === 'image/webp' && !webp ? 'image/png' : type;
+        log.encodes.push({ type: actual, quality, size: canvas.width });
+        return `data:${actual};base64,${'A'.repeat(length(actual, quality, canvas.width))}`;
+      }
+    };
+    return canvas;
+  };
+  return log;
+}
+
+/** First bytes of real image files (and of things that are not images). */
+export const MAGIC = {
+  jpeg: [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01],
+  png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d],
+  webp: [0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50],
+  gif: [...Buffer.from('GIF89a'), 1, 0, 1, 0, 0, 0],
+  svg: [...Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>')],
+  html: [...Buffer.from('<!DOCTYPE html><script>alert(1)</script>')],
+  riffWave: [0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45]
+};
+
+/** A File with the given first bytes (padded to `size`) and declared MIME type. */
+export function imageFile(bytes, type, size = 2048) {
+  const data = new Uint8Array(Math.max(size, bytes.length));
+  data.set(bytes);
+  return new File([data], 'photo', { type });
+}
+
+/** Makes document.createElement in world w return FakeElements; returns the list of created ones. */
+export function fakeDom(w) {
+  const created = [];
+  w.run('document').createElement = tag => { const e = new FakeElement(tag); created.push(e); return e; };
+  return created;
+}

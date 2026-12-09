@@ -8,6 +8,10 @@ const AccountView = (() => {
   const esc = Utils.esc;
   let bound = false;
   let pickedColor = undefined;
+  // A photo chosen or removed but not saved yet: undefined = no change, a data: URL = new photo, null = remove.
+  // It survives live re-renders, so a change from someone else does not throw the preview away.
+  let pendingPhoto = undefined;
+  let pendingFor = null;
 
   function render() {
     const el = $('viewAccount');
@@ -15,6 +19,7 @@ const AccountView = (() => {
     const user = AuthManager.getProfile();
     if (!user) return;
     pickedColor = user.avatarColor || null;
+    if (pendingFor !== user.id) { pendingFor = user.id; pendingPhoto = undefined; }
     const invites = InviteManager.pendingFor(user.id);
     const companies = OrgManager.membershipsOf(user.id);
     const shared = ProjectManager.getShared(user.id);
@@ -82,6 +87,15 @@ const AccountView = (() => {
               </div>
               <div class="form-group"><label for="accEmail">Email</label><input class="form-input" id="accEmail" data-focus-key="acc-email" type="email" value="${esc(email)}" ${cloud ? 'readonly' : ''}>${cloud ? '<div class="field-hint">Your sign-in email. Only you can see it.</div>' : ''}</div>
               <div class="form-group">
+                <label for="accPhotoFile">Profile photo</label>
+                <div class="photo-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" data-acc="photo-pick" id="accPhotoPick">Upload photo</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-acc="photo-remove" id="accPhotoRemove">Remove photo</button>
+                  <input type="file" id="accPhotoFile" accept="image/jpeg,image/png,image/webp" hidden>
+                </div>
+                <div class="field-hint"><span id="accPhotoHint"></span> <button type="button" class="link-btn" data-acc="photo-cancel" id="accPhotoCancel" hidden>Cancel</button></div>
+              </div>
+              <div class="form-group">
                 <label>Avatar colour</label>
                 <div class="color-picker" id="accColors">
                   <button type="button" class="color-dot auto${!user.avatarColor ? ' active' : ''}" data-color="" title="Automatic">A</button>
@@ -123,6 +137,31 @@ const AccountView = (() => {
           </div>
         </div>
       </div>`;
+    showPhoto();
+  }
+
+  /** The big avatar previews the photo waiting to be saved, else the saved one. */
+  function showPhoto() {
+    const user = AuthManager.getProfile();
+    if (!user || !$('accAvatar')) return;
+    const shown = pendingPhoto === undefined ? Utils.photoOf(user.id) : pendingPhoto;
+    Utils.paintAvatar($('accAvatar'), shown);
+    $('accPhotoPick').textContent = shown ? 'Change photo' : 'Upload photo';
+    $('accPhotoRemove').hidden = !shown;
+    $('accPhotoCancel').hidden = pendingPhoto === undefined;
+    $('accPhotoHint').textContent = pendingPhoto === undefined
+      ? 'JPEG, PNG or WebP, up to 10 MB. It is cropped to a square and resized to 256 × 256.'
+      : pendingPhoto ? 'New photo, not saved yet.' : 'Your photo will be removed when you save.';
+  }
+
+  async function pickPhoto(input) {
+    const file = input.files && input.files[0];
+    input.value = ''; // choosing the same file again still counts as a change
+    if (!file) return;
+    const r = await ProfilePhoto.prepare(file);
+    if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
+    pendingPhoto = r.photo;
+    showPhoto();
   }
 
   function showHandleStatus() {
@@ -140,6 +179,10 @@ const AccountView = (() => {
 
   async function act(action, el) {
     let r = { ok: true };
+    // Opening the file picker must happen within the click itself.
+    if (action === 'photo-pick') { $('accPhotoFile').click(); return; }
+    if (action === 'photo-remove') { pendingPhoto = Utils.photoOf(AuthManager.getProfile().id) ? null : undefined; showPhoto(); return; }
+    if (action === 'photo-cancel') { pendingPhoto = undefined; showPhoto(); return; }
     if (action === 'copy-id') {
       const handle = '@' + AuthManager.getProfile().handle;
       const ok = await Utils.copyText(handle);
@@ -194,14 +237,20 @@ const AccountView = (() => {
       if (e.target.id === 'accPwNew') App.renderStrength(e.target.value, $('accPwMeter'), $('accPwHint'));
       if (e.target.id === 'accCode') e.target.value = e.target.value.toUpperCase();
     });
+    el.addEventListener('change', e => {
+      if (e.target.id === 'accPhotoFile') pickPhoto(e.target);
+    });
     el.addEventListener('keydown', e => {
       if (e.target.id === 'accCode' && e.key === 'Enter') { e.preventDefault(); act('join-code'); }
     });
     el.addEventListener('submit', async e => {
       e.preventDefault();
       if (e.target.id === 'profileForm') {
-        const r = await AuthManager.updateProfile({ name: $('accName').value, handle: $('accHandle').value, email: $('accEmail').value, avatarColor: pickedColor || null });
+        const changes = { name: $('accName').value, handle: $('accHandle').value, email: $('accEmail').value, avatarColor: pickedColor || null };
+        if (pendingPhoto !== undefined) changes.avatarPhoto = pendingPhoto;
+        const r = await AuthManager.updateProfile(changes);
         if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
+        pendingPhoto = undefined;
         document.activeElement?.blur();
         NotificationManager.showToast('info', `Profile saved · @${r.user.handle}`);
         App.renderView();

@@ -6,7 +6,7 @@
    step), signs people in with email + password, and keeps the
    DataStore cache in sync with Firestore through live queries:
 
-     users                     every profile (name, Vertex ID, colour)
+     users                     every profile (name, Vertex ID, colour, small photo)
      members, orgs             my memberships → my companies → their members
      projects                  boards I own, boards shared with me, company boards
      projects/{id}/tasks       per board (company boards: only tasks I may see)
@@ -22,7 +22,7 @@ const CloudBackend = (() => {
   const SDK_VERSION = '13.4.0';
   const SDK_BASE = `https://www.gstatic.com/firebasejs/${SDK_VERSION}`;
   const SUB_COLLECTIONS = ['tasks', 'comments'];
-  const PROFILE_FIELDS = ['id', 'name', 'handle', 'avatarColor', 'lastOrgId', 'createdAt'];
+  const PROFILE_FIELDS = ['id', 'name', 'handle', 'avatarColor', 'avatarPhoto', 'lastOrgId', 'createdAt'];
 
   let A = null; // firebase/auth module
   let F = null; // firebase/firestore module

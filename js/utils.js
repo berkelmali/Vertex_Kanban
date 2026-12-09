@@ -114,8 +114,75 @@ const Utils = (() => {
     return AVATAR_COLORS[Math.abs(h) % AVATAR_COLORS.length];
   }
 
+  /* ── Profile photos ──
+     A photo is a small image re-encoded in the browser before it is saved, kept in the
+     profile as a data: URL. Only base64 JPEG / PNG / WebP data URLs up to
+     AVATAR_PHOTO_MAX characters count; firestore.rules checks the same. In cloud mode
+     photos come from other people's documents, so anything else is ignored. */
+  const AVATAR_PHOTO_MAX = 65536;
+  const AVATAR_PHOTO_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+  const photoMemo = new WeakMap(); // profile document → its valid photo or null
+
+  function isAvatarPhoto(value) {
+    return typeof value === 'string' && value.length <= AVATAR_PHOTO_MAX && AVATAR_PHOTO_RE.test(value);
+  }
+
+  /** The person's photo when they have a valid one, else null. */
+  function photoOf(userId) {
+    let user = null;
+    try { user = typeof DataStore !== 'undefined' ? DataStore.get('users', userId) : null; } catch { user = null; }
+    if (!user || typeof user !== 'object') return null;
+    if (!photoMemo.has(user)) photoMemo.set(user, isAvatarPhoto(user.avatarPhoto) ? user.avatarPhoto : null);
+    return photoMemo.get(user);
+  }
+
+  /**
+   * Initials on the person's colour. When they have a photo the element is marked with
+   * data-avatar-of, and paintAvatars() adds the picture through the DOM once it is on
+   * the page: the photo itself never becomes part of an HTML string.
+   */
   function avatar(userId, name, cls = 'task-avatar') {
-    return `<div class="${esc(cls)}" title="${esc(name)}" style="background:${safeColor(colorFor(userId))}">${esc(initials(name))}</div>`;
+    const mark = photoOf(userId) ? ` data-avatar-of="${esc(userId)}"` : '';
+    return `<div class="${esc(cls)}" title="${esc(name)}" style="background:${safeColor(colorFor(userId))}"${mark}>${esc(initials(name))}</div>`;
+  }
+
+  /**
+   * Shows `photo` over an avatar's initials (they stay underneath as the fallback), or
+   * takes a shown photo away when `photo` is not a valid one. The value is checked again
+   * here and given to the image as its src property, never written as markup.
+   */
+  function paintAvatar(el, photo) {
+    if (!el || !el.classList) return;
+    const url = isAvatarPhoto(photo) ? photo : null;
+    const shown = el.querySelector('img.avatar-photo');
+    if (shown && url && shown.getAttribute('src') === url) return;
+    if (shown) shown.remove();
+    el.classList.toggle('has-photo', !!url);
+    if (!url) return;
+    const img = document.createElement('img');
+    img.className = 'avatar-photo';
+    img.alt = '';
+    img.draggable = false;
+    img.addEventListener('error', () => { img.remove(); el.classList.remove('has-photo'); });
+    img.src = url;
+    el.appendChild(img);
+  }
+
+  /** Paints every avatar marked with data-avatar-of in root (root included). */
+  function paintAvatars(root) {
+    if (!root || root.nodeType !== 1) return;
+    const marked = root.matches('[data-avatar-of]') ? [root] : [];
+    marked.push(...root.querySelectorAll('[data-avatar-of]'));
+    marked.forEach(el => paintAvatar(el, photoOf(el.dataset.avatarOf)));
+  }
+
+  /** Paints avatars as soon as any view adds them (views build their markup with avatar()). */
+  function watchAvatars(root) {
+    if (!root || typeof MutationObserver === 'undefined') return null;
+    paintAvatars(root);
+    const observer = new MutationObserver(records => records.forEach(r => r.addedNodes.forEach(paintAvatars)));
+    observer.observe(root, { childList: true, subtree: true });
+    return observer;
   }
 
   function debounce(fn, ms) {
@@ -157,6 +224,6 @@ const Utils = (() => {
   return {
     uid, esc, pad, dayStr, parseDay, addDays, startOfWeek, fmtShort, fmtDate, fmtDateTime,
     fmtDayLong, dayName, hourLabel, timeAgo, initials, safeColor, colorFor, avatar, debounce, slugify, copyText, inviteLink,
-    AVATAR_COLORS
+    isAvatarPhoto, photoOf, paintAvatar, paintAvatars, watchAvatars, AVATAR_COLORS, AVATAR_PHOTO_MAX
   };
 })();

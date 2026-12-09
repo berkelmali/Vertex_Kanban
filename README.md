@@ -15,7 +15,7 @@ It supports solo users and whole companies: an owner can assign work down an Own
 - **🆔 Vertex ID**: Every account gets a unique `@username` inside Vertex (suggested from your name, e.g. `@ayla.kilic.sen`). Sign in with it or your email, share it so people can invite you, and change it any time from **My account** — records point at an internal id, so nothing breaks.
 - **📝 Richer Sign-up**: Personal, *New company* or *I'm invited* accounts; live Vertex ID availability with suggestions, password strength meter, show/hide and confirmation; recently used accounts on the device for quick sign-in.
 - **🔗 Shared Boards & Invite Links**: Share any board without a company. Invite people **by Vertex ID** (they accept or decline in the app) or with a **link** (`?invite=PJ-XXXX-XXXX`) as *Editor* or *Viewer*. Opening a link signs you up or asks you to join if you are already signed in.
-- **👤 My Account**: Profile, Vertex ID, avatar colour, password change, pending invitations, invite codes, and every company and shared board you belong to.
+- **👤 My Account**: Profile, Vertex ID, profile photo (cropped, resized and re-encoded in the browser, then shown wherever you appear), avatar colour, password change, pending invitations, invite codes, and every company and shared board you belong to.
 - **🏢 Companies, Roles & Hierarchy**: Create a company (you become the **Owner**), invite people with codes or links, and arrange them as **Owner → Manager → Employee**. Start flat and add managers later.
 - **📌 Hierarchical Assignment**: Owners assign to anyone, managers to themselves and their team, employees only to themselves. Each person sees the company tasks their position allows.
 - **✅ Approval Workflow**: Mark a task "Require approval when completed". The assignee sends it to **In Review** with a note; the owner, the assigner or the assignee's manager **approves** it or **requests a revision** with feedback.
@@ -257,6 +257,7 @@ Any static host works (Vercel as today, or `firebase deploy --only hosting`). Th
 - **Keep me signed in:** checked keeps you signed in on the device; unchecked signs you out when the tab closes (handy for testing two accounts in two tabs).
 - **Invite links** (`?invite=VX-…` / `?invite=PJ-…`) can be opened before signing in: the page shows who invited you to what, then signs you up and joins.
 - **The demo** always runs in local mode in that tab ("Back to cloud sign-in" returns).
+- **Profile photos** are cropped, resized to 256 × 256 and re-encoded in the browser, then kept in the profile document (no Firebase Storage, so the free plan is enough). The rules accept only a base64 JPEG / PNG / WebP up to 64 KiB, on your own profile. `firestore.indexes.json` keeps the photo field out of the indexes: deploy it with `firebase deploy --only firestore:indexes`.
 - **Offline / blocked SDK:** if Firebase cannot load, the tab falls back to local mode and says so.
 
 ### Testing against the Firebase Emulator Suite

@@ -437,11 +437,19 @@ const AuthManager = (() => {
     localStorage.removeItem(LAST_KEY);
   }
 
-  /** Name, Vertex ID, email (local mode) and avatar colour of the signed-in user. */
-  async function updateProfile({ name, handle, email, avatarColor }) {
+  /**
+   * Name, Vertex ID, email (local mode), avatar colour and photo of the signed-in user.
+   * avatarPhoto: a data: URL that passes Utils.isAvatarPhoto, null to remove it, undefined to keep it.
+   * Only the photo's own field is written when it changes, so saving other fields never sends it.
+   */
+  async function updateProfile({ name, handle, email, avatarColor, avatarPhoto }) {
     const user = getProfile();
     if (!user) return fail('Not signed in');
     const patch = {};
+    if (avatarPhoto !== undefined) {
+      if (avatarPhoto !== null && !Utils.isAvatarPhoto(avatarPhoto)) return fail('This photo cannot be used. Choose a JPEG, PNG or WebP image');
+      patch.avatarPhoto = avatarPhoto;
+    }
     if (name !== undefined) {
       if (!name.trim()) return fail('Name cannot be empty');
       patch.name = name.trim().slice(0, 60);

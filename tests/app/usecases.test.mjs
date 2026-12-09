@@ -3,7 +3,12 @@
  *   node tests/app/usecases.test.mjs
  * Each test name starts with its use-case id (see tests/README.md).
  */
-import { newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD } from './harness.mjs';
+import { readFileSync, readdirSync } from 'node:fs';
+import {
+  newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD, FakeElement, fakeDom, fakeImaging, imageFile, MAGIC
+} from './harness.mjs';
+
+const src = file => readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 
 const CODE_RE = /^(VX|PJ)-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 
@@ -721,6 +726,135 @@ await test('UC-J3 errors and hints are not activity; the list keeps the last 30;
   eq(list[0].text, 'Task "t39" updated', 'newest is not first');
   w.NotificationManager.clearAll();
   eq(w.NotificationManager.myActivity(), [], 'Clear All kept the activity');
+});
+
+/* ═════════ K. Profile photos ═════════ */
+group('K. Profile photos');
+
+const PHOTO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+await test('UC-K1 a person saves a photo, colleagues see it, and it can be removed later', async () => {
+  const { w } = await company();
+  const olga = id(w, 'olga.owner');
+  eq(w.Utils.photoOf(olga), null, 'a new account already has a photo');
+  ok((await w.AuthManager.updateProfile({ avatarPhoto: PHOTO })).ok, 'saving the photo failed');
+  eq(w.AuthManager.getProfile().avatarPhoto, PHOTO, 'photo not on the profile');
+  await as(w, 'can@t.io');
+  eq(w.Utils.photoOf(olga), PHOTO, 'a colleague does not see the photo');
+  eq(w.Utils.photoOf(id(w, 'can.employee')), null, 'someone without a photo got one');
+  await as(w, 'olga@t.io');
+  ok((await w.AuthManager.updateProfile({ avatarPhoto: null })).ok, 'removing the photo failed');
+  eq(w.DataStore.get('users', olga).avatarPhoto, null, 'photo not removed');
+  eq(w.Utils.photoOf(olga), null, 'a removed photo still shows');
+});
+
+await test('UC-K2 saving name, Vertex ID or colour keeps the photo and does not send it again', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  ok((await w.AuthManager.updateProfile({ avatarPhoto: PHOTO })).ok, 'saving the photo failed');
+  const patches = [];
+  const update = w.DataStore.update;
+  w.DataStore.update = (col, docId, patch) => { if (col === 'users') patches.push(patch); return update(col, docId, patch); };
+  try {
+    ok((await w.AuthManager.updateProfile({ name: 'Ada King', handle: 'ada.king', email: 'ada@t.io', avatarColor: '#0984e3' })).ok, 'profile save failed');
+  } finally {
+    w.DataStore.update = update;
+  }
+  eq(patches.length, 1, 'expected one profile write');
+  ok(!('avatarPhoto' in patches[0]), 'the photo was written again with the other fields');
+  const me = w.AuthManager.getProfile();
+  eq([me.name, me.handle, me.avatarColor, me.avatarPhoto], ['Ada King', 'ada.king', '#0984e3', PHOTO]);
+});
+
+await test('UC-K3 the demo company: a demo person sets a photo and the others see it', async () => {
+  const w = newWorld();
+  const owner = await w.DemoSeeder.ensureDemoCompany();
+  const demo = w.DataStore.find('users', u => u.isDemo);
+  const ece = demo.find(u => u.name === 'Ece Koç');
+  ok(w.AuthManager.switchDemoUser(ece.id).ok, 'could not switch to Ece');
+  ok((await w.AuthManager.updateProfile({ avatarPhoto: PHOTO })).ok, 'demo person could not save a photo');
+  ok(w.AuthManager.switchDemoUser(owner.id).ok, 'could not switch back to the owner');
+  eq(w.Utils.photoOf(ece.id), PHOTO, 'the owner does not see Ece\'s photo');
+  eq(demo.filter(u => w.Utils.photoOf(u.id)).map(u => u.name), ['Ece Koç'], 'photo on the wrong demo people');
+});
+
+await test('UC-K4 the photo shows wherever the person\'s avatar is drawn; without one avatars stay as they were', async () => {
+  const { w } = await company();
+  const olga = id(w, 'olga.owner');
+  const can = id(w, 'can.employee');
+  const plain = w.Utils.avatar(can, 'Can Employee');
+  eq(plain, `<div class="task-avatar" title="Can Employee" style="background:${w.Utils.colorFor(can)}">CE</div>`, 'an avatar without a photo changed');
+  ok((await w.AuthManager.updateProfile({ avatarPhoto: PHOTO })).ok, 'saving the photo failed');
+  eq(w.Utils.avatar(can, 'Can Employee'), plain, 'someone else\'s avatar changed');
+  ok(w.Utils.avatar(olga, 'Olga Owner', 'avatar').includes(`data-avatar-of="${olga}"`), 'the photo holder\'s avatar is not marked');
+
+  // A rendered list (team table, assignees, comments…): marked avatars get the photo, others keep their initials.
+  fakeDom(w);
+  const list = new FakeElement('div');
+  const withPhoto = list.appendChild(new FakeElement('div', { dataset: { avatarOf: olga } }));
+  const without = list.appendChild(new FakeElement('div'));
+  w.Utils.paintAvatars(list);
+  eq([withPhoto.children.length && withPhoto.children[0].src, without.children.length], [PHOTO, 0]);
+
+  // Every view draws people with Utils.avatar(); the two avatars written by hand are painted explicitly.
+  const handMade = [];
+  for (const file of readdirSync(new URL('../../js/', import.meta.url)).filter(f => f.endsWith('.js') && f !== 'utils.js')) {
+    const code = src(`js/${file}`);
+    for (const [tag] of code.matchAll(/class="(?:task-)?avatar\b[^"]*"[^>]*/g)) handMade.push(`${file}: ${tag}`);
+  }
+  eq(handMade.map(h => h.replace(/ style=.*/, '')), ['account.js: class="avatar avatar-xl" id="accAvatar"', 'board.js: class="task-avatar more" title="${assignees.length - 3} more"'],
+    'an avatar is built by hand instead of with Utils.avatar()');
+  ok(src('js/account.js').includes("Utils.paintAvatar($('accAvatar')"), 'the account page avatar does not show the photo');
+  ok(src('js/app.js').includes("Utils.paintAvatar($('userAvatar'), Utils.photoOf(user.userId))"), 'the sidebar avatar does not show the photo');
+  ok(/async function init\(\) \{\s+Utils\.watchAvatars\(document\.body\);/.test(src('js/app.js')), 'avatars added by views are not painted');
+});
+
+await test('UC-K5 a chosen image is cropped to its centred square, drawn at 256 × 256 and re-encoded before saving', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const landscape = fakeImaging(w, { bitmap: { width: 1200, height: 800 } });
+  const file = imageFile(MAGIC.jpeg, 'image/jpeg');
+  const r = await w.ProfilePhoto.prepare(file);
+  ok(r.ok, r.msg);
+  ok(landscape.decoded.length === 1 && landscape.decoded[0] === file, 'the chosen file was not the one decoded');
+  eq(landscape.draws.map(d => [d.size, ...d.args]), [[256, 200, 0, 800, 800, 0, 0, 256, 256]], 'not the centred square at 256 px');
+  eq(landscape.encodes, [{ type: 'image/webp', quality: 0.85, size: 256 }]);
+  eq([r.size, r.photo.slice(0, 23), landscape.closed], [256, 'data:image/webp;base64,', 1]);
+
+  const portrait = fakeImaging(w, { bitmap: { width: 600, height: 1000 } });
+  ok((await w.ProfilePhoto.prepare(imageFile(MAGIC.png, 'image/png'))).ok, 'a PNG was refused');
+  eq(portrait.draws[0].args, [0, 200, 600, 600, 0, 0, 256, 256], 'portrait not cropped to its centre');
+
+  // Browsers that cannot write WebP get JPEG, with transparent parts on white.
+  const noWebp = fakeImaging(w, { webp: false });
+  const jpeg = await w.ProfilePhoto.prepare(imageFile(MAGIC.webp, 'image/webp'));
+  ok(jpeg.ok && jpeg.photo.startsWith('data:image/jpeg;base64,'), 'no JPEG fallback');
+  eq(noWebp.fills.map(f => [f.size, f.color]), [[256, '#ffffff']], 'transparency not flattened onto white');
+
+  ok((await w.AuthManager.updateProfile({ avatarPhoto: r.photo })).ok, 'the prepared photo could not be saved');
+  eq(w.Utils.photoOf(w.AuthManager.getProfile().id), r.photo);
+});
+
+await test('UC-K6 a photo that does not fit is compressed further; nothing over 64 KiB is produced', async () => {
+  const w = newWorld();
+  const MAX = w.Utils.AVATAR_PHOTO_MAX;
+  const tryAll = async length => {
+    const log = fakeImaging(w, { length });
+    const r = await w.ProfilePhoto.prepare(imageFile(MAGIC.png, 'image/png'));
+    return { r, steps: log.encodes.map(e => [e.size, e.quality]) };
+  };
+  // Too big at the first two qualities: the third one fits.
+  let { r, steps } = await tryAll((type, q, size) => (size === 256 && q > 0.7 ? MAX : 30000));
+  eq(steps, [[256, 0.85], [256, 0.72], [256, 0.6]]);
+  ok(r.ok && r.size === 256 && r.photo.length <= MAX, 'not compressed further');
+  // Too big at 256 px whatever the quality: a smaller size is used.
+  ({ r, steps } = await tryAll((type, q, size) => (size === 256 ? 90000 : 40000)));
+  eq(steps.length, 4);
+  ok(r.ok && r.size === 192 && r.photo.length <= MAX, 'not made smaller');
+  // Never fits: refused, nothing to save.
+  ({ r, steps } = await tryAll(() => MAX));
+  eq(steps.length, 9);
+  ok(!r.ok && /could not be made small enough/.test(r.msg) && !r.photo, 'an oversized photo was produced');
 });
 
 process.exit(summary() ? 1 : 0);
