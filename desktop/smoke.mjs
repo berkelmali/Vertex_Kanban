@@ -7,7 +7,8 @@
 // It never touches your account or settings: the debug build gets its own identity (its own
 // single-instance lock and settings), every run gets a fresh WebView2 profile, it signs in to
 // the on-device demo company only, and it stops if it finds a cloud account signed in.
-// It moves the mouse for a moment to drag a card: leave the mouse alone while it runs.
+// It moves the mouse for a moment to drag a card, and presses Win+D twice (your windows hide and
+// come back) to check the widget on the desktop: leave the mouse and keyboard alone while it runs.
 
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
@@ -109,16 +110,41 @@ public static class VertexWin {
   [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint f, IntPtr e);
   public struct POINT { public int X, Y; }
+  public struct RECT { public int L, T, R, B; }
 
+  // The widget's place among the windows: on top, its z-order next to the app window's, its owner,
+  // and whether it is what you see (and click) at its centre.
   public static string Layer(uint pid) {
-    int i = 0, widget = -1, main = -1; bool top = false;
+    SetThreadDpiAwarenessContext(new IntPtr(-4));
+    int i = 0, widget = -1, main = -1; bool top = false; IntPtr w = IntPtr.Zero;
     EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true; var s = new StringBuilder(256); GetWindowText(h, s, 256);
       if (s.Length == 0) return true; uint p; GetWindowThreadProcessId(h, out p); var t = s.ToString();
-      if (p == pid && t.StartsWith("Vertex ")) { widget = i; top = (GetWindowLong(h, -20) & 8) != 0; }
+      if (p == pid && t.StartsWith("Vertex ")) { widget = i; w = h; top = (GetWindowLong(h, -20) & 8) != 0; }
       if (p == pid && t == "Vertex") main = i;
       i++; return true; }, IntPtr.Zero);
-    return "{\\"topmost\\":" + (top ? "true" : "false") + ",\\"widget\\":" + widget + ",\\"main\\":" + main + "}";
+    var owner = new StringBuilder(64); bool shown = false;
+    if (w != IntPtr.Zero) {
+      var o = GetWindow(w, 4); if (o != IntPtr.Zero) GetClassName(o, owner, 64);
+      RECT r; GetWindowRect(w, out r);
+      for (var k = WindowFromPoint(new POINT { X = (r.L + r.R) / 2, Y = (r.T + r.B) / 2 }); k != IntPtr.Zero; k = GetParent(k)) if (k == w) { shown = true; break; }
+    }
+    return "{\\"topmost\\":" + (top ? "true" : "false") + ",\\"widget\\":" + widget + ",\\"main\\":" + main
+      + ",\\"owner\\":\\"" + owner + "\\",\\"shown\\":" + (shown ? "true" : "false") + "}";
+  }
+
+  // Win+D: Show desktop, or back to the windows.
+  public static string ShowDesktop() {
+    keybd_event(0x5B, 0, 0, IntPtr.Zero); keybd_event(0x44, 0, 0, IntPtr.Zero);
+    keybd_event(0x44, 0, 2, IntPtr.Zero); keybd_event(0x5B, 0, 2, IntPtr.Zero);
+    Thread.Sleep(1200);
+    return "ok";
   }
 
   static IntPtr MainWindow(uint pid) {
@@ -153,10 +179,12 @@ public static class VertexWin {
 const win32 = call => execFileSync('powershell', ['-NoProfile', '-Command', `& {${WIN32}\n${call}}`]).toString().trim();
 const layer = pid => JSON.parse(win32(`[VertexWin]::Layer(${pid})`));
 const drag = (pid, a, b, scale) => win32(`[VertexWin]::Drag(${pid}, ${a.x}, ${a.y}, ${b.x}, ${b.y}, ${scale})`);
+let desktopShown = false;
+const showDesktop = () => { desktopShown = !desktopShown; win32('[VertexWin]::ShowDesktop()'); };
 const LAYER_OK = {
-  top: z => z.topmost,
-  normal: z => !z.topmost,
-  desktop: z => !z.topmost && z.widget > z.main
+  top: z => z.topmost && !z.owner,
+  normal: z => !z.topmost && !z.owner,
+  desktop: z => !z.topmost && z.widget > z.main && z.owner === 'Progman'
 };
 
 /* ── Run ── */
@@ -256,6 +284,16 @@ try {
   let last;
   for (let i = 0; i < 5; i++) last = await clickMode();
   check(await settled(last), `five quick clicks end in "${last}"`, JSON.stringify(layer(app.pid)));
+
+  // On the desktop, the widget stays when Win+D shows the desktop, and goes back behind the windows after.
+  while ((await widget.evaluate('localStorage.getItem("vertex_widget_mode")')) !== 'desktop') await clickMode();
+  await settled('desktop');
+  showDesktop();
+  const onDesktop = layer(app.pid);
+  check(onDesktop.shown, 'on the desktop, the widget stays visible on Win+D', JSON.stringify(onDesktop));
+  showDesktop();
+  const back = await until(() => { const z = layer(app.pid); return LAYER_OK.desktop(z) && z; }, 'behind', 4000).catch(() => layer(app.pid));
+  check(LAYER_OK.desktop(back), 'and goes back behind the windows when they return', JSON.stringify(back));
   while ((await widget.evaluate('localStorage.getItem("vertex_widget_mode")')) !== startMode) await clickMode();
   await settled(startMode);
 
@@ -271,6 +309,7 @@ try {
 } catch (e) {
   check(false, 'smoke test ran to the end', e.message);
 } finally {
+  if (desktopShown) showDesktop(); // never leave your windows hidden
   stop();
   await sleep(1500); // WebView2 lets go of the profile
   try { rmSync(PROFILE, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* left in %TEMP% */ }

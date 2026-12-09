@@ -100,6 +100,11 @@ impl Mode {
         }
     }
 
+    /// Whether the widget belongs to the desktop (shown with it on Win+D), like a gadget.
+    pub fn on_desktop(self) -> bool {
+        self == Mode::Desktop
+    }
+
     /// The Win32 `SetWindowPos` insert-after handle that puts a window in this layer.
     pub fn insert_after(self) -> isize {
         match self {
@@ -173,5 +178,12 @@ mod tests {
         assert_eq!(Mode::Top.insert_after(), -1, "HWND_TOPMOST");
         assert_eq!(Mode::Desktop.insert_after(), 1, "HWND_BOTTOM");
         assert_eq!(Mode::Normal.insert_after(), -2, "HWND_NOTOPMOST");
+    }
+
+    #[test]
+    fn only_desktop_mode_belongs_to_the_desktop() {
+        assert!(Mode::Desktop.on_desktop());
+        assert!(!Mode::Top.on_desktop());
+        assert!(!Mode::Normal.on_desktop());
     }
 }

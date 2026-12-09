@@ -103,11 +103,13 @@ cd desktop/src-tauri && cargo test     # Rust unit tests
 | DESK-12 | Commands that create, show or move windows are async, and the tray toggles the widget off the main thread (a sync command freezes the app on Windows) |
 | DESK-13 | Pin modes change one at a time, in click order, and end with a synchronous `SetWindowPos` (tao's asynchronous one can be dropped) |
 | DESK-14 | The app window turns off Tauri's file-drop handler (`dragDropEnabled: false`), so cards can be dropped on another column and tasks on the day planner |
+| DESK-15 | "On the desktop" makes the desktop window (Progman) the widget's owner, so Win+D does not hide it; other modes clear the owner first; a foreground hook puts it back just above the desktop (synchronously) and ties it to a new desktop window after an Explorer restart |
 
 The smoke test starts the built app and checks it against Windows itself. It builds the
 debug app under a test identity (`io.github.berkelmali.vertex.smoke`) and gives every run a fresh
 WebView2 profile, so it can run next to an installed Vertex and never sees your account; it
-signs in to the on-device demo company only. It moves the mouse for a moment to drag a card.
+signs in to the on-device demo company only. It moves the mouse for a moment to drag a card and
+presses Win+D twice (your windows hide and come back), so leave the mouse and keyboard alone.
 
 ```bash
 cd desktop && npm run smoke                 # builds and tests the debug app
@@ -116,8 +118,9 @@ cd desktop && npm run smoke -- <path.exe>   # another build (close Vertex first)
 
 It covers: the bridge, the demo sign-in, dragging a card to another column with the real mouse,
 the widget showing that person's day, ticking and unticking a block from the widget, every pin
-mode as Windows sees it (on top, normal, behind other windows), five quick clicks, and a second
-launch handing over to the running app.
+mode as Windows sees it (on top, normal, on the desktop, with the right owner), five quick clicks,
+the widget staying visible on Win+D and going back behind the windows after, and a second launch
+handing over to the running app.
 
 ## 4. Security rules (`tests/rules`)
 

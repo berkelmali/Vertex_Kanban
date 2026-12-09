@@ -246,4 +246,26 @@ await test('DESK-14 drag and drop reaches the page: the app window turns off Tau
   eq(conf.app.windows.find(w => w.label === 'main').dragDropEnabled, false, 'the app window must set "dragDropEnabled": false');
 });
 
+await test('DESK-15 "on the desktop" belongs to the desktop: owned by it, kept just above it, and stays on Win+D', async () => {
+  // Without the desktop as owner, Win+D (Show desktop) brings the desktop over the widget and hides it.
+  const lib = read('desktop/src-tauri/src/lib.rs');
+  const setMode = lib.slice(lib.indexOf('async fn widget_set_mode'), lib.indexOf('\n}\n', lib.indexOf('async fn widget_set_mode')));
+  const leave = setMode.indexOf('on_desktop(&w, false)');
+  const enter = setMode.indexOf('on_desktop(&w, true)');
+  ok(leave >= 0 && leave < setMode.indexOf('set_always_on_top(true)'), 'the widget must leave the desktop before it is pinned on top');
+  ok(/if mode\.on_desktop\(\) \{\s*on_desktop\(&w, true\)\?;/.test(setMode), 'desktop mode must put the widget on the desktop');
+  ok(enter > setMode.indexOf('set_always_on_bottom(true)') && enter < setMode.indexOf('settle_layer('), 'the widget goes on the desktop after its flags and before it is settled');
+
+  const layer = read('desktop/src-tauri/src/desktop_layer.rs');
+  ok(layer.includes('"Progman\\0"'), 'the owner must be the desktop window (Progman)');
+  ok(/SetWindowLongPtrW\(hwnd, GWLP_HWNDPARENT, desktop as isize\)/.test(layer), 'the widget is not given the desktop as its owner');
+  ok(/SetWindowLongPtrW\(hwnd, GWLP_HWNDPARENT, 0\)/.test(layer), 'leaving the desktop must clear the owner');
+  ok(/SetWinEventHook\(\s*EVENT_SYSTEM_FOREGROUND/.test(layer), 'no foreground hook: Show desktop can leave the widget above other windows');
+  ok(/std::thread::spawn\(watch_foreground\)/.test(layer) && /GetMessageW/.test(layer), 'the hook needs a thread of its own that waits for messages');
+  const onForeground = layer.slice(layer.indexOf('fn on_foreground'));
+  ok(/desktop_window\(\)/.test(onForeground) && /tie\(widget, desktop\)/.test(onForeground), 'the hook must tie the widget to the current desktop window (Explorer can restart)');
+  const sink = layer.match(/const SINK: u32 = ([^;]+);/);
+  ok(sink && !/ASYNC/.test(sink[1]) && /HWND_BOTTOM/.test(layer), 'the widget must be put back down synchronously, with HWND_BOTTOM');
+});
+
 process.exit(summary() ? 1 : 0);

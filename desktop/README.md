@@ -3,8 +3,9 @@
 The Vertex web app in a native window, plus things only the desktop app has:
 
 - **Desktop widget**: today and tomorrow at a glance, with *Today / Tomorrow / Both* tabs. It can be pinned
-  above other windows, sit on the desktop behind them, or behave like a normal window, and it remembers
-  its tab, size and position. Tick a time block and it is ticked in your day plan; click a task to open it in Vertex.
+  above other windows, sit on the desktop like a gadget, or behave like a normal window, and it remembers
+  its tab, size and position. On the desktop it belongs to the desktop itself: it stays behind your windows,
+  stays visible and clickable when Win+D (Show desktop) hides them, and is left out of the taskbar and Alt+Tab. Tick a time block and it is ticked in your day plan; click a task to open it in Vertex.
 - **Tray icon**: closing the window keeps Vertex running. The tray menu has *Open Vertex*, *Show / hide desktop widget*,
   *Start with Windows* and *Quit*.
 - **Start with Windows**: starts in the tray, and reopens the widget if it was open.
@@ -45,7 +46,7 @@ The Rust side builds with either Windows toolchain. On `x86_64-pc-windows-gnu` i
 ```bash
 node tests/app/desktop.test.mjs      # feed, widget view, desktop build, permission contract (from the project root)
 cd desktop/src-tauri && cargo test   # Rust: feed and action validation, widget modes
-cd desktop && npm run smoke          # the built app on Windows: drag and drop, widget, ticks, pin modes, single instance
+cd desktop && npm run smoke          # the built app on Windows: drag and drop, widget, ticks, pin modes, Win+D, single instance
 ```
 
 The smoke test drives the real app through WebView2's DevTools protocol, drags a card with the real
