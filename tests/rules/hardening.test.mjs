@@ -86,6 +86,13 @@ await check('H26 a person can set a small JPEG, PNG or WebP photo on their own p
 });
 await check('H26 a photo exactly at the 64 KiB limit is accepted', () => assertSucceeds(setPhoto('out', 'out', PHOTO_HEAD + 'A'.repeat(65536 - PHOTO_HEAD.length))));
 await check('H26 a person can remove their photo', () => assertSucceeds(setPhoto('out', 'out', null)));
+// cloud.js writes profile changes as a merge of only the changed fields.
+await check('H26 the app’s own write (a merge of just the photo) is accepted', async () => {
+  await assertSucceeds(setDoc(doc(db('out'), 'users', 'out'), { avatarPhoto: PHOTO_HEAD + 'QUJD' }, { merge: true }));
+  await assertSucceeds(setDoc(doc(db('out'), 'users', 'out'), { avatarPhoto: null }, { merge: true }));
+});
+await check('H27 a merge write cannot put a photo on someone else’s profile', () => assertFails(
+  setDoc(doc(db('out'), 'users', 'emp'), { avatarPhoto: PHOTO_HEAD + 'QUJD' }, { merge: true })));
 await check('H27 nobody can set another person’s photo', () => assertFails(setPhoto('out', 'emp', PHOTO_HEAD + 'QUJD')));
 await check('H27 nobody can remove another person’s photo', () => assertFails(setPhoto('out', 'emp', null)));
 // Sending a Vertex ID the attacker owns gets past the handle check: only the uid check is left.
