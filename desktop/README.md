@@ -45,11 +45,14 @@ The Rust side builds with either Windows toolchain. On `x86_64-pc-windows-gnu` i
 ```bash
 node tests/app/desktop.test.mjs      # feed, widget view, desktop build, permission contract (from the project root)
 cd desktop/src-tauri && cargo test   # Rust: feed and action validation, widget modes
-cd desktop && npm run smoke          # the built app on Windows: widget, ticks, pin modes, single instance
+cd desktop && npm run smoke          # the built app on Windows: drag and drop, widget, ticks, pin modes, single instance
 ```
 
-The smoke test drives the real app through WebView2's DevTools protocol and reads the widget's window
-layer back from Windows. It uses the on-device demo company; close Vertex before running it.
+The smoke test drives the real app through WebView2's DevTools protocol, drags a card with the real
+mouse and reads the widget's window layer back from Windows. Without a path it builds the debug app
+under a test identity and runs it with a fresh WebView2 profile, so an installed Vertex can stay open
+and your account is never touched; it signs in to the on-device demo company only. To test another
+build, pass its path (`npm run smoke -- <path.exe>`) and close Vertex first.
 
 ## Cloud accounts in the app
 

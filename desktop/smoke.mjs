@@ -1,17 +1,24 @@
 // Smoke test for the built Windows app: starts it, drives both windows through the
-// WebView2 DevTools protocol and checks the widget's window layer with Win32 itself.
+// WebView2 DevTools protocol and checks the result with Windows itself.
 //
-//   npm run smoke                 (debug build: cargo build in src-tauri first)
-//   npm run smoke -- <path.exe>   (any other build)
+//   npm run smoke                 builds the debug app under a test identity and runs it
+//   npm run smoke -- <path.exe>   any other build (close Vertex first: it shares the identity)
 //
-// It uses the on-device demo company, never a cloud account, and puts the widget's
-// tick and pin mode back as they were. Close Vertex before running it.
+// It never touches your account or settings: the debug build gets its own identity (its own
+// single-instance lock and settings), every run gets a fresh WebView2 profile, it signs in to
+// the on-device demo company only, and it stops if it finds a cloud account signed in.
+// It moves the mouse for a moment to drag a card: leave the mouse alone while it runs.
 
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const EXE = process.argv[2] || fileURLToPath(new URL('./src-tauri/target/debug/vertex-desktop.exe', import.meta.url));
+const HERE = fileURLToPath(new URL('.', import.meta.url));
+const TEST_IDENTITY = 'io.github.berkelmali.vertex.smoke';
+const OWN_BUILD = !process.argv[2];
+const EXE = resolve(process.argv[2] || join(HERE, 'src-tauri/target/debug/vertex-desktop.exe'));
 const PORT = 9333;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let failures = 0;
@@ -21,9 +28,25 @@ const check = (cond, label, detail = '') => {
 };
 
 if (process.platform !== 'win32') { console.error('Windows only.'); process.exit(2); }
-if (!existsSync(EXE)) { console.error(`No app at ${EXE}: run cargo build in desktop/src-tauri first.`); process.exit(2); }
-if (execFileSync('tasklist', ['/FI', 'IMAGENAME eq vertex-desktop.exe']).toString().includes('vertex-desktop.exe')) {
-  console.error('Vertex is running: close it (tray → Quit) and run again.');
+
+if (OWN_BUILD) {
+  console.log(`Building the debug app as ${TEST_IDENTITY}…`);
+  execFileSync(process.execPath, ['build-web.mjs'], { cwd: HERE, stdio: 'inherit' });
+  execFileSync('cargo', ['build', '--manifest-path', 'src-tauri/Cargo.toml'], {
+    cwd: HERE, stdio: 'inherit', env: { ...process.env, TAURI_CONFIG: JSON.stringify({ identifier: TEST_IDENTITY }) }
+  });
+}
+if (!existsSync(EXE)) { console.error(`No app at ${EXE}.`); process.exit(2); }
+
+const running = execFileSync('powershell', ['-NoProfile', '-Command',
+  "Get-CimInstance Win32_Process -Filter \"Name='vertex-desktop.exe' or Name='Vertex.exe'\" | ForEach-Object { $_.ExecutablePath }"])
+  .toString().split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+if (running.some(p => resolve(p).toLowerCase() === EXE.toLowerCase())) {
+  console.error('This build of Vertex is already running: close it (tray → Quit) and run again.');
+  process.exit(2);
+}
+if (!OWN_BUILD && running.length) {
+  console.error('Vertex is running: close it (tray → Quit). This build shares its identity, so it would only hand over to it.');
   process.exit(2);
 }
 
@@ -69,18 +92,26 @@ async function until(fn, label, timeout = 8000) {
   throw new Error(`${label} (last: ${JSON.stringify(last)})`);
 }
 
-/* ── Win32: the widget's layer, read from Windows ── */
-const PS = `
+/* ── Win32: window layers and a real mouse drag ── */
+const WIN32 = `
 Add-Type -TypeDefinition @'
-using System; using System.Text; using System.Runtime.InteropServices;
-public static class VertexZ {
+using System; using System.Text; using System.Threading; using System.Runtime.InteropServices;
+public static class VertexWin {
   delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-  public static string Of(uint pid) {
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  public struct POINT { public int X, Y; }
+
+  public static string Layer(uint pid) {
     int i = 0, widget = -1, main = -1; bool top = false;
     EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true; var s = new StringBuilder(256); GetWindowText(h, s, 256);
       if (s.Length == 0) return true; uint p; GetWindowThreadProcessId(h, out p); var t = s.ToString();
@@ -89,10 +120,39 @@ public static class VertexZ {
       i++; return true; }, IntPtr.Zero);
     return "{\\"topmost\\":" + (top ? "true" : "false") + ",\\"widget\\":" + widget + ",\\"main\\":" + main + "}";
   }
+
+  static IntPtr MainWindow(uint pid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true; uint p; GetWindowThreadProcessId(h, out p);
+      var s = new StringBuilder(64); GetWindowText(h, s, 64);
+      if (p == pid && s.ToString() == "Vertex") { found = h; return false; } return true; }, IntPtr.Zero);
+    return found;
+  }
+
+  // Drags with the real mouse from one point of the app window's page to another (CSS pixels).
+  public static string Drag(uint pid, double x1, double y1, double x2, double y2, double scale) {
+    SetThreadDpiAwarenessContext(new IntPtr(-4));
+    var h = MainWindow(pid);
+    if (h == IntPtr.Zero) return "no app window";
+    SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x13); SetWindowPos(h, new IntPtr(-2), 0, 0, 0, 0, 0x13);
+    var o = new POINT(); ClientToScreen(h, ref o);
+    POINT back; GetCursorPos(out back);
+    int ax = o.X + (int)(x1 * scale), ay = o.Y + (int)(y1 * scale), bx = o.X + (int)(x2 * scale), by = o.Y + (int)(y2 * scale);
+    SetCursorPos(ax, ay); Thread.Sleep(150);
+    mouse_event(0x0002, 0, 0, 0, IntPtr.Zero); Thread.Sleep(120);
+    for (int i = 1; i <= 30; i++) { SetCursorPos(ax + (bx - ax) * i / 30, ay + (by - ay) * i / 30); mouse_event(0x0001, 0, 0, 0, IntPtr.Zero); Thread.Sleep(25); }
+    Thread.Sleep(300);
+    POINT at; GetCursorPos(out at);
+    bool steady = Math.Abs(at.X - bx) <= 2 && Math.Abs(at.Y - by) <= 2;
+    mouse_event(0x0004, 0, 0, 0, IntPtr.Zero); Thread.Sleep(200);
+    SetCursorPos(back.X, back.Y);
+    return steady ? "ok" : "the mouse was moved during the drag: run again without touching it";
+  }
 }
-'@
-[VertexZ]::Of([uint32]$args[0])`;
-const layer = pid => JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', `& {${PS}} ${pid}`]).toString().trim());
+'@`;
+const win32 = call => execFileSync('powershell', ['-NoProfile', '-Command', `& {${WIN32}\n${call}}`]).toString().trim();
+const layer = pid => JSON.parse(win32(`[VertexWin]::Layer(${pid})`));
+const drag = (pid, a, b, scale) => win32(`[VertexWin]::Drag(${pid}, ${a.x}, ${a.y}, ${b.x}, ${b.y}, ${scale})`);
 const LAYER_OK = {
   top: z => z.topmost,
   normal: z => !z.topmost,
@@ -100,37 +160,81 @@ const LAYER_OK = {
 };
 
 /* ── Run ── */
-const app = spawn(EXE, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: 'ignore' });
+const PROFILE = mkdtempSync(join(tmpdir(), 'vertex-smoke-'));
+const ENV = { ...process.env, WEBVIEW2_USER_DATA_FOLDER: PROFILE };
+const app = spawn(EXE, [], { env: { ...ENV, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: 'ignore' });
 const stop = () => { try { execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* gone */ } };
 
 try {
-  console.log('Vertex desktop smoke test');
+  console.log(`Vertex desktop smoke test (${OWN_BUILD ? TEST_IDENTITY : EXE})`);
   // The first start after a build is slow (Windows scans the new exe).
   const main = await connect(await page(u => /^http:\/\/tauri\.localhost\/(#.*)?$/.test(u), 90000));
   check(await until(() => main.evaluate('!!window.__TAURI__ && !!document.getElementById("widgetBtn")'), 'bridge'), 'app window has the desktop bridge');
+  check(readdirSync(PROFILE).length > 0, 'runs in a fresh WebView2 profile of its own');
 
   // Start-up is done when either the sign-in form or the board is showing, with no boot overlay.
   const ready = `!document.getElementById('bootOverlay').classList.contains('active')
     && (document.getElementById('authView').classList.contains('active') || document.getElementById('appView').classList.contains('active'))`;
   await until(() => main.evaluate(ready), 'the app did not finish starting', 20000);
-  const signedIn = await main.evaluate('!!AuthManager.getCurrentUser()');
-  if (!signedIn) {
+  if (await main.evaluate('Backend.active !== "local" && !!AuthManager.getCurrentUser()')) {
+    throw new Error('a cloud account is signed in: stopping without touching it');
+  }
+  if (!(await main.evaluate('!!AuthManager.getCurrentUser()'))) {
     await main.evaluate('document.getElementById("demoBtn").click()');
     await until(() => main.evaluate(`Backend.active === "local" && !!AuthManager.getCurrentUser() && ${ready}`), 'demo did not open', 20000);
   }
-  check(await main.evaluate('Backend.active === "local" || !!AuthManager.getCurrentUser()'), 'signed in (demo company on this device)');
+  check(await main.evaluate('Backend.active === "local" && !!AuthManager.getCurrentUser()'), 'signed in to the demo company on this device');
+
+  // Drag a card to another column with the real mouse (Tauri's file-drop handler used to swallow the drop).
+  const pick = await main.evaluate(`(async () => {
+    for (const p of ProjectManager.getVisible()) {
+      Router.go('board', p.id);
+      await new Promise(r => setTimeout(r, 400));
+      for (const card of document.querySelectorAll('.task-card[draggable="true"]')) {
+        const task = TaskManager.getById(card.dataset.taskId);
+        const target = [...document.querySelectorAll('.column')]
+          .find(c => c.dataset.status !== task.status && PermissionGuard.canMoveTask(task, c.dataset.status));
+        if (!target) continue;
+        card.scrollIntoView({ block: 'center' });
+        await new Promise(r => setTimeout(r, 200));
+        const a = card.getBoundingClientRect(), b = target.getBoundingClientRect();
+        return { id: task.id, from: task.status, to: target.dataset.status, scale: devicePixelRatio,
+          a: { x: a.left + a.width / 2, y: a.top + 24 }, b: { x: b.left + b.width / 2, y: b.top + Math.min(b.height / 2, 200) } };
+      }
+    }
+    return null;
+  })()`);
+  if (pick) {
+    const status = `TaskManager.getById(${JSON.stringify(pick.id)}).status`;
+    const dragged = drag(app.pid, pick.a, pick.b, pick.scale);
+    const moved = await until(async () => (await main.evaluate(status)) === pick.to, 'card not moved', 3000).then(() => true, () => false);
+    check(moved, `dragging a card from "${pick.from}" to "${pick.to}" moves it`, dragged === 'ok' ? `it is in "${await main.evaluate(status)}"` : dragged);
+    if ((await main.evaluate(status)) !== pick.from) await main.evaluate(`TaskManager.moveTask(${JSON.stringify(pick.id)}, ${JSON.stringify(pick.from)}).ok`);
+  } else {
+    check(false, 'a demo board has a card that can be dragged');
+  }
+
+  // A time block today, so the widget has something to tick (the demo company starts without one).
+  await main.evaluate(`(() => {
+    const today = Utils.dayStr();
+    if (PersonalPlanner.getPlan(today).blocks.length) return;
+    const task = TaskManager.getAll().find(t => t.status !== 'done');
+    if (task) PersonalPlanner.addTaskToDay(task.id, today, 9, { silent: true });
+  })()`);
 
   if (!(await main.evaluate('document.getElementById("widgetBtn").getAttribute("aria-pressed") === "true"'))) {
     await main.evaluate('document.getElementById("widgetBtn").click()');
   }
   const widget = await connect(await page(u => u.endsWith('/desktop/widget.html')));
-  await until(() => widget.evaluate('document.querySelectorAll(".w-tabs button").length === 3'), 'widget did not render');
+  // Ready once its script has shown the feed (the tabs are in the HTML before the script runs).
   const name = await main.evaluate('AuthManager.getCurrentUser().name');
-  const heading = await widget.evaluate('document.querySelector(".w-heading").innerText');
-  check(heading.includes(name), `widget shows ${name}'s day`, heading);
+  const heading = () => widget.evaluate('document.querySelector(".w-heading").innerText');
+  const shown = await until(async () => (await heading()).includes(name), 'widget did not show the day', 15000).then(() => true, () => false);
+  check(shown, `widget shows ${name}'s day`, await heading());
 
   // Tick a block in the widget: the plan in the app window follows, then the widget confirms.
-  const box = await widget.evaluate('(() => { const b = document.querySelector("input[data-block]"); return b && { id: b.dataset.block, date: b.dataset.date, done: b.checked }; })()');
+  const box = await until(() => widget.evaluate('(() => { const b = document.querySelector("input[data-block]"); return b && { id: b.dataset.block, date: b.dataset.date, done: b.checked }; })()'), 'no block', 5000).catch(() => null);
+  check(!!box, 'the widget lists today\'s time block');
   if (box) {
     const doneInApp = `PersonalPlanner.getPlan(${JSON.stringify(box.date)}).blocks.find(b => b.id === ${JSON.stringify(box.id)}).done`;
     const flip = `document.querySelector('input[data-block="${box.id}"]').click()`;
@@ -138,8 +242,6 @@ try {
     check(await until(async () => (await main.evaluate(`!!${doneInApp}`)) === !box.done, 'plan did not change').catch(() => false), 'ticking in the widget updates the day plan');
     await widget.evaluate(flip);
     check(await until(async () => (await main.evaluate(`!!${doneInApp}`)) === box.done, 'tick not undone').catch(() => false), 'unticking puts it back');
-  } else {
-    console.log('  – no time block today to tick (skipped)');
   }
 
   // Pin modes, read back from Windows.
@@ -158,9 +260,7 @@ try {
   await settled(startMode);
 
   // Opening Vertex again hands over to the running app and exits.
-  const env = { ...process.env };
-  delete env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
-  const second = spawn(EXE, [], { env, stdio: 'ignore' });
+  const second = spawn(EXE, [], { env: ENV, stdio: 'ignore' });
   const exited = await Promise.race([new Promise(r => second.on('exit', code => r(code === 0))), sleep(8000).then(() => false)]);
   if (!exited) try { execFileSync('taskkill', ['/PID', String(second.pid), '/F'], { stdio: 'ignore' }); } catch { /* gone */ }
   check(exited, 'a second launch exits and leaves one Vertex running');
@@ -172,6 +272,8 @@ try {
   check(false, 'smoke test ran to the end', e.message);
 } finally {
   stop();
+  await sleep(1500); // WebView2 lets go of the profile
+  try { rmSync(PROFILE, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* left in %TEMP% */ }
 }
 
 console.log(failures ? `\n${failures} failed` : '\nall passed');

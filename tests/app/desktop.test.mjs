@@ -4,7 +4,7 @@
  *   node tests/app/desktop.test.mjs
  * Rust unit tests: cd desktop/src-tauri && cargo test
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { newWorld, group, test, ok, eq, summary, signUp, as, id } from './harness.mjs';
@@ -234,6 +234,16 @@ await test('DESK-13 pin modes: one change at a time, in click order, settled syn
   eq([...js.matchAll(/invoke\('widget_set_mode'/g)].length, 1, 'widget_set_mode is called outside the queue');
   ok(/layerQueue = layerQueue\.then\(\(\) => invoke\('widget_set_mode'/.test(js), 'mode changes are not queued');
   eq([...js.matchAll(/applyMode\(mode\)/g)].length, 2, 'start-up and the mode button should both use the queue');
+});
+
+await test('DESK-14 drag and drop reaches the page: the app window turns off Tauri\'s file-drop handler', async () => {
+  // On Windows, Tauri replaces WebView2's drag and drop with its own file-drop handler unless
+  // dragDropEnabled is false: a dragged card then never gets a dragover or drop, so it can't
+  // be dropped on another column (or a task on the day planner).
+  const dropping = readdirSync(ROOT + 'js').filter(f => /addEventListener\('drop'/.test(read('js/' + f)));
+  ok(dropping.includes('board.js') && dropping.includes('planner.js'), `expected HTML5 drop handlers in board.js and planner.js, found ${dropping}`);
+  const conf = JSON.parse(read('desktop/src-tauri/tauri.conf.json'));
+  eq(conf.app.windows.find(w => w.label === 'main').dragDropEnabled, false, 'the app window must set "dragDropEnabled": false');
 });
 
 process.exit(summary() ? 1 : 0);
