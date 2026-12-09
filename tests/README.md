@@ -1,6 +1,6 @@
 # Vertex Kanban tests
 
-Four suites, all runnable from the project root.
+Five suites, all runnable from the project root.
 
 ## 1. Management use cases (`tests/app`)
 
@@ -131,7 +131,29 @@ mode as Windows sees it (on top, normal, on the desktop, with the right owner), 
 the widget staying visible on Win+D and going back behind the windows after, and a second launch
 handing over to the running app.
 
-## 4. Security rules (`tests/rules`)
+## 4. The board in a real browser (`tests/app/browser.test.mjs`)
+
+```bash
+node tests/app/browser.test.mjs
+```
+
+Serves the app with the production headers and opens it in a headless Chrome, Edge or Chromium
+(set `VERTEX_BROWSER` to pick one) with a fresh profile, in the on-device demo company. Pointer
+moves, clicks and real HTML5 drags go to that hidden window through DevTools: your mouse and
+keyboard are not used, and nothing appears on screen.
+
+| ID | Check |
+| :--- | :--- |
+| UI-1…2 | Pointing at a card lifts it and its column-mates recede (blur, dim); other columns stay as they are; also in Stacked |
+| UI-3 | A card dropped on another column moves, and the board leaves drag mode |
+| UI-4…6 | After a drop the spotlight comes back (Comfort and Stacked), and clicking a card opens its details again |
+| UI-7 | A drag let go nowhere moves nothing and leaves drag mode |
+
+A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
+so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in
+drag mode: no spotlight, and clicks on cards no longer opened their details.
+
+## 5. Security rules (`tests/rules`)
 
 Checks `firestore.rules` against the Firestore emulator (needs Java and the Firebase CLI).
 

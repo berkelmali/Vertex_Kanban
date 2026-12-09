@@ -420,6 +420,10 @@ const BoardRenderer = (() => {
       didDrag = true;
       card.classList.add('dragging');
       el.classList.add('is-dragging');
+      // A drop redraws the board, which takes this card out of the page before its
+      // dragend arrives; an event on a removed card never reaches the board, so listen
+      // on the card itself.
+      card.addEventListener('dragend', endDrag, { once: true });
       e.dataTransfer.setData('text/plain', draggingId);
       e.dataTransfer.setData('application/x-vertex-task', draggingId);
       e.dataTransfer.effectAllowed = 'move';
@@ -432,13 +436,13 @@ const BoardRenderer = (() => {
       });
     });
 
-    el.addEventListener('dragend', () => {
+    function endDrag() {
       draggingId = null;
       el.classList.remove('is-dragging');
       el.querySelectorAll('.dragging').forEach(c => c.classList.remove('dragging'));
       el.querySelectorAll('.column').forEach(c => c.classList.remove('drag-over', 'drop-ok', 'drop-denied'));
       setTimeout(() => { didDrag = false; }, 100);
-    });
+    }
 
     el.addEventListener('dragover', e => {
       const col = e.target.closest?.('.column');
