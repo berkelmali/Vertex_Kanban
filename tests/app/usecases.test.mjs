@@ -4,7 +4,9 @@
  * Each test name starts with its use-case id (see tests/README.md).
  */
 import { readFileSync, readdirSync } from 'node:fs';
-import { newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD, FakeElement, fakeDom } from './harness.mjs';
+import {
+  newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD, FakeElement, fakeDom, fakeImaging, imageFile, MAGIC
+} from './harness.mjs';
 
 const src = file => readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 
@@ -805,6 +807,54 @@ await test('UC-K4 the photo shows wherever the person\'s avatar is drawn; withou
   ok(src('js/account.js').includes("Utils.paintAvatar($('accAvatar')"), 'the account page avatar does not show the photo');
   ok(src('js/app.js').includes("Utils.paintAvatar($('userAvatar'), Utils.photoOf(user.userId))"), 'the sidebar avatar does not show the photo');
   ok(/async function init\(\) \{\s+Utils\.watchAvatars\(document\.body\);/.test(src('js/app.js')), 'avatars added by views are not painted');
+});
+
+await test('UC-K5 a chosen image is cropped to its centred square, drawn at 256 × 256 and re-encoded before saving', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const landscape = fakeImaging(w, { bitmap: { width: 1200, height: 800 } });
+  const file = imageFile(MAGIC.jpeg, 'image/jpeg');
+  const r = await w.ProfilePhoto.prepare(file);
+  ok(r.ok, r.msg);
+  ok(landscape.decoded.length === 1 && landscape.decoded[0] === file, 'the chosen file was not the one decoded');
+  eq(landscape.draws.map(d => [d.size, ...d.args]), [[256, 200, 0, 800, 800, 0, 0, 256, 256]], 'not the centred square at 256 px');
+  eq(landscape.encodes, [{ type: 'image/webp', quality: 0.85, size: 256 }]);
+  eq([r.size, r.photo.slice(0, 23), landscape.closed], [256, 'data:image/webp;base64,', 1]);
+
+  const portrait = fakeImaging(w, { bitmap: { width: 600, height: 1000 } });
+  ok((await w.ProfilePhoto.prepare(imageFile(MAGIC.png, 'image/png'))).ok, 'a PNG was refused');
+  eq(portrait.draws[0].args, [0, 200, 600, 600, 0, 0, 256, 256], 'portrait not cropped to its centre');
+
+  // Browsers that cannot write WebP get JPEG, with transparent parts on white.
+  const noWebp = fakeImaging(w, { webp: false });
+  const jpeg = await w.ProfilePhoto.prepare(imageFile(MAGIC.webp, 'image/webp'));
+  ok(jpeg.ok && jpeg.photo.startsWith('data:image/jpeg;base64,'), 'no JPEG fallback');
+  eq(noWebp.fills.map(f => [f.size, f.color]), [[256, '#ffffff']], 'transparency not flattened onto white');
+
+  ok((await w.AuthManager.updateProfile({ avatarPhoto: r.photo })).ok, 'the prepared photo could not be saved');
+  eq(w.Utils.photoOf(w.AuthManager.getProfile().id), r.photo);
+});
+
+await test('UC-K6 a photo that does not fit is compressed further; nothing over 64 KiB is produced', async () => {
+  const w = newWorld();
+  const MAX = w.Utils.AVATAR_PHOTO_MAX;
+  const tryAll = async length => {
+    const log = fakeImaging(w, { length });
+    const r = await w.ProfilePhoto.prepare(imageFile(MAGIC.png, 'image/png'));
+    return { r, steps: log.encodes.map(e => [e.size, e.quality]) };
+  };
+  // Too big at the first two qualities: the third one fits.
+  let { r, steps } = await tryAll((type, q, size) => (size === 256 && q > 0.7 ? MAX : 30000));
+  eq(steps, [[256, 0.85], [256, 0.72], [256, 0.6]]);
+  ok(r.ok && r.size === 256 && r.photo.length <= MAX, 'not compressed further');
+  // Too big at 256 px whatever the quality: a smaller size is used.
+  ({ r, steps } = await tryAll((type, q, size) => (size === 256 ? 90000 : 40000)));
+  eq(steps.length, 4);
+  ok(r.ok && r.size === 192 && r.photo.length <= MAX, 'not made smaller');
+  // Never fits: refused, nothing to save.
+  ({ r, steps } = await tryAll(() => MAX));
+  eq(steps.length, 9);
+  ok(!r.ok && /could not be made small enough/.test(r.msg) && !r.photo, 'an oversized photo was produced');
 });
 
 process.exit(summary() ? 1 : 0);

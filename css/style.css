@@ -858,6 +858,7 @@ body:not([data-view="board"]) .board-tools{display:none}
 .account-card .card-head{padding:0 0 10px}
 .profile-hero{display:flex;align-items:center;gap:16px;margin-bottom:18px}
 .avatar-xl{width:64px;height:64px;font-size:22px;box-shadow:0 6px 16px rgba(0,0,0,0.12)}
+.photo-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px}
 .profile-hero-text{display:flex;flex-direction:column;gap:3px;min-width:0}
 .profile-name{font-size:18px;font-weight:800}
 .vx-id{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700;font-size:13px;color:var(--accent-cyan);background:#eef7f5;border:1px solid #b9ddd6;border-radius:999px;padding:2px 10px}

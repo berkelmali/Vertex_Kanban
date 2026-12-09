@@ -59,7 +59,7 @@ export function newWorld({ extra = [] } = {}) {
   for (const file of extra) vm.runInContext(readFileSync(ROOT + file, 'utf8'), context, { filename: file });
   const world = vm.runInContext(`({
     Utils, DataStore, LocalAdapter, Backend, AuthManager, OrgManager, InviteManager, PermissionGuard,
-    ProjectManager, TaskManager, NotificationManager, PersonalPlanner, DemoSeeder, Router
+    ProjectManager, TaskManager, NotificationManager, PersonalPlanner, DemoSeeder, Router, ProfilePhoto
   })`, context);
   world.run = code => vm.runInContext(code, context);
   return world;
@@ -164,6 +164,58 @@ export class FakeElement {
   }
   querySelector(selector) { return this.descendants().find(e => e.matches(selector)) || null; }
   querySelectorAll(selector) { return this.descendants().filter(e => e.matches(selector)); }
+}
+
+/**
+ * Stands in for the browser's image decoding and canvas in world w (ProfilePhoto.prepare).
+ *   bitmap   size of the decoded image ({ width, height }), or an Error to throw when decoding
+ *   webp     whether canvas.toDataURL can write WebP (browsers without it return PNG)
+ *   length   (type, quality, canvasSize) → base64 length of each encoding
+ * Returns logs of decodes, drawImage calls (with the canvas size) and encodings.
+ */
+export function fakeImaging(w, { bitmap = { width: 1200, height: 800 }, webp = true, length = () => 4000 } = {}) {
+  const log = { decoded: [], draws: [], encodes: [], fills: [], closed: 0 };
+  w.run('window').createImageBitmap = async file => {
+    log.decoded.push(file);
+    if (bitmap instanceof Error) throw bitmap;
+    return { ...bitmap, close: () => { log.closed++; } };
+  };
+  w.run('document').createElement = tag => {
+    if (tag !== 'canvas') return new FakeElement(tag);
+    const canvas = {
+      width: 0, height: 0,
+      getContext: () => ({
+        set fillStyle(v) { canvas.fill = v; },
+        fillRect: (...args) => log.fills.push({ size: canvas.width, color: canvas.fill, args }),
+        drawImage: (source, ...args) => log.draws.push({ size: canvas.width, source, args })
+      }),
+      toDataURL(type, quality) {
+        const actual = type === 'image/webp' && !webp ? 'image/png' : type;
+        log.encodes.push({ type: actual, quality, size: canvas.width });
+        return `data:${actual};base64,${'A'.repeat(length(actual, quality, canvas.width))}`;
+      }
+    };
+    return canvas;
+  };
+  return log;
+}
+
+/** First bytes of real image files (and of things that are not images). */
+export const MAGIC = {
+  jpeg: [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01],
+  png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d],
+  webp: [0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50],
+  gif: [...Buffer.from('GIF89a'), 1, 0, 1, 0, 0, 0],
+  svg: [...Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>')],
+  html: [...Buffer.from('<!DOCTYPE html><script>alert(1)</script>')],
+  riffWave: [0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45]
+};
+
+/** A File with the given first bytes (padded to `size`) and declared MIME type. */
+export function imageFile(bytes, type, size = 2048) {
+  const data = new Uint8Array(Math.max(size, bytes.length));
+  data.set(bytes);
+  return new File([data], 'photo', { type });
 }
 
 /** Makes document.createElement in world w return FakeElements; returns the list of created ones. */

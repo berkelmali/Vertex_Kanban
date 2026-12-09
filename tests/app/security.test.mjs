@@ -6,7 +6,9 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD, FakeElement, fakeDom } from './harness.mjs';
+import {
+  newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD, FakeElement, fakeDom, fakeImaging, imageFile, MAGIC
+} from './harness.mjs';
 
 const root = file => readFileSync(fileURLToPath(new URL(`../../${file}`, import.meta.url)), 'utf8');
 const CODE_RE = /^(VX|PJ)-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
@@ -337,6 +339,41 @@ await test('SEC-19 a photo never becomes markup; forged ones are never shown', a
   eq(el.children.length, 1, 'painting again stacked a second image');
   img.dispatch('error');
   eq([el.children.length, el.classList.contains('has-photo')], [0, false], 'a broken image hides the initials');
+});
+
+await test('SEC-20 only real JPEG / PNG / WebP files are read: checked by type, size and first bytes before decoding', async () => {
+  const w = newWorld();
+  const P = w.ProfilePhoto;
+  eq(['jpeg', 'png', 'webp'].map(k => P.sniff(MAGIC[k])), ['image/jpeg', 'image/png', 'image/webp']);
+  ['gif', 'svg', 'html', 'riffWave'].forEach(k => eq(P.sniff(MAGIC[k]), null, `${k} looked like an image`));
+  eq(P.sniff([]), null);
+
+  const log = fakeImaging(w);
+  const refused = [
+    [imageFile(MAGIC.svg, 'image/svg+xml'), /^Choose a JPEG, PNG or WebP/],
+    [imageFile(MAGIC.gif, 'image/gif'), /^Choose a JPEG, PNG or WebP/],
+    [imageFile(MAGIC.html, 'text/html'), /^Choose a JPEG, PNG or WebP/],
+    [imageFile(MAGIC.png, ''), /^Choose a JPEG, PNG or WebP/],
+    [imageFile(MAGIC.svg, 'image/png'), /not a JPEG, PNG or WebP/],      // an SVG renamed to .png
+    [imageFile(MAGIC.html, 'image/jpeg'), /not a JPEG, PNG or WebP/],
+    [imageFile(MAGIC.riffWave, 'image/webp'), /not a JPEG, PNG or WebP/], // RIFF, but audio
+    [imageFile(MAGIC.jpeg, 'image/jpeg', P.MAX_FILE_BYTES + 1), /10 MB/],
+    [null, /^Choose an image/],
+    ['data:image/png;base64,QUJD', /^Choose an image/]
+  ];
+  for (const [file, msg] of refused) {
+    const r = await P.prepare(file);
+    ok(!r.ok && msg.test(r.msg), `wrongly accepted, or unclear message: ${r.msg}`);
+  }
+  eq([log.decoded.length, log.encodes.length], [0, 0], 'a refused file was decoded');
+  ok((await P.prepare(imageFile(MAGIC.jpeg, 'image/jpeg', P.MAX_FILE_BYTES))).ok, 'a 10 MB JPEG was refused');
+
+  fakeImaging(w, { bitmap: new Error('not an image after all') });
+  const broken = await P.prepare(imageFile(MAGIC.png, 'image/png'));
+  ok(!broken.ok && /could not be read/.test(broken.msg), 'an undecodable file was accepted');
+  const huge = fakeImaging(w, { bitmap: { width: 10000, height: 5000 } });
+  const bomb = await P.prepare(imageFile(MAGIC.png, 'image/png'));
+  ok(!bomb.ok && /too large/.test(bomb.msg) && huge.closed === 1, 'a 50-megapixel image was drawn');
 });
 
 process.exit(summary() ? 1 : 0);

@@ -62,6 +62,8 @@ node tests/app/usecases.test.mjs
 | UC-K2 | Saving name, Vertex ID or colour keeps the photo and does not send it again |
 | UC-K3 | Demo company: a demo person sets a photo and the others see it |
 | UC-K4 | The photo shows wherever that person's avatar is drawn (every view uses `Utils.avatar`, plus the sidebar and account avatars); without one, avatars are unchanged |
+| UC-K5 | A chosen image is cropped to its centred square, drawn at 256 × 256 and re-encoded (WebP, or JPEG on white) before saving |
+| UC-K6 | A photo that does not fit is compressed further (lower quality, then 192 / 128 px); nothing over 64 KiB is produced |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -85,6 +87,7 @@ node tests/app/security.test.mjs
 | SEC-13…15 | `vercel.json` and `firebase.json` send the same headers; the CSP allows exactly what the app loads; no inline scripts or handlers |
 | SEC-16…18 | Profile photos: only base64 JPEG / PNG / WebP `data:` URLs up to 64 KiB count; a photo is saved only on your own profile and only when valid; `cloud.js` and `firestore.rules` agree on the profile fields, the size limit and the format |
 | SEC-19 | A photo never becomes markup: avatars are only marked, the image is created in the DOM and gets the checked value as its `src`; forged values are never shown; a broken image falls back to the initials |
+| SEC-20 | Only real JPEG / PNG / WebP files are read: declared type, 10 MB limit and the file's first bytes are checked before decoding (a renamed SVG or HTML file is refused); oversized images are not drawn |
 
 To try the app with the production headers (CSP and friends) before deploying:
 
