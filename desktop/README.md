@@ -59,3 +59,5 @@ build, pass its path (`npm run smoke -- <path.exe>`) and close Vertex first.
 
 The app window runs at `http://tauri.localhost`. If the Firebase API key has HTTP-referrer restrictions,
 add `http://tauri.localhost/*` to the allowed referrers in Google Cloud Console → Credentials.
+With App Check (see the main README), add `tauri.localhost` to the reCAPTCHA key's domains and check that
+the app's requests show up as verified before enforcing App Check; otherwise enforcing locks the app out.

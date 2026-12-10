@@ -359,4 +359,38 @@ await test('UI-10 the button is only on today\'s page, and only while something 
   ok(!(await onPage(CLOSE_DAY)), 'the button shows with everything ticked');
 });
 
+/* ═════════ U4. App Check under the site's CSP ═════════ */
+group('U4. App Check');
+
+// Runs last: reCAPTCHA leaves its badge in the page's bottom-right corner, where toasts appear.
+// Needs the internet (Google's CDN and reCAPTCHA). Uses a made-up project and site key:
+// no real project and no real key are involved, and the token itself is refused, as expected.
+const SDK_BASE = `https://www.gstatic.com/firebasejs/${readFileSync(ROOT + 'js/cloud.js', 'utf8').match(/SDK_VERSION = '([^']+)'/)[1]}`;
+const online = await fetch(`${SDK_BASE}/firebase-app-check.js`, { method: 'HEAD', signal: AbortSignal.timeout(8000) }).then(r => r.ok, () => false);
+if (!online) {
+  console.log('  - UI-8 skipped: Google\'s CDN cannot be reached from here');
+} else {
+  await test('UI-8 App Check\'s SDK and reCAPTCHA load and run under the production CSP, with nothing blocked', async () => {
+    const result = JSON.parse(await evaluate(`(async () => {
+      window.cspBlocked = [];
+      document.addEventListener('securitypolicyviolation', e => window.cspBlocked.push(e.effectiveDirective + ' ' + e.blockedURI));
+      const { initializeApp } = await import('${SDK_BASE}/firebase-app.js');
+      const AC = await import('${SDK_BASE}/firebase-app-check.js');
+      const app = initializeApp({ apiKey: 'not-a-real-key', projectId: 'demo-csp-check', appId: '1:1:web:1' }, 'csp-check');
+      const check = AC.initializeAppCheck(app, { provider: new AC.ReCaptchaV3Provider('not-a-real-site-key'), isTokenAutoRefreshEnabled: false });
+      AC.getToken(check).catch(() => {}); // refused: the key is made up
+      const frame = () => [...document.querySelectorAll('iframe')].find(f => /^https:\\/\\/www\\.google\\.com\\/recaptcha\\//.test(f.src));
+      for (let i = 0; i < 100 && !(window.grecaptcha && frame()); i++) await new Promise(r => setTimeout(r, 100));
+      return JSON.stringify({ grecaptcha: !!window.grecaptcha, frame: !!frame() });
+    })()`));
+    ok(result.grecaptcha, 'the reCAPTCHA script did not run');
+    ok(result.frame, 'the reCAPTCHA frame did not open');
+    // reCAPTCHA v3 keeps watching the page and reports back to www.google.com/recaptcha/ from it
+    // (connect-src). Move the pointer as a person would, then give it time to do so.
+    for (let i = 0; i < 8; i++) await point({ x: 500 + i * 50, y: 300 + i * 30 });
+    await sleep(4000);
+    eq(await evaluate('window.cspBlocked'), [], 'the CSP blocked part of App Check or reCAPTCHA');
+  });
+}
+
 await finish(summary() ? 1 : 0);
