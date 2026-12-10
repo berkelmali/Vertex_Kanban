@@ -99,7 +99,7 @@ node tests/app/security.test.mjs
 | SEC-22 | Without a site key, with an unknown provider or on the emulator, App Check stays off (its SDK is not even loaded) and cloud mode starts as before |
 | SEC-23 | If App Check cannot load, cloud mode still starts and the console says why |
 | SEC-24 | Cloud settings carry the config's App Check entry, the emulator's none; `firebase-config.js` has the entry |
-| SEC-25 | The CSP allows reCAPTCHA only under `/recaptcha/` (script, frames) plus App Check's token endpoint; no whole Google host, no wildcards |
+| SEC-25 | The CSP allows reCAPTCHA only under `/recaptcha/` (script, frames, and the reports it sends from the page) plus App Check's token endpoint; no whole Google host, no wildcards |
 
 To try the app with the production headers (CSP and friends) before deploying:
 
@@ -160,7 +160,7 @@ keyboard are not used, and nothing appears on screen.
 | UI-3 | A card dropped on another column moves, and the board leaves drag mode |
 | UI-4…6 | After a drop the spotlight comes back (Comfort and Stacked), and clicking a card opens its details again |
 | UI-7 | A drag let go nowhere moves nothing and leaves drag mode |
-| UI-8 | App Check's SDK and reCAPTCHA load under the production CSP with nothing blocked (needs the internet, skipped offline; a made-up project and site key, no real one) |
+| UI-8 | App Check's SDK and reCAPTCHA load and run under the production CSP with nothing blocked, including the reports reCAPTCHA sends while the pointer moves (needs the internet, skipped offline; a made-up project and site key, no real one) |
 | UI-9 | 🌙 Close the day on the Today page moves the unticked blocks and the open focus to tomorrow; the toast's Undo brings them back |
 | UI-10 | The Close the day button is only on today's page, and only while something is unfinished |
 

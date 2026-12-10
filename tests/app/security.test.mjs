@@ -462,13 +462,14 @@ await test('SEC-24 settings: cloud mode gets the config\'s App Check entry, the 
   eq(w.Backend.firebaseSettings().appCheck, null, 'the emulator must not run App Check');
 });
 
-await test('SEC-25 CSP: reCAPTCHA only under /recaptcha/ (script and frames), and App Check\'s token endpoint; no broader Google hosts', async () => {
+await test('SEC-25 CSP: reCAPTCHA only under /recaptcha/ (script, frames and its reports), and App Check\'s token endpoint; no broader Google hosts', async () => {
   for (const [name, csp] of [['vercel.json', headerMap(vercel.headers[0].headers)['content-security-policy']],
     ['firebase.json', headerMap(firebase.hosting.headers[0].headers)['content-security-policy']]]) {
     const dir = Object.fromEntries(csp.split(';').map(s => s.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
     ok(dir['script-src'].includes('https://www.google.com/recaptcha/'), `${name}: reCAPTCHA script blocked`);
     ok(dir['frame-src'].includes('https://www.google.com/recaptcha/') && dir['frame-src'].includes('https://recaptcha.google.com/recaptcha/'), `${name}: reCAPTCHA frames blocked`);
     ok(dir['connect-src'].includes('https://content-firebaseappcheck.googleapis.com'), `${name}: App Check token exchange blocked`);
+    ok(dir['connect-src'].includes('https://www.google.com/recaptcha/'), `${name}: reCAPTCHA cannot report back from the page`);
     const all = Object.values(dir).flat();
     ok(!all.includes('https://www.google.com') && !all.includes('https://recaptcha.google.com'), `${name}: all of www.google.com is allowed, not just /recaptcha/`);
     ok(!all.some(s => s.includes('*')), `${name}: wildcard source`);
