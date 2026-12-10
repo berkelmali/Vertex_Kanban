@@ -298,9 +298,71 @@ await test('UI-7 a drag that is let go nowhere moves nothing and leaves drag mod
   ok(lifted((await looks()).Alpha), 'no spotlight after a cancelled drag');
 });
 
-/* ═════════ U3. App Check under the site's CSP ═════════ */
-group('U3. App Check');
+/* ═════════ U3. Today: close the day ═════════ */
+group('U3. Today: close the day');
 
+/** Today holds two open blocks, one ticked block and one open Top 3 focus; tomorrow is empty. Opens Today. */
+async function freshDay() {
+  await closeDetails();
+  const days = await evaluate(`(() => {
+    const me = AuthManager.getCurrentUser().userId;
+    const today = Utils.dayStr();
+    const tomorrow = Utils.addDays(today, 1);
+    const plan = (date, top, blocks) => DataStore.put('plans', { id: me + '_' + date, userId: me, date, top, blocks, todos: [], notes: '' });
+    plan(today, [{ text: 'Ship the release', taskId: null, done: false }, null, null], [
+      { id: 'ui-b1', hour: 9, title: 'Write report', taskId: null, done: false },
+      { id: 'ui-b2', hour: 10, title: 'Standup', taskId: null, done: true },
+      { id: 'ui-b3', hour: 14, title: 'Call bank', taskId: null, done: false }]);
+    plan(tomorrow, [null, null, null], []);
+    document.getElementById('toastContainer').innerHTML = '';
+    Router.go('today', today);
+    return { today, tomorrow };
+  })()`);
+  await until(`document.querySelectorAll('#viewToday .plan-block').length === 3`, 'today\'s plan on the page');
+  return days;
+}
+const CLOSE_DAY = '#viewToday [data-plan-action="close-day"]';
+const blockIds = date => evaluate(`PersonalPlanner.getPlan(${JSON.stringify(date)}).blocks.map(b => b.id).sort().join(',')`);
+const firstFocus = date => evaluate(`PersonalPlanner.getPlan(${JSON.stringify(date)}).top[0]?.text || null`);
+const onPage = selector => evaluate(`!!document.querySelector(${JSON.stringify(selector)})`);
+
+await test('UI-9 Close the day moves the unticked blocks and the open focus to tomorrow; the toast\'s Undo brings them back', async () => {
+  const { today, tomorrow } = await freshDay();
+  await click(await centre(CLOSE_DAY));
+  await until(`document.querySelectorAll('#viewToday .plan-block').length === 1`, 'the page to show only the ticked block');
+  eq(await blockIds(today), 'ui-b2', 'the ticked block should stay today');
+  eq(await blockIds(tomorrow), 'ui-b1,ui-b3', 'the open blocks did not reach tomorrow');
+  eq([await firstFocus(today), await firstFocus(tomorrow)], [null, 'Ship the release'], 'the open focus did not move');
+  ok(!(await onPage(CLOSE_DAY)), 'the button is still there with nothing left to move');
+  ok(/tomorrow/.test(await evaluate(`document.getElementById('toastContainer').textContent`)), 'no toast says what moved');
+
+  await click(await centre('#toastContainer .toast-action'));
+  await until(`document.querySelectorAll('#viewToday .plan-block').length === 3`, 'Undo to show the blocks today again');
+  eq(await blockIds(today), 'ui-b1,ui-b2,ui-b3', 'Undo did not bring the blocks back');
+  eq(await blockIds(tomorrow), '', 'Undo left blocks tomorrow');
+  eq([await firstFocus(today), await firstFocus(tomorrow)], ['Ship the release', null], 'Undo did not bring the focus back');
+  ok(await onPage(CLOSE_DAY), 'the button did not come back with the unfinished work');
+});
+
+await test('UI-10 the button is only on today\'s page, and only while something is unfinished', async () => {
+  const { today, tomorrow } = await freshDay();
+  ok(await onPage(CLOSE_DAY), 'no button on today with unfinished work');
+  await evaluate(`Router.go('today', ${JSON.stringify(tomorrow)})`);
+  await until(`!document.querySelector('#viewToday h2').textContent.startsWith('Today')`, 'tomorrow\'s page');
+  ok(!(await onPage(CLOSE_DAY)), 'the button shows on another day');
+  await evaluate(`(() => {
+    const plan = PersonalPlanner.getPlan(${JSON.stringify(today)});
+    DataStore.put('plans', { ...plan, top: [null, null, null], blocks: plan.blocks.map(b => ({ ...b, done: true })) });
+    Router.go('today', ${JSON.stringify(today)});
+  })()`);
+  await until(`document.querySelector('#viewToday h2').textContent.startsWith('Today') && document.querySelectorAll('#viewToday .plan-block.done').length === 3`, 'today with every block ticked');
+  ok(!(await onPage(CLOSE_DAY)), 'the button shows with everything ticked');
+});
+
+/* ═════════ U4. App Check under the site's CSP ═════════ */
+group('U4. App Check');
+
+// Runs last: reCAPTCHA leaves its badge in the page's bottom-right corner, where toasts appear.
 // Needs the internet (Google's CDN and reCAPTCHA). Uses a made-up project and site key:
 // no real project and no real key are involved, and the token itself is refused, as expected.
 const SDK_BASE = `https://www.gstatic.com/firebasejs/${readFileSync(ROOT + 'js/cloud.js', 'utf8').match(/SDK_VERSION = '([^']+)'/)[1]}`;

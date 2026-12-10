@@ -857,4 +857,125 @@ await test('UC-K6 a photo that does not fit is compressed further; nothing over 
   ok(!r.ok && /could not be made small enough/.test(r.msg) && !r.photo, 'an oversized photo was produced');
 });
 
+/* ═════════ L. Close the day ═════════ */
+group('L. Close the day: unfinished work moves to tomorrow');
+
+const slot = (text, done = false) => ({ text, taskId: null, done });
+const block = (id, hour, title, taskId = null, done = false) => ({ id, hour, title, taskId, done });
+
+await test('UC-L1 unticked time blocks and Top 3 move to tomorrow at the same hours; ticked ones, to-dos and notes stay', async () => {
+  const { P, toasts, a, b, today, tomorrow, putPlan } = await planner();
+  putPlan(today, {
+    top: [slot('Ship the release'), slot('Inbox zero', true), null],
+    blocks: [block('b1', 9, 'Write report', a.id), block('b2', 10, 'Standup', null, true), block('b3', 14, 'Call bank', b.id)],
+    todos: [{ id: 't1', text: 'water plants', done: false }],
+    notes: 'today notes'
+  });
+  const r = P.rollOver(today);
+  ok(r.ok, r.msg);
+  const t = P.getPlan(today);
+  const n = P.getPlan(tomorrow);
+  eq(t.blocks.map(x => x.id), ['b2'], 'only the ticked block should stay today');
+  eq(n.blocks.map(x => [x.id, x.hour, x.done]).sort(), [['b1', 9, false], ['b3', 14, false]], 'blocks did not arrive at their hours');
+  eq(t.top.map(s => s && s.text), [null, 'Inbox zero', null], 'Top 3 today');
+  eq(n.top.map(s => s && s.text), ['Ship the release', null, null], 'Top 3 tomorrow');
+  eq([t.todos.length, t.notes, n.todos.length, n.notes], [1, 'today notes', 0, ''], 'to-dos or notes moved');
+  eq([r.moved.blocks, r.moved.top, r.kept], [2, 1, 0]);
+  eq(toasts.length, 1, 'no Undo toast');
+  ok(toasts[0].undo === r.undo && /tomorrow/.test(toasts[0].msg), `toast: ${toasts[0].msg}`);
+});
+
+await test('UC-L2 a taken hour moves the block to the next free one; nothing is planned twice; a full Top 3 keeps the focus today', async () => {
+  const { P, a, b, today, tomorrow, putPlan } = await planner();
+  putPlan(tomorrow, {
+    top: [slot('A'), slot('B'), slot('C')],
+    blocks: [block('n1', 9, 'Dentist'), block('n2', 15, 'Call bank', b.id)]
+  });
+  putPlan(today, {
+    top: [slot('Ship'), null, null],
+    blocks: [block('b1', 9, 'Write report', a.id), block('b3', 14, 'Call bank', b.id)]
+  });
+  const r = P.rollOver(today);
+  ok(r.ok, r.msg);
+  const t = P.getPlan(today);
+  const n = P.getPlan(tomorrow);
+  const moved = n.blocks.find(x => x.id === 'b1');
+  ok(moved && moved.hour === 10, `09:00 is taken tomorrow, so 10:00 was expected, got ${moved && moved.hour}`);
+  eq(n.blocks.filter(x => x.taskId === b.id).length, 1, '"Call bank" is planned twice tomorrow');
+  eq(t.blocks.map(x => x.id), ['b3'], 'a task already planned tomorrow should stay today');
+  eq(t.top[0] && t.top[0].text, 'Ship', 'tomorrow\'s Top 3 is full, so the focus should stay today');
+  eq(n.top.map(s => s.text), ['A', 'B', 'C'], 'tomorrow\'s Top 3 changed');
+  eq([r.moved.blocks, r.moved.top, r.kept], [1, 0, 2]);
+  ok(/2 .*stay/i.test(r.msg), `the message should say what stays: ${r.msg}`);
+});
+
+await test('UC-L3 Undo puts everything back where it was, keeps other changes, and runs once', async () => {
+  const { P, a, today, tomorrow, putPlan } = await planner();
+  putPlan(tomorrow, { blocks: [block('n1', 11, 'Dentist')] });
+  putPlan(today, { top: [slot('Ship'), null, null], blocks: [block('b1', 9, 'Write report', a.id)] });
+  const r = P.rollOver(today);
+  putPlan(tomorrow, { notes: 'keep me' });
+  const u = r.undo();
+  ok(u.ok, u.msg);
+  const t = P.getPlan(today);
+  const n = P.getPlan(tomorrow);
+  eq(t.blocks.map(x => [x.id, x.hour, x.done]), [['b1', 9, false]], 'today\'s block did not come back');
+  eq(t.top.map(s => s && s.text), ['Ship', null, null], 'today\'s focus did not come back');
+  eq(n.blocks.map(x => x.id), ['n1'], 'tomorrow lost its own block or kept the moved one');
+  eq([n.top.filter(Boolean).length, n.notes], [0, 'keep me'], 'tomorrow\'s other changes were lost');
+  ok(!r.undo().ok, 'undo ran twice');
+});
+
+await test('UC-L4 Undo brings back only what is still in tomorrow\'s plan, and says so when nothing is', async () => {
+  const { P, a, b, today, tomorrow, putPlan } = await planner();
+  putPlan(today, { blocks: [block('b1', 9, 'Write report', a.id), block('b3', 14, 'Call bank', b.id)] });
+  const r = P.rollOver(today);
+  putPlan(tomorrow, { blocks: P.getPlan(tomorrow).blocks.filter(x => x.id !== 'b3') }); // removed by hand tomorrow
+  ok(r.undo().ok, 'undo failed');
+  eq(P.getPlan(today).blocks.map(x => x.id), ['b1'], 'a block deleted tomorrow came back');
+
+  const again = await planner();
+  again.putPlan(again.today, { blocks: [block('b1', 9, 'Write report', again.a.id)] });
+  const r2 = again.P.rollOver(again.today);
+  again.putPlan(again.tomorrow, { blocks: [] });
+  const u = r2.undo();
+  ok(!u.ok && /changed/.test(u.msg), `a stale undo should say the plan changed: ${JSON.stringify(u)}`);
+});
+
+await test('UC-L5 Undo never drops a focus: if today\'s Top 3 has filled up meanwhile, it stays tomorrow', async () => {
+  const { P, a, today, tomorrow, putPlan } = await planner();
+  putPlan(today, { top: [slot('Ship'), null, null], blocks: [block('b1', 9, 'Write report', a.id)] });
+  const r = P.rollOver(today);
+  putPlan(today, { top: [slot('X'), slot('Y'), slot('Z')] });
+  ok(r.undo().ok, 'undo failed');
+  eq(P.getPlan(today).top.map(s => s.text), ['X', 'Y', 'Z'], 'today\'s new Top 3 changed');
+  eq(P.getPlan(tomorrow).top.map(s => s && s.text), ['Ship', null, null], 'the focus was lost');
+  eq(P.getPlan(today).blocks.map(x => x.id), ['b1'], 'the block did not come back');
+});
+
+await test('UC-L6 with nothing unfinished it says so: no toast, no plan for tomorrow is created', async () => {
+  const { w, P, toasts, today, tomorrow, putPlan } = await planner();
+  putPlan(today, { top: [slot('Done already', true), null, null], blocks: [block('b2', 10, 'Standup', null, true)] });
+  const r = P.rollOver(today);
+  ok(!r.ok && /nothing/i.test(r.msg), JSON.stringify(r));
+  eq(toasts.length, 0, 'a toast was shown');
+  const me = w.AuthManager.getCurrentUser().userId;
+  ok(!w.DataStore.get('plans', `${me}_${tomorrow}`), 'an empty plan was saved for tomorrow');
+});
+
+await test('UC-L7 closing the day changes only your own plan', async () => {
+  const { w, P, today, tomorrow } = await planner();
+  await signUp(w, 'Omar Other', 'omar@t.io');
+  const omar = w.AuthManager.getCurrentUser().userId;
+  w.DataStore.put('plans', { id: `${omar}_${today}`, userId: omar, date: today, top: [slot('Omar focus'), null, null],
+    blocks: [block('o1', 9, 'Omar block')], todos: [], notes: '' });
+  await as(w, 'pia@t.io');
+  const pia = w.AuthManager.getCurrentUser().userId;
+  w.DataStore.put('plans', { ...P.getPlan(today), blocks: [block('b1', 9, 'Pia block')] });
+  ok(P.rollOver(today).ok, 'Pia could not close her day');
+  eq(w.DataStore.get('plans', `${omar}_${today}`).blocks.map(x => x.id), ['o1'], 'Omar\'s day changed');
+  ok(!w.DataStore.get('plans', `${omar}_${tomorrow}`), 'a plan was written for Omar');
+  eq(w.DataStore.get('plans', `${pia}_${tomorrow}`).blocks.map(x => x.id), ['b1']);
+});
+
 process.exit(summary() ? 1 : 0);

@@ -64,6 +64,13 @@ node tests/app/usecases.test.mjs
 | UC-K4 | The photo shows wherever that person's avatar is drawn (every view uses `Utils.avatar`, plus the sidebar and account avatars); without one, avatars are unchanged |
 | UC-K5 | A chosen image is cropped to its centred square, drawn at 256 × 256 and re-encoded (WebP, or JPEG on white) before saving |
 | UC-K6 | A photo that does not fit is compressed further (lower quality, then 192 / 128 px); nothing over 64 KiB is produced |
+| UC-L1 | 🌙 Close the day: unticked time blocks and Top 3 move to tomorrow at the same hours; ticked ones, to-dos and notes stay |
+| UC-L2 | A taken hour moves the block to the next free one; a task already planned tomorrow, or a focus when tomorrow's Top 3 is full, stays today |
+| UC-L3 | Undo puts everything back where it was, keeps other changes to tomorrow, and runs once |
+| UC-L4 | Undo brings back only what is still in tomorrow's plan, and says so when nothing is |
+| UC-L5 | Undo never drops a focus: if today's Top 3 has filled up meanwhile, it stays tomorrow |
+| UC-L6 | With nothing unfinished it says so: no toast, and no plan is created for tomorrow |
+| UC-L7 | Closing the day changes only your own plan |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -136,7 +143,7 @@ mode as Windows sees it (on top, normal, on the desktop, with the right owner), 
 the widget staying visible on Win+D and going back behind the windows after, and a second launch
 handing over to the running app.
 
-## 4. The board in a real browser (`tests/app/browser.test.mjs`)
+## 4. The app in a real browser (`tests/app/browser.test.mjs`)
 
 ```bash
 node tests/app/browser.test.mjs
@@ -154,6 +161,8 @@ keyboard are not used, and nothing appears on screen.
 | UI-4…6 | After a drop the spotlight comes back (Comfort and Stacked), and clicking a card opens its details again |
 | UI-7 | A drag let go nowhere moves nothing and leaves drag mode |
 | UI-8 | App Check's SDK and reCAPTCHA load under the production CSP with nothing blocked (needs the internet, skipped offline; a made-up project and site key, no real one) |
+| UI-9 | 🌙 Close the day on the Today page moves the unticked blocks and the open focus to tomorrow; the toast's Undo brings them back |
+| UI-10 | The Close the day button is only on today's page, and only while something is unfinished |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in

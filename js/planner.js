@@ -166,6 +166,89 @@ const PersonalPlanner = (() => {
     return { ok: true, removed, undo };
   }
 
+  /* ── Close the day ── */
+  const filledSlot = s => !!(s && (s.text || s.taskId));
+  const sameSlot = (a, b) => filledSlot(a) && filledSlot(b) && (a.taskId || null) === (b.taskId || null) && (a.text || '') === (b.text || '');
+  const dayLabel = date => (date === Utils.addDays(Utils.dayStr(), 1) ? 'tomorrow' : whenLabel(date));
+
+  /** hour itself if it is free in plan, else the next free hour after it, else any free hour, else hour. */
+  function freeHourFrom(plan, hour) {
+    const taken = new Set(plan.blocks.map(b => b.hour));
+    for (let h = Math.max(hour, FIRST_HOUR); h <= LAST_HOUR; h++) if (!taken.has(h)) return h;
+    for (let h = FIRST_HOUR; h < hour; h++) if (!taken.has(h)) return h;
+    return hour;
+  }
+
+  /**
+   * "Close the day": unticked time blocks and Top 3 slots move to the next day, with one Undo.
+   * A block keeps its hour when that hour is free, else takes the next free one. A task that is
+   * already planned for the next day, or a focus when the next day's Top 3 is full, stays where it
+   * is. Only the signed-in person's own plan changes; to-dos and notes never move.
+   */
+  function rollOver(date = Utils.dayStr(), { silent = false } = {}) {
+    if (!me()) return { ok: false, msg: 'Sign in first' };
+    const next = Utils.addDays(date, 1);
+    const from = getPlan(date);
+    const to = getPlan(next);
+    const movedBlocks = [];
+    const movedTop = [];
+    let kept = 0;
+
+    from.blocks.filter(b => !b.done).forEach(b => {
+      if (b.taskId && to.blocks.some(x => x.taskId === b.taskId)) { kept++; return; }
+      to.blocks.push({ ...b, hour: freeHourFrom(to, b.hour) });
+      movedBlocks.push(b);
+    });
+    from.top.forEach((s, index) => {
+      if (!filledSlot(s) || s.done) return;
+      const free = to.top.findIndex(t => !filledSlot(t));
+      if (to.top.some(t => sameSlot(t, s)) || free < 0) { kept++; return; }
+      to.top[free] = { ...s };
+      from.top[index] = null;
+      movedTop.push({ from: index, to: free, slot: s });
+    });
+    if (!movedBlocks.length && !movedTop.length) {
+      return { ok: false, msg: kept ? `Nothing could move: it is already planned for ${dayLabel(next)}, or that day's Top 3 is full` : 'Nothing unfinished to move' };
+    }
+    const movedIds = new Set(movedBlocks.map(b => b.id));
+    from.blocks = from.blocks.filter(b => !movedIds.has(b.id));
+    savePlan(from);
+    savePlan(to);
+
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const parts = [movedBlocks.length && plural(movedBlocks.length, 'time block'), movedTop.length && `${movedTop.length} Top 3 focus${movedTop.length === 1 ? '' : 'es'}`].filter(Boolean);
+    const msg = `Moved ${parts.join(' and ')} to ${dayLabel(next)}`
+      + (kept ? ` · ${kept} stay${kept === 1 ? 's' : ''} here (already planned for ${dayLabel(next)}, or its Top 3 is full)` : '');
+
+    // Undo takes back only what is still in the next day's plan, and a focus only if there is room for it.
+    const undo = undoOnce(() => {
+      let room = getPlan(date).top.filter(t => !filledSlot(t)).length;
+      const back = { blocks: [], top: [] };
+      editPlan(next, p => {
+        movedBlocks.forEach(b => {
+          const i = p.blocks.findIndex(x => x.id === b.id);
+          if (i >= 0) { p.blocks.splice(i, 1); back.blocks.push(b); }
+        });
+        movedTop.forEach(m => {
+          if (room > 0 && sameSlot(p.top[m.to], m.slot)) { p.top[m.to] = null; back.top.push(m); room--; }
+        });
+        if (!back.blocks.length && !back.top.length) return false;
+      });
+      if (!back.blocks.length && !back.top.length) return false;
+      editPlan(date, p => {
+        back.blocks.forEach(b => { if (!p.blocks.some(x => x.id === b.id)) p.blocks.push(b); });
+        back.top.forEach(m => {
+          const i = filledSlot(p.top[m.from]) ? p.top.findIndex(t => !filledSlot(t)) : m.from;
+          if (i >= 0) p.top[i] = m.slot;
+        });
+      });
+      return true;
+    }, `Your unfinished work is back on ${whenLabel(date)}`);
+
+    if (!silent) NotificationManager.showUndo('planned', msg, undo);
+    return { ok: true, moved: { blocks: movedBlocks.length, top: movedTop.length }, kept, msg, undo };
+  }
+
   /** Personal tasks you own; shared-board and active-company tasks assigned to you. */
   function isMine(t, u, orgId) {
     if (t.scope === 'personal') return t.createdBy === u;
@@ -228,6 +311,7 @@ const PersonalPlanner = (() => {
     const isToday = currentDate === today;
     const nowHour = new Date().getHours();
     const doneBlocks = plan.blocks.filter(b => b.done).length;
+    const unfinished = plan.blocks.length - doneBlocks + plan.top.filter(s => filledSlot(s) && !s.done).length;
 
     const focusHtml = plan.top.map((slot, i) => {
       const task = slot && slot.taskId ? TaskManager.getById(slot.taskId) : null;
@@ -297,6 +381,7 @@ const PersonalPlanner = (() => {
             <div class="muted small">${plan.blocks.length} time block${plan.blocks.length === 1 ? '' : 's'} planned · ${doneBlocks} done</div>
           </div>
           <div class="planner-nav">
+            ${isToday && unfinished ? `<button class="btn btn-ghost btn-sm" data-plan-action="close-day" title="Move unticked time blocks and Top 3 to tomorrow, at the same hours where they are free">🌙 Close the day</button>` : ''}
             <button class="btn btn-ghost btn-sm" data-plan-nav="${Utils.addDays(currentDate, -1)}" aria-label="Previous day">‹</button>
             <button class="btn btn-ghost btn-sm" data-plan-nav="${today}" ${isToday ? 'disabled' : ''}>Today</button>
             <button class="btn btn-ghost btn-sm" data-plan-nav="${Utils.addDays(currentDate, 1)}" aria-label="Next day">›</button>
@@ -400,6 +485,7 @@ const PersonalPlanner = (() => {
       if (action === 'quick-plan') { addTaskToDay(btn.dataset.taskId, currentDate); rerenderToday(); return; }
       if (action === 'unplan') { removeTaskFromPlan(btn.dataset.taskId, { date: currentDate, includeTop3: false }); rerenderToday(); return; }
       if (action === 'remove-block') { removeBlock(btn.dataset.id); return; }
+      if (action === 'close-day') { const r = rollOver(currentDate); if (!r.ok) NotificationManager.showToast('info', r.msg); rerenderToday(); return; }
       if (action === 'remove-todo') { e.preventDefault(); mutate(p => { p.todos = p.todos.filter(t => t.id !== btn.dataset.id); }); return; }
       if (action === 'clear-focus') { mutate(p => { p.top[Number(btn.dataset.index)] = null; }); return; }
       if (action === 'add-block') { openInlineAdd(btn); }
@@ -602,5 +688,5 @@ const PersonalPlanner = (() => {
     });
   }
 
-  return { getPlan, addTaskToDay, removeTaskFromPlan, setBlockDone, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
+  return { getPlan, addTaskToDay, removeTaskFromPlan, rollOver, setBlockDone, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
 })();
