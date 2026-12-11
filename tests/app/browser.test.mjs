@@ -359,6 +359,31 @@ await test('UI-10 the button is only on today\'s page, and only while something 
   ok(!(await onPage(CLOSE_DAY)), 'the button shows with everything ticked');
 });
 
+/* ═════════ U5. Quiet hours ═════════ */
+group('U5. Quiet hours');
+/** Brings a control into the middle of the window, as scrolling would, before pointer input. */
+const scrollTo = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center' })`).then(settle);
+
+await test('UI-11 focus for an hour, set on the account page, holds back others\' notifications; ending it shows them again', async () => {
+  await closeDetails();
+  await evaluate(`(() => { document.getElementById('toastContainer').innerHTML = ''; Router.go('account'); })()`);
+  await until(`!!document.querySelector('#viewAccount [data-acc="focus-hour"]')`, 'the Quiet hours card');
+  await scrollTo('#viewAccount [data-acc="focus-hour"]');
+  await click(await centre('#viewAccount [data-acc="focus-hour"]'));
+  await until(`QuietHours.isQuiet()`, 'focus to start');
+  await until(`!!document.querySelector('#viewAccount [data-acc="focus-end"]')`, 'the End focus button');
+  await evaluate(`(() => { document.getElementById('toastContainer').innerHTML = ''; NotificationManager.showToast('comment', 'Held while focusing'); })()`);
+  eq(await evaluate(`document.querySelectorAll('#toastContainer .toast').length`), 0, 'a notification from someone else was shown during focus');
+  eq(await evaluate(`QuietHours.get().focusUntil !== null`), true, 'the focus was not saved');
+
+  await scrollTo('#viewAccount [data-acc="focus-end"]');
+  await click(await centre('#viewAccount [data-acc="focus-end"]'));
+  await until(`!QuietHours.isQuiet()`, 'focus to end');
+  await evaluate(`NotificationManager.showToast('comment', 'Shown after focus')`);
+  await until(`document.querySelectorAll('#toastContainer .toast').length === 1`, 'the notification to show');
+  ok(/Shown after focus/.test(await evaluate(`document.getElementById('toastContainer').textContent`)), 'the wrong notification was shown');
+});
+
 /* ═════════ U4. App Check under the site's CSP ═════════ */
 group('U4. App Check');
 

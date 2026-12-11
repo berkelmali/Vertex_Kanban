@@ -58,7 +58,7 @@ const LocalAdapter = (() => {
 })();
 
 const DataStore = (() => {
-  const COLLECTIONS = ['users', 'orgs', 'members', 'invites', 'projects', 'tasks', 'comments', 'plans', 'notifications'];
+  const COLLECTIONS = ['users', 'orgs', 'members', 'invites', 'projects', 'tasks', 'comments', 'plans', 'notifications', 'prefs'];
   const cache = {};
   const listeners = new Set();
   let adapter = null;

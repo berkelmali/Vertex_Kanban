@@ -978,4 +978,98 @@ await test('UC-L7 closing the day changes only your own plan', async () => {
   eq(w.DataStore.get('plans', `${pia}_${tomorrow}`).blocks.map(x => x.id), ['b1']);
 });
 
+/* ═════════ M. Quiet hours ═════════ */
+group('M. Quiet hours: your working window and focus');
+
+/** Pia, signed in, with a recorder for every toast that is shown. */
+async function quietPerson() {
+  const w = newWorld();
+  await signUp(w, 'Pia Planner', 'pia@t.io');
+  const heard = [];
+  w.NotificationManager.onToast(t => heard.push(t));
+  return { w, Q: w.QuietHours, heard, me: w.AuthManager.getCurrentUser().userId };
+}
+const at = iso => new Date(iso);
+const later = (ms) => new Date(Date.now() + ms).toISOString();
+
+await test('UC-M1 outside your working hours is quiet, inside is not, and the time zone is yours', async () => {
+  const { Q } = await quietPerson();
+  // 09:00–18:00 in Istanbul (UTC+3): 06:30 UTC is 09:30 there, 16:00 UTC is 19:00 there.
+  const prefs = { workStart: '09:00', workEnd: '18:00', timeZone: 'Europe/Istanbul', quietOutsideHours: true, focusUntil: null };
+  eq(Q.isQuietFor(prefs, at('2026-12-10T06:30:00Z')), false, 'inside the window was quiet');
+  eq(Q.isQuietFor(prefs, at('2026-12-10T16:00:00Z')), true, 'after 19:00 was not quiet');
+  // The same instant in New York (UTC-5) is 01:30, outside the window.
+  eq(Q.isQuietFor({ ...prefs, timeZone: 'America/New_York' }, at('2026-12-10T06:30:00Z')), true, 'the time zone was ignored');
+  // Quiet hours off: never quiet, whatever the time.
+  eq(Q.isQuietFor({ ...prefs, quietOutsideHours: false }, at('2026-12-10T16:00:00Z')), false, 'quiet while the setting is off');
+});
+
+await test('UC-M2 a window that runs over midnight is quiet outside its hours, e.g. a night shift 22:00–07:00', async () => {
+  const { Q } = await quietPerson();
+  const night = { workStart: '22:00', workEnd: '07:00', timeZone: 'Europe/Istanbul', quietOutsideHours: true, focusUntil: null };
+  eq(Q.isQuietFor(night, at('2026-12-10T22:30:00Z')), false, '01:30 local is inside the night shift');
+  eq(Q.isQuietFor(night, at('2026-12-10T12:00:00Z')), true, '15:00 local is outside the night shift');
+});
+
+await test('UC-M3 focus silences notifications even inside your window, and ends by itself', async () => {
+  const { Q, w } = await quietPerson();
+  const prefs = { workStart: '00:00', workEnd: '23:59', timeZone: 'Europe/Istanbul', quietOutsideHours: false, focusUntil: later(3600000) };
+  ok(Q.isQuietFor(prefs), 'focus did not make it quiet');
+  ok(!Q.isQuietFor({ ...prefs, focusUntil: later(-60000) }), 'an expired focus is still quiet');
+  Q.save({ focusUntil: later(3600000) });
+  ok(Q.isQuiet(), 'saved focus is not in effect');
+  Q.save({ focusUntil: null });
+  ok(!Q.isQuiet(), 'ending focus did not end the quiet');
+});
+
+await test('UC-M4 while quiet, incoming notifications are not shown; your own confirmations still are', async () => {
+  const { Q, w, heard } = await quietPerson();
+  Q.save({ focusUntil: later(3600000) });
+  w.NotificationManager.showToast('comment', 'Can commented on "Website"');
+  w.NotificationManager.showToast('assigned', 'Olga assigned you a task');
+  eq(heard.length, 0, 'an incoming notification was shown while quiet');
+  w.NotificationManager.showToast('planned', '"Write report" planned for today at 10:00');
+  eq(heard.map(t => t.type), ['planned'], 'your own confirmation was held back');
+});
+
+await test('UC-M5 when quiet ends you get one summary of what was held back, then none', async () => {
+  const { Q, w, heard } = await quietPerson();
+  Q.save({ focusUntil: later(3600000) });
+  w.NotificationManager.showToast('comment', 'one');
+  w.NotificationManager.showToast('assigned', 'two');
+  eq(heard.length, 0, 'held notifications were shown');
+  Q.save({ focusUntil: null });
+  Q.checkSummary();
+  eq(heard.map(t => [t.type, t.message]), [['info', 'Sessizken 2 bildirim geldi']], 'no summary when quiet ends');
+  Q.checkSummary();
+  eq(heard.length, 1, 'the summary was repeated');
+});
+
+await test('UC-M6 nothing is quiet by default, so existing people see no change', async () => {
+  const { Q, w, heard } = await quietPerson();
+  eq(Q.isQuiet(), false, 'quiet with no settings');
+  w.NotificationManager.showToast('comment', 'still shown');
+  eq(heard.length, 1, 'a notification was hidden without settings');
+});
+
+await test('UC-M7 your hours are only yours: another person never sees them', async () => {
+  const { w, Q } = await quietPerson();
+  Q.save({ focusUntil: later(3600000), quietOutsideHours: true });
+  await signUp(w, 'Omar Other', 'omar@t.io');
+  const omar = Q.get();
+  eq([omar.focusUntil, omar.quietOutsideHours], [null, false], 'another person saw Pia\'s settings');
+  ok(!w.DataStore.get('prefs', w.AuthManager.getCurrentUser().userId), 'Omar\'s settings are not saved');
+});
+
+await test('UC-M8 invalid settings are refused and nothing is saved', async () => {
+  const { Q, w } = await quietPerson();
+  const before = Q.get();
+  eq(Q.save({ workStart: '25:00' }).ok, false, '25:00 accepted');
+  eq(Q.save({ workEnd: '7:00' }).ok, false, 'a time without two digits accepted');
+  eq(Q.save({ timeZone: 'Mars/Base' }).ok, false, 'an unknown time zone accepted');
+  eq(Q.save({ focusUntil: 'tomorrow' }).ok, false, 'a focus end that is not a date accepted');
+  eq(Q.get().workStart, before.workStart, 'a refused change was saved');
+  eq(w.DataStore.get('prefs', before.userId), null, 'a refused change was written to the store');
+});
+
 process.exit(summary() ? 1 : 0);

@@ -59,7 +59,7 @@ export function newWorld({ extra = [] } = {}) {
   for (const file of extra) vm.runInContext(readFileSync(ROOT + file, 'utf8'), context, { filename: file });
   const world = vm.runInContext(`({
     Utils, DataStore, LocalAdapter, Backend, AuthManager, OrgManager, InviteManager, PermissionGuard,
-    ProjectManager, TaskManager, NotificationManager, PersonalPlanner, DemoSeeder, Router, ProfilePhoto
+    ProjectManager, TaskManager, NotificationManager, PersonalPlanner, DemoSeeder, Router, ProfilePhoto, QuietHours
   })`, context);
   world.run = code => vm.runInContext(code, context);
   return world;
