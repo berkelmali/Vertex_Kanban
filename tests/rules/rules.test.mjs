@@ -156,6 +156,22 @@ await check('notifications cannot be forged in someone else’s name', () => ass
 await check('you can notify someone as yourself', () => assertSucceeds(setDoc(doc(db('out'), 'notifications', 'n3'),
   { id: 'n3', recipientId: 'emp', actorId: 'out', actorName: 'Oscar', type: 'info', read: false, text: 'hello' })));
 
+console.log('Quiet hours');
+const prefsBody = (extra = {}) => ({
+  id: 'emp', userId: 'emp', workStart: '09:00', workEnd: '18:00', timeZone: 'Europe/Istanbul',
+  quietOutsideHours: true, focusUntil: null, updatedAt: '2026-12-10T10:00:00.000Z', ...extra
+});
+await check('your quiet-hours settings are readable only by you, not your boss', () => assertFails(getDoc(doc(db('owner'), 'prefs', 'emp'))));
+await check('other signed-in people cannot read your quiet-hours settings', () => assertFails(getDoc(doc(db('out'), 'prefs', 'emp'))));
+await check('you can save your own quiet-hours settings', () => assertSucceeds(setDoc(doc(db('emp'), 'prefs', 'emp'), prefsBody())));
+await check('you can read your own quiet-hours settings', () => assertSucceeds(getDoc(doc(db('emp'), 'prefs', 'emp'))));
+await check('nobody can save quiet-hours settings under someone else’s id', () => assertFails(setDoc(doc(db('out'), 'prefs', 'emp'), prefsBody())));
+await check('quiet-hours settings cannot be saved for another user', () => assertFails(setDoc(doc(db('emp'), 'prefs', 'emp2'), prefsBody({ id: 'emp2', userId: 'emp2' }))));
+await check('a time must be HH:MM', () => assertFails(setDoc(doc(db('emp'), 'prefs', 'emp'), prefsBody({ workStart: '25:00' }))));
+await check('quiet-hours settings reject extra fields', () => assertFails(setDoc(doc(db('emp'), 'prefs', 'emp'), prefsBody({ role: 'owner' }))));
+await check('focus end must be text or empty', () => assertFails(setDoc(doc(db('emp'), 'prefs', 'emp'), prefsBody({ focusUntil: 12 }))));
+await check('you can clear your own quiet-hours settings', () => assertSucceeds(deleteDoc(doc(db('emp'), 'prefs', 'emp'))));
+
 await env.clearFirestore();
 await env.cleanup();
 console.log(`\n${passed} passed, ${failures.length} failed`);

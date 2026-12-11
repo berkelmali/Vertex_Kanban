@@ -22,6 +22,9 @@ const AccountView = (() => {
     if (pendingFor !== user.id) { pendingFor = user.id; pendingPhoto = undefined; }
     const invites = InviteManager.pendingFor(user.id);
     const companies = OrgManager.membershipsOf(user.id);
+    const quiet = QuietHours.get();
+    const focusing = !!quiet.focusUntil && Date.parse(quiet.focusUntil) > Date.now();
+    const quietNow = QuietHours.isQuiet();
     const shared = ProjectManager.getShared(user.id);
     const color = Utils.colorFor(user.id);
     const cloud = Backend.isCloud();
@@ -125,6 +128,21 @@ const AccountView = (() => {
             </section>
 
             <section class="table-card account-card">
+              <div class="card-head"><h3>Quiet hours</h3><span class="muted small">${quietNow ? '🔕 Quiet now' : 'Notifications on'}</span></div>
+              <p class="muted small pad">Outside your working hours, or while you focus, other people's notifications are kept in your panel but not shown as pop-ups or sent to Windows. Your own confirmations still show. When quiet ends you get one summary.</p>
+              <form id="quietForm" class="account-form" autocomplete="off">
+                <div class="form-group"><label for="accQuietStart">Working hours</label>
+                  <div class="quiet-range"><input class="form-input" id="accQuietStart" type="time" value="${esc(quiet.workStart)}"><span class="muted small">to</span><input class="form-input" id="accQuietEnd" type="time" value="${esc(quiet.workEnd)}"></div>
+                  <div class="field-hint">Time zone: ${esc(quiet.timeZone || 'this device')}. Only you can see these settings.</div></div>
+                <label class="check-row"><input type="checkbox" id="accQuietOn" ${quiet.quietOutsideHours ? 'checked' : ''}> Stay quiet outside these hours</label>
+                <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">Save quiet hours</button></div>
+              </form>
+              <div class="form-actions">
+                ${focusing ? '<button class="btn btn-ghost btn-sm" data-acc="focus-end">End focus</button>' : '<button class="btn btn-ghost btn-sm" data-acc="focus-hour">🔕 Focus for 1 hour</button>'}
+              </div>
+            </section>
+
+            <section class="table-card account-card">
               <div class="card-head"><h3>Password</h3></div>
               <form id="passwordForm" class="account-form" autocomplete="off">
                 <div class="form-group"><label for="accPwCurrent">Current password</label><input class="form-input" id="accPwCurrent" data-focus-key="acc-pw1" type="password" autocomplete="current-password"></div>
@@ -201,6 +219,9 @@ const AccountView = (() => {
       r = await InviteManager.acceptCode(code);
       if (r.ok) { App.goToInviteTarget(r); return; }
     }
+    if (action === 'focus-hour') r = QuietHours.startFocus(60);
+    if (action === 'focus-end') r = QuietHours.endFocus();
+    if (action === 'focus-hour' || action === 'focus-end') { if (r.ok) App.renderView(); }
     if (action === 'open-org') { AuthManager.setActiveOrg(el.dataset.id); Router.go('assigned'); return; }
     if (action === 'open-board') { Router.go('board', el.dataset.id); return; }
     if (action === 'leave-org') { App.orgAction('leave', el.dataset.id); return; }
@@ -253,6 +274,12 @@ const AccountView = (() => {
         pendingPhoto = undefined;
         document.activeElement?.blur();
         NotificationManager.showToast('info', `Profile saved · @${r.user.handle}`);
+        App.renderView();
+      }
+      if (e.target.id === 'quietForm') {
+        const r = QuietHours.save({ workStart: $('accQuietStart').value, workEnd: $('accQuietEnd').value, quietOutsideHours: $('accQuietOn').checked });
+        if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
+        NotificationManager.showToast('info', 'Quiet hours saved');
         App.renderView();
       }
       if (e.target.id === 'passwordForm') {

@@ -71,6 +71,14 @@ node tests/app/usecases.test.mjs
 | UC-L5 | Undo never drops a focus: if today's Top 3 has filled up meanwhile, it stays tomorrow |
 | UC-L6 | With nothing unfinished it says so: no toast, and no plan is created for tomorrow |
 | UC-L7 | Closing the day changes only your own plan |
+| UC-M1 | Quiet hours: outside your working window is quiet, inside is not; the window's time zone is yours; off means never quiet |
+| UC-M2 | A window over midnight (a night shift, 22:00–07:00) is quiet outside its hours |
+| UC-M3 | Focus silences notifications even inside your window, and ends by itself |
+| UC-M4 | While quiet, notifications from other people are not shown (or sent to Windows); your own confirmations still are |
+| UC-M5 | When quiet ends you get one summary of what was held back, then none |
+| UC-M6 | Nothing is quiet by default, so existing people see no change |
+| UC-M7 | Your quiet-hours settings are only yours; another person never reads them |
+| UC-M8 | Invalid settings (a bad time, time zone or focus end) are refused and nothing is saved |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -163,6 +171,7 @@ keyboard are not used, and nothing appears on screen.
 | UI-8 | App Check's SDK and reCAPTCHA load and run under the production CSP with nothing blocked, including the reports reCAPTCHA sends while the pointer moves (needs the internet, skipped offline; a made-up project and site key, no real one) |
 | UI-9 | 🌙 Close the day on the Today page moves the unticked blocks and the open focus to tomorrow; the toast's Undo brings them back |
 | UI-10 | The Close the day button is only on today's page, and only while something is unfinished |
+| UI-11 | Focus for an hour, set on the account page, holds back another person's notification; ending focus shows them again |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in
@@ -179,6 +188,8 @@ npm test        # starts the emulator, runs the tests, stops it
 ```
 
 With the emulator already running (`firebase emulators:start --only firestore`), `node rules.test.mjs` is enough.
+
+`rules.test.mjs` also covers quiet hours: your settings (`prefs/{uid}`) are readable and writable only by you, with only the listed fields and valid times.
 
 `hardening.test.mjs` (H1–H29) attacks the rules the way a modified client could: forged invite joins, self-approval,
 cross-company task moves, fake notification senders, oversized or markup-carrying fields, and profile photos that are

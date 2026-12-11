@@ -312,6 +312,22 @@ service cloud.firestore {
         && planId == uid() + '_' + request.resource.data.date;
     }
 
+    // ── Quiet hours: your own working window and focus; never read by anyone else ──
+    match /prefs/{userId} {
+      allow read, delete: if signedIn() && userId == uid();
+      allow create, update: if signedIn() && userId == uid()
+        && request.resource.data.keys().hasOnly(['id', 'userId', 'workStart', 'workEnd', 'timeZone', 'quietOutsideHours', 'focusUntil', 'updatedAt'])
+        && request.resource.data.id == uid()
+        && request.resource.data.userId == uid()
+        && request.resource.data.workStart is string && request.resource.data.workStart.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && request.resource.data.workEnd is string && request.resource.data.workEnd.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && request.resource.data.quietOutsideHours is bool
+        && request.resource.data.timeZone is string && request.resource.data.timeZone.size() <= 64
+        && (request.resource.data.focusUntil == null
+          || (request.resource.data.focusUntil is string && request.resource.data.focusUntil.size() <= 40))
+        && request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 40;
+    }
+
     // ── Notifications ──
     match /notifications/{nid} {
       allow read, delete: if signedIn() && resource.data.recipientId == uid();

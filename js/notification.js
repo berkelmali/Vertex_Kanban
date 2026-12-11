@@ -248,6 +248,8 @@ const NotificationManager = (() => {
   }
 
   function toast(type, message, taskId, detail, link, action) {
+    // Quiet hours: an incoming notification is kept in the panel, but not shown or sent to Windows.
+    if (QuietHours.hold(type)) return;
     toastListeners.forEach(fn => { try { fn({ type, title: TITLES[type] || 'Notification', message, taskId, detail }); } catch (e) { console.error(e); } });
     const container = document.getElementById('toastContainer');
     if (!container) return;
@@ -316,6 +318,7 @@ const NotificationManager = (() => {
   }
 
   function checkReminders() {
+    QuietHours.checkSummary();
     const u = me();
     if (!u) return;
     const nowTime = new Date();

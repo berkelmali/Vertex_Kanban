@@ -287,6 +287,7 @@ const CloudBackend = (() => {
       listen('own-projects', 'projects', q('projects', where('ownerId', '==', uid))),
       listen('shared-projects', 'projects', q('projects', where('memberIds', 'array-contains', uid))),
       listen('plans', 'plans', q('plans', where('userId', '==', uid))),
+      listen('my-prefs', 'prefs', F.doc(db, 'prefs', uid)),
       listen('notifications', 'notifications', q('notifications', where('recipientId', '==', uid))),
       listen('invites-to-me', 'invites', q('invites', where('targetUserId', '==', uid))),
       listen('invites-by-me', 'invites', q('invites', where('createdBy', '==', uid)))
