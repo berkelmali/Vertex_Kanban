@@ -1022,21 +1022,32 @@ await test('UC-M3 focus silences notifications even inside your window, and ends
   ok(!Q.isQuiet(), 'ending focus did not end the quiet');
 });
 
-await test('UC-M4 while quiet, incoming notifications are not shown; your own confirmations still are', async () => {
+/** Puts notifications in Pia's inbox as if they had just arrived from the store, and shows the new ones. */
+function arrive(w, items) {
+  const me = w.AuthManager.getCurrentUser().userId;
+  items.forEach(n => w.DataStore.insert('notifications', {
+    recipientId: me, actorId: 'other-1', actorName: 'Omar Other', type: 'comment', text: 'a note', taskTitle: 'Website',
+    detail: '', taskId: '', projectId: '', orgId: '', link: '', read: false, createdAt: new Date().toISOString(), ...n
+  }));
+  w.NotificationManager.onStoreChange(new Set(['notifications']), 'external');
+}
+
+await test('UC-M4 while quiet, notifications from other people are not shown; your own confirmations still are', async () => {
   const { Q, w, heard } = await quietPerson();
   Q.save({ focusUntil: later(3600000) });
-  w.NotificationManager.showToast('comment', 'Can commented on "Website"');
-  w.NotificationManager.showToast('assigned', 'Olga assigned you a task');
-  eq(heard.length, 0, 'an incoming notification was shown while quiet');
+  arrive(w, [{ type: 'comment' }, { type: 'assigned' }]);
+  eq(heard.length, 0, 'a notification from someone else was shown while quiet');
   w.NotificationManager.showToast('planned', '"Write report" planned for today at 10:00');
-  eq(heard.map(t => t.type), ['planned'], 'your own confirmation was held back');
+  const board = w.ProjectManager.create({ name: 'Mine', scope: 'personal' }).project;
+  const t = w.TaskManager.create({ projectId: board.id, title: 'Call bank', dueDate: '2026-12-20' }).task;
+  w.TaskManager.deleteTask(t.id);
+  eq(heard.map(x => x.type), ['planned', 'created', 'deleted'], 'your own confirmations were held back');
 });
 
 await test('UC-M5 when quiet ends you get one summary of what was held back, then none', async () => {
   const { Q, w, heard } = await quietPerson();
   Q.save({ focusUntil: later(3600000) });
-  w.NotificationManager.showToast('comment', 'one');
-  w.NotificationManager.showToast('assigned', 'two');
+  arrive(w, [{ type: 'comment', text: 'one' }, { type: 'assigned', text: 'two' }]);
   eq(heard.length, 0, 'held notifications were shown');
   Q.save({ focusUntil: null });
   Q.checkSummary();
@@ -1070,6 +1081,41 @@ await test('UC-M8 invalid settings are refused and nothing is saved', async () =
   eq(Q.save({ focusUntil: 'tomorrow' }).ok, false, 'a focus end that is not a date accepted');
   eq(Q.get().workStart, before.workStart, 'a refused change was saved');
   eq(w.DataStore.get('prefs', before.userId), null, 'a refused change was written to the store');
+});
+
+await test('UC-M9 while quiet, your own reminder still rings and is not counted in the summary', async () => {
+  const { Q, w, heard } = await quietPerson();
+  Q.save({ focusUntil: later(3600000) });
+  const board = w.ProjectManager.create({ name: 'Mine', scope: 'personal' }).project;
+  w.TaskManager.create({ projectId: board.id, title: 'Call the bank', dueDate: '2026-12-20', reminder: new Date().toISOString() });
+  w.NotificationManager.startReminderChecker();
+  w.NotificationManager.stopReminderChecker();
+  const reminders = heard.filter(t => t.type === 'reminder');
+  eq(reminders.map(t => t.message), ['Reminder: "Call the bank"'], 'your own reminder was held back');
+  Q.save({ focusUntil: null });
+  Q.checkSummary();
+  eq(heard.filter(t => t.type === 'info').length, 0, 'your own reminder was counted in a summary');
+});
+
+await test('UC-M10 while quiet, the overdue reminder is held back and counted; it rings once quiet ends', async () => {
+  const { Q, w, heard } = await quietPerson();
+  Q.save({ focusUntil: later(3600000) });
+  const board = w.ProjectManager.create({ name: 'Mine', scope: 'personal' }).project;
+  w.TaskManager.create({ projectId: board.id, title: 'Pay tax', dueDate: '2020-01-01' });
+  heard.length = 0; // the 'created' confirmation is not what this test is about
+  w.NotificationManager.startReminderChecker();
+  w.NotificationManager.stopReminderChecker();
+  eq(heard.filter(t => t.type === 'reminder').length, 0, 'the overdue reminder was shown while quiet');
+  Q.save({ focusUntil: null });
+  Q.checkSummary();
+  eq(heard.map(t => t.message), ['Sessizken 1 bildirim geldi'], 'the held overdue reminder was not counted');
+});
+
+await test('UC-M11 a notification with no actor (your own note) is never held back', async () => {
+  const { Q, w, heard } = await quietPerson();
+  Q.save({ focusUntil: later(3600000) });
+  arrive(w, [{ type: 'assigned', actorId: null, text: 'your own note' }]);
+  eq(heard.map(t => t.type), ['assigned'], 'a note with no actor was held back');
 });
 
 process.exit(summary() ? 1 : 0);

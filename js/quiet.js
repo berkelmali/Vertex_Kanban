@@ -4,10 +4,11 @@
 
    Settings belong to one person and are never shared (prefs/{uid}).
    While you are outside your window, or focusing, notifications from
-   other people are not shown as toasts (and so not sent to Windows
-   either). They are still kept in your notifications panel. When quiet
-   ends you get one summary of how many were held back.
-   Your own confirmations (planned, undone, …) are never held back.
+   other people, and the overdue reminder, are not shown as toasts (and so
+   not sent to Windows either). They are still kept in your notifications
+   panel. When quiet ends you get one summary of how many were held back.
+   Your own confirmations (planned, undone, created, …) and your own
+   reminders are never held back.
    ═══════════════════════════════════════════ */
 
 const QuietHours = (() => {
@@ -15,9 +16,12 @@ const QuietHours = (() => {
   const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
   const FOCUS_MAX_MINUTES = 8 * 60;
 
-  /** Notifications from other people; confirmations of what you did yourself are not in this list. */
-  const HELD_TYPES = new Set(['assigned', 'submitted', 'approved', 'revision', 'completed', 'moved', 'updated', 'deleted',
-    'comment', 'request', 'reminder', 'member', 'role', 'created', 'invite']);
+  /**
+   * What is held back. Incoming notifications from other people use their own type; 'overdue' is the
+   * reminder that a task's due date has passed. Your own confirmations, your own reminders and
+   * their 'created' / 'moved' / 'deleted' / 'updated' / 'completed' notes are never in this list.
+   */
+  const HELD_TYPES = new Set(['assigned', 'submitted', 'approved', 'revision', 'comment', 'request', 'invite', 'member', 'role', 'overdue']);
 
   let held = 0;
   let wasQuiet = false;
@@ -96,7 +100,7 @@ const QuietHours = (() => {
 
   /**
    * Called for each notification about to be shown. Returns true when it is held back
-   * (it is then counted for the summary). Only incoming notifications are held.
+   * (it is then counted for the summary). Callers pass only incoming notifications and the overdue reminder.
    */
   function hold(type, now = new Date()) {
     if (!HELD_TYPES.has(type) || !isQuiet(now)) return false;

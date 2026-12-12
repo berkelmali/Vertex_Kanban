@@ -112,7 +112,13 @@ const NotificationManager = (() => {
     if (source === 'external') {
       const fresh = mine().filter(n => !n.read && !seen.has(n.id));
       fresh.forEach(n => seen.add(n.id));
-      fresh.slice(0, 3).reverse().forEach(n => toast(n.type, plain(n), n.taskId, n.detail, n.link));
+      // Quiet hours hold back what other people send; your own notes (no actor) always show.
+      const user = AuthManager.getCurrentUser();
+      fresh.slice(0, 3).reverse().forEach(n => {
+        const fromOthers = !!n.actorId && n.actorId !== user?.userId;
+        if (fromOthers && QuietHours.hold(n.type)) return;
+        toast(n.type, plain(n), n.taskId, n.detail, n.link);
+      });
     }
     updateBadge();
     // Local changes are mostly "mark as read"; keep the unread highlight visible until the panel reopens.
@@ -248,8 +254,6 @@ const NotificationManager = (() => {
   }
 
   function toast(type, message, taskId, detail, link, action) {
-    // Quiet hours: an incoming notification is kept in the panel, but not shown or sent to Windows.
-    if (QuietHours.hold(type)) return;
     toastListeners.forEach(fn => { try { fn({ type, title: TITLES[type] || 'Notification', message, taskId, detail }); } catch (e) { console.error(e); } });
     const container = document.getElementById('toastContainer');
     if (!container) return;
@@ -329,7 +333,7 @@ const NotificationManager = (() => {
           const key = `vertex_overdue_${u.userId}_${task.id}_${Utils.dayStr()}`;
           if (!sessionStorage.getItem(key)) {
             sessionStorage.setItem(key, '1');
-            showToast('reminder', `"${task.title}" is overdue!`, task.id);
+            if (!QuietHours.hold('overdue')) showToast('reminder', `"${task.title}" is overdue!`, task.id);
           }
         }
         if (task.reminder && task.status !== 'done') {
