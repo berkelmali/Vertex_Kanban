@@ -74,11 +74,14 @@ node tests/app/usecases.test.mjs
 | UC-M1 | Quiet hours: outside your working window is quiet, inside is not; the window's time zone is yours; off means never quiet |
 | UC-M2 | A window over midnight (a night shift, 22:00–07:00) is quiet outside its hours |
 | UC-M3 | Focus silences notifications even inside your window, and ends by itself |
-| UC-M4 | While quiet, notifications from other people are not shown (or sent to Windows); your own confirmations still are |
-| UC-M5 | When quiet ends you get one summary of what was held back, then none |
+| UC-M4 | While quiet, notifications from other people are not shown (or sent to Windows); your own confirmations (planned, created, deleted…) and your own reminders still are |
+| UC-M5 | When quiet ends you get one summary of what was held back (other people's notifications and the overdue reminder), then none |
 | UC-M6 | Nothing is quiet by default, so existing people see no change |
 | UC-M7 | Your quiet-hours settings are only yours; another person never reads them |
 | UC-M8 | Invalid settings (a bad time, time zone or focus end) are refused and nothing is saved |
+| UC-M9 | While quiet, your own reminder still shows and is not counted in the summary |
+| UC-M10 | While quiet, the overdue reminder is held back and counted; the summary reports it when quiet ends |
+| UC-M11 | A notification with no actor (your own note) is never held back |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -133,6 +136,7 @@ cd desktop/src-tauri && cargo test     # Rust unit tests
 | DESK-13 | Pin modes change one at a time, in click order, and end with a synchronous `SetWindowPos` (tao's asynchronous one can be dropped) |
 | DESK-14 | The app window turns off Tauri's file-drop handler (`dragDropEnabled: false`), so cards can be dropped on another column and tasks on the day planner |
 | DESK-15 | "On the desktop" makes the desktop window (Progman) the widget's owner, so Win+D does not hide it; other modes clear the owner first; a foreground hook puts it back just above the desktop (synchronously) and ties it to a new desktop window after an Explorer restart |
+| DESK-16 | While quiet, your own reminder reaches the desktop bridge (and Windows) and the overdue reminder does not |
 
 The smoke test starts the built app and checks it against Windows itself. It builds the
 debug app under a test identity (`io.github.berkelmali.vertex.smoke`) and gives every run a fresh
@@ -176,6 +180,19 @@ keyboard are not used, and nothing appears on screen.
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in
 drag mode: no spotlight, and clicks on cards no longer opened their details.
+
+### Quiet hours: checks that fail when the code is broken
+
+Each fix was checked by breaking it on purpose and running the suites. Every break was caught; the files were then restored.
+
+| Break | Caught by |
+| :--- | :--- |
+| A. Your own reminder put behind the quiet gate | UC-M9, DESK-16 |
+| B. Your own confirmations held again (gate in `toast()` and `created` / `deleted` in the held list) | UC-M4, UC-M9, UC-M10, UC-M11 |
+| C. Notes with no actor treated as coming from others | UC-M11 |
+| D. The overdue reminder not held back | UC-M10, DESK-16 |
+
+B is caught only by the use-case suite; the desktop suite checks the reminder paths.
 
 ## 5. Security rules (`tests/rules`)
 

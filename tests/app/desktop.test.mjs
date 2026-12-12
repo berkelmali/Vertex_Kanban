@@ -268,4 +268,21 @@ await test('DESK-15 "on the desktop" belongs to the desktop: owned by it, kept j
   ok(sink && !/ASYNC/.test(sink[1]) && /HWND_BOTTOM/.test(layer), 'the widget must be put back down synchronously, with HWND_BOTTOM');
 });
 
+/* ═════════ W4. Quiet hours and the desktop bridge ═════════ */
+group('W4. Quiet hours and the desktop bridge');
+
+await test('DESK-16 while quiet, your own reminder reaches the desktop bridge and the overdue one does not', async () => {
+  const { w, board } = await person();
+  const toBridge = [];
+  w.NotificationManager.onToast(t => toBridge.push(t));
+  w.QuietHours.save({ focusUntil: new Date(Date.now() + 3600000).toISOString() });
+  w.TaskManager.create({ projectId: board.id, title: 'Call the bank', dueDate: '2026-12-20', reminder: new Date().toISOString() });
+  w.TaskManager.create({ projectId: board.id, title: 'Pay tax', dueDate: '2020-01-01' });
+  w.NotificationManager.startReminderChecker();
+  w.NotificationManager.stopReminderChecker();
+  eq(toBridge.filter(t => t.type === 'reminder').map(t => t.message), ['Reminder: "Call the bank"'], 'the bridge got the wrong reminders');
+  const system = read('desktop/web/bridge.js').match(/SYSTEM_TYPES = new Set\(\[([^\]]*)\]\)/);
+  ok(system && /'reminder'/.test(system[1]), 'the bridge would not pass a reminder to Windows');
+});
+
 process.exit(summary() ? 1 : 0);

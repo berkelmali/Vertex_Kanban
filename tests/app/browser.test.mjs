@@ -372,14 +372,23 @@ await test('UI-11 focus for an hour, set on the account page, holds back others\
   await click(await centre('#viewAccount [data-acc="focus-hour"]'));
   await until(`QuietHours.isQuiet()`, 'focus to start');
   await until(`!!document.querySelector('#viewAccount [data-acc="focus-end"]')`, 'the End focus button');
-  await evaluate(`(() => { document.getElementById('toastContainer').innerHTML = ''; NotificationManager.showToast('comment', 'Held while focusing'); })()`);
+  await evaluate(`(() => {
+    document.getElementById('toastContainer').innerHTML = '';
+    const me = AuthManager.getCurrentUser().userId;
+    DataStore.insert('notifications', { recipientId: me, actorId: 'other-1', actorName: 'Omar Other', type: 'comment', text: 'Held while focusing', taskTitle: 'Website', detail: '', taskId: '', projectId: '', orgId: '', link: '', read: false, createdAt: new Date().toISOString() });
+    NotificationManager.onStoreChange(new Set(['notifications']), 'external');
+  })()`);
   eq(await evaluate(`document.querySelectorAll('#toastContainer .toast').length`), 0, 'a notification from someone else was shown during focus');
   eq(await evaluate(`QuietHours.get().focusUntil !== null`), true, 'the focus was not saved');
 
   await scrollTo('#viewAccount [data-acc="focus-end"]');
   await click(await centre('#viewAccount [data-acc="focus-end"]'));
   await until(`!QuietHours.isQuiet()`, 'focus to end');
-  await evaluate(`NotificationManager.showToast('comment', 'Shown after focus')`);
+  await evaluate(`(() => {
+    const me = AuthManager.getCurrentUser().userId;
+    DataStore.insert('notifications', { recipientId: me, actorId: 'other-1', actorName: 'Omar Other', type: 'comment', text: 'Shown after focus', taskTitle: 'Website', detail: '', taskId: '', projectId: '', orgId: '', link: '', read: false, createdAt: new Date().toISOString() });
+    NotificationManager.onStoreChange(new Set(['notifications']), 'external');
+  })()`);
   await until(`document.querySelectorAll('#toastContainer .toast').length === 1`, 'the notification to show');
   ok(/Shown after focus/.test(await evaluate(`document.getElementById('toastContainer').textContent`)), 'the wrong notification was shown');
 });
