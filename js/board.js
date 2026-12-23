@@ -40,6 +40,16 @@ const BoardRenderer = (() => {
   const me = () => AuthManager.getCurrentUser()?.userId;
   const esc = Utils.esc;
 
+  /* ── Cards that changed column since the last draw land in 3D (css: .landed) ── */
+  const seen = { projectId: null, status: new Map() };
+  function justMoved(project, tasks) {
+    const same = seen.projectId === project.id;
+    const moved = same ? tasks.filter(t => seen.status.has(t.id) && seen.status.get(t.id) !== t.status).map(t => t.id) : [];
+    seen.projectId = project.id;
+    seen.status = new Map(tasks.map(t => [t.id, t.status]));
+    return moved;
+  }
+
   /* ── Render ── */
   function render() {
     const el = boardEl();
@@ -71,6 +81,12 @@ const BoardRenderer = (() => {
     el.dataset.columns = String(statuses.length);
     el.innerHTML = statuses.map(s => renderColumn(s, tasks.filter(t => t.status === s), project)).join('') +
       '<svg class="board-threads" id="boardThreads" aria-hidden="true"></svg>';
+    const moved = new Set(justMoved(project, all));
+    if (moved.size) {
+      el.querySelectorAll('.task-card').forEach(c => {
+        if (moved.has(c.dataset.taskId)) c.classList.add('landed', ...(c.closest('.column').dataset.status === 'done' ? ['landed-done'] : []));
+      });
+    }
     el.querySelectorAll('.column').forEach(c => {
       const body = c.querySelector('.column-body');
       if (body) body.scrollTop = scroll[c.dataset.status] || 0;
@@ -444,6 +460,10 @@ const BoardRenderer = (() => {
         e.preventDefault();
         const side = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
         if (e.shiftKey) { if (side) shiftCard(card.dataset.taskId, side); } else walk(card, e.key, side);
+      } else if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.repeat) {
+        // Stop here, so the page's own shortcut for the same key does not run as well.
+        const run = cardKey(e.key.toLowerCase(), card.dataset.taskId);
+        if (run) { e.preventDefault(); e.stopPropagation(); run(); }
       }
     });
 
@@ -566,6 +586,17 @@ const BoardRenderer = (() => {
 
   /* ── Keyboard: walk the cards, and move one between columns ── */
   const focusCard = taskId => [...boardEl().querySelectorAll('.task-card')].find(c => c.dataset.taskId === taskId)?.focus();
+
+  /** Single keys on a focused card. Permissions are checked by the same actions the buttons use. */
+  function cardKey(key, taskId) {
+    const tell = r => { if (r && !r.ok) NotificationManager.showToast('info', r.msg); };
+    const refocus = () => setTimeout(() => focusCard(taskId), 0);
+    return {
+      e: () => runCardAction('edit', taskId),
+      c: () => { tell(TaskManager.duplicate(taskId)); refocus(); },
+      t: () => { runCardAction(PersonalPlanner.isPlanned(taskId) ? 'unplan' : 'plan', taskId); refocus(); }
+    }[key];
+  }
 
   function walk(card, key, side) {
     const column = card.closest('.column');

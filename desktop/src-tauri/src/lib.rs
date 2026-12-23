@@ -53,7 +53,7 @@ fn widget_feed(state: State<'_, WidgetFeed>) -> Result<Option<Value>, String> {
 // Commands that create, show or move windows are async: a synchronous command runs on
 // the main thread, and creating a WebView2 window there deadlocks the app on Windows.
 
-/// Widget → app window: tick a block, open a task, open the app.
+/// Widget → app window: tick a block, add a task, open a task, open the app.
 #[tauri::command]
 async fn widget_action(app: AppHandle, action: widget::Action) -> Result<(), String> {
     action.validate()?;
@@ -184,7 +184,14 @@ fn widget_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 
 fn toggle_widget(app: &AppHandle, open: Option<bool>) -> Result<bool, String> {
     let shown = app.get_webview_window(WIDGET).map(|w| w.is_visible().unwrap_or(false)).unwrap_or(false);
-    set_widget_visible(app, open.unwrap_or(!shown))
+    let visible = set_widget_visible(app, open.unwrap_or(!shown))?;
+    // Toggled by the person (not reopened at start-up): ready for the keyboard at once.
+    if visible && open.is_none() {
+        if let Some(w) = app.get_webview_window(WIDGET) {
+            let _ = w.set_focus();
+        }
+    }
+    Ok(visible)
 }
 
 fn set_widget_visible(app: &AppHandle, visible: bool) -> Result<bool, String> {

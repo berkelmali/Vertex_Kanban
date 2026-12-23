@@ -2,6 +2,7 @@
 // WebView2 DevTools protocol and checks the result with Windows itself.
 //
 //   npm run smoke                 builds the debug app under a test identity and runs it
+//   npm run smoke -- --quiet      the same without the mouse and Win+D checks (a window still opens)
 //   npm run smoke -- <path.exe>   any other build (close Vertex first: it shares the identity)
 //
 // It never touches your account or settings: the debug build gets its own identity (its own
@@ -18,8 +19,11 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const TEST_IDENTITY = 'io.github.berkelmali.vertex.smoke';
-const OWN_BUILD = !process.argv[2];
-const EXE = resolve(process.argv[2] || join(HERE, 'src-tauri/target/debug/vertex-desktop.exe'));
+const ARGS = process.argv.slice(2);
+const QUIET = ARGS.includes('--quiet');
+const GIVEN = ARGS.find(a => !a.startsWith('--'));
+const OWN_BUILD = !GIVEN;
+const EXE = resolve(GIVEN || join(HERE, 'src-tauri/target/debug/vertex-desktop.exe'));
 const PORT = 9333;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let failures = 0;
@@ -214,7 +218,7 @@ try {
   check(await main.evaluate('Backend.active === "local" && !!AuthManager.getCurrentUser()'), 'signed in to the demo company on this device');
 
   // Drag a card to another column with the real mouse (Tauri's file-drop handler used to swallow the drop).
-  const pick = await main.evaluate(`(async () => {
+  const pick = !QUIET && await main.evaluate(`(async () => {
     for (const p of ProjectManager.getVisible()) {
       Router.go('board', p.id);
       await new Promise(r => setTimeout(r, 400));
@@ -238,7 +242,7 @@ try {
     const moved = await until(async () => (await main.evaluate(status)) === pick.to, 'card not moved', 3000).then(() => true, () => false);
     check(moved, `dragging a card from "${pick.from}" to "${pick.to}" moves it`, dragged === 'ok' ? `it is in "${await main.evaluate(status)}"` : dragged);
     if ((await main.evaluate(status)) !== pick.from) await main.evaluate(`TaskManager.moveTask(${JSON.stringify(pick.id)}, ${JSON.stringify(pick.from)}).ok`);
-  } else {
+  } else if (!QUIET) {
     check(false, 'a demo board has a card that can be dragged');
   }
 
@@ -272,6 +276,34 @@ try {
     check(await until(async () => (await main.evaluate(`!!${doneInApp}`)) === box.done, 'tick not undone').catch(() => false), 'unticking puts it back');
   }
 
+  // Quick add: widget → Rust → app → the reply back in the widget; then a refusal by Rust.
+  const title = `Smoke ${Date.now()}`;
+  const add = text => widget.evaluate(`(() => { const t = document.getElementById('wText'); t.value = ${JSON.stringify(text)}; t.form.requestSubmit(); })()`);
+  const note = () => widget.evaluate('document.getElementById("wNote").textContent');
+  await add(`${title} !high`);
+  const added = await until(async () => (await note()).startsWith('Added to'), 'no reply', 9000).then(() => true, () => false);
+  check(added && await widget.evaluate('document.getElementById("wText").value === ""'), 'quick add in the widget is confirmed', await note());
+  const made = await main.evaluate(`(() => { const t = TaskManager.getAll().filter(t => t.title === ${JSON.stringify(title)});
+    return t.length === 1 && t[0].priority === 'high' && t[0].dueDate === Utils.dayStr() && ProjectManager.getPersonal().some(p => p.id === t[0].projectId); })()`);
+  check(made, 'the task is once on your own board, due today');
+  check(await until(() => widget.evaluate(`document.getElementById('wBody').innerText.includes(${JSON.stringify(title)})`), 'not listed').catch(() => false), 'and the widget lists it');
+  const refused = await widget.evaluate(`window.__TAURI__.core.invoke('widget_action', { action: { kind: 'quick-add', requestId: 'x', day: Utils_day(), text: 'a'.repeat(241) } }).then(() => false, () => true)`.replace('Utils_day()', JSON.stringify(await main.evaluate('Utils.dayStr()'))));
+  check(refused, 'Rust refuses a task text over the limit');
+
+  // The widget follows the theme chosen in the app.
+  for (const theme of ['dark', 'light']) {
+    await main.evaluate(`Theme.set('${theme}')`);
+    check(await until(() => widget.evaluate(`document.documentElement.dataset.theme === '${theme}'`), 'theme', 4000).catch(() => false), `the widget follows the app to the ${theme} theme`);
+  }
+
+  // W in the app window hides the widget and shows it again.
+  const isOpen = () => main.evaluate('localStorage.getItem("vertex_widget_open") === "1"');
+  const pressW = () => main.evaluate('document.activeElement.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "w", bubbles: true }))');
+  await pressW();
+  const hidden = await until(async () => !(await isOpen()), 'hide', 4000).catch(() => false);
+  await pressW();
+  check(hidden && await until(isOpen, 'show', 4000).catch(() => false), 'W hides the widget and shows it again');
+
   // Pin modes, read back from Windows.
   const startMode = await widget.evaluate('localStorage.getItem("vertex_widget_mode") || "top"');
   const clickMode = () => widget.evaluate('(document.getElementById("wMode").click(), localStorage.getItem("vertex_widget_mode"))');
@@ -286,14 +318,16 @@ try {
   check(await settled(last), `five quick clicks end in "${last}"`, JSON.stringify(layer(app.pid)));
 
   // On the desktop, the widget stays when Win+D shows the desktop, and goes back behind the windows after.
-  while ((await widget.evaluate('localStorage.getItem("vertex_widget_mode")')) !== 'desktop') await clickMode();
-  await settled('desktop');
-  showDesktop();
-  const onDesktop = layer(app.pid);
-  check(onDesktop.shown, 'on the desktop, the widget stays visible on Win+D', JSON.stringify(onDesktop));
-  showDesktop();
-  const back = await until(() => { const z = layer(app.pid); return LAYER_OK.desktop(z) && z; }, 'behind', 4000).catch(() => layer(app.pid));
-  check(LAYER_OK.desktop(back), 'and goes back behind the windows when they return', JSON.stringify(back));
+  if (!QUIET) {
+    while ((await widget.evaluate('localStorage.getItem("vertex_widget_mode")')) !== 'desktop') await clickMode();
+    await settled('desktop');
+    showDesktop();
+    const onDesktop = layer(app.pid);
+    check(onDesktop.shown, 'on the desktop, the widget stays visible on Win+D', JSON.stringify(onDesktop));
+    showDesktop();
+    const back = await until(() => { const z = layer(app.pid); return LAYER_OK.desktop(z) && z; }, 'behind', 4000).catch(() => layer(app.pid));
+    check(LAYER_OK.desktop(back), 'and goes back behind the windows when they return', JSON.stringify(back));
+  }
   while ((await widget.evaluate('localStorage.getItem("vertex_widget_mode")')) !== startMode) await clickMode();
   await settled(startMode);
 

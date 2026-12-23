@@ -4,16 +4,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Vertex · Today &amp; Tomorrow</title>
+  <!-- The app's own theme choice: both windows share it. -->
+  <script src="../js/theme.js"></script>
   <link rel="stylesheet" href="widget.css">
 </head>
 <body>
   <div class="widget" id="widget">
     <header class="w-head" data-tauri-drag-region>
-      <img src="../logokanban.png" alt="" class="w-logo" width="26" height="26" data-tauri-drag-region>
+      <span class="w-ring" id="wRing" role="img" data-tauri-drag-region hidden></span>
+      <img id="wLogo" src="../logokanban.png" alt="" class="w-logo" width="26" height="26" data-tauri-drag-region>
       <div class="w-heading" data-tauri-drag-region>
         <strong data-tauri-drag-region>Vertex</strong>
         <span id="wDate" data-tauri-drag-region></span>
       </div>
+      <button type="button" class="w-icon" id="wHelpBtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-expanded="false" aria-controls="wHelp">⌨</button>
       <button type="button" class="w-icon" id="wMode"></button>
       <button type="button" class="w-icon" id="wClose" title="Hide the widget (Vertex keeps running in the tray)" aria-label="Hide the widget">×</button>
     </header>
@@ -24,7 +28,26 @@
       <button type="button" role="tab" data-tab="both" id="tab-both">Both</button>
     </div>
 
-    <main class="w-body" id="wBody" role="tabpanel" aria-live="polite"></main>
+    <main class="w-body" id="wBody" role="tabpanel"></main>
+
+    <form class="w-add" id="wAdd" autocomplete="off" hidden>
+      <input type="text" id="wText" maxlength="240" aria-label="Add a task to your own board" title="Try: Call the bank tomorrow !high">
+      <button type="submit" aria-label="Add the task">+</button>
+    </form>
+    <div class="w-note" id="wNote" role="status"></div>
+
+    <div class="w-help" id="wHelp" hidden>
+      <dl>
+        <dt><kbd>N</kbd></dt><dd>Add a task</dd>
+        <dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Today, Tomorrow, Both</dd>
+        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Walk the list</dd>
+        <dt><kbd>Space</kbd></dt><dd>Tick a time block</dd>
+        <dt><kbd>Enter</kbd></dt><dd>Open a task in Vertex</dd>
+        <dt><kbd>P</kbd></dt><dd>On top, on the desktop, normal</dd>
+        <dt><kbd>O</kbd></dt><dd>Open Vertex</dd>
+        <dt><kbd>?</kbd></dt><dd>Show or hide this list</dd>
+      </dl>
+    </div>
 
     <footer class="w-foot">
       <button type="button" class="w-link" id="wOpen">Open Vertex</button>

@@ -9,6 +9,8 @@
 
 const SignInScene = (() => {
   const box = (cls, inner = '') => `<div class="box ${cls}"><i class="face front">${inner}</i><i class="face side"></i><i class="face foot"></i></div>`;
+  /** A box seen from every side, for the pieces that turn over. */
+  const solid = (cls, inner = '') => `<div class="box ${cls}"><i class="face front">${inner}</i><i class="face side"></i><i class="face foot"></i><i class="face right"></i><i class="face top"></i><i class="face back"></i></div>`;
   const lines = '<b></b><b class="short"></b>';
   const column = (name, cards) => box(`col ${name}`) + cards.map(c => box(`card ${name} ${c}`, lines)).join('');
 
@@ -16,9 +18,9 @@ const SignInScene = (() => {
     if (!el) return;
     el.innerHTML = `<div class="scene-world">
       ${box('slab')}
-      ${column('c1', ['r1', 'r2', 'r3'])}${column('c2', ['r1'])}${column('c3', ['r1', 'r2'])}
-      ${box('card mover', lines)}
-      ${box('token', '✓')}
+      ${column('c1', ['r1', 'r2'])}${column('c2', ['r1'])}${column('c3', ['r1', 'r2'])}
+      ${solid('card mover', lines)}
+      ${solid('token', '✓')}
     </div>`;
     const calm = matchMedia('(prefers-reduced-motion: reduce)');
     const world = el.firstElementChild;
