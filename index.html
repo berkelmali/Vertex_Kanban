@@ -6,6 +6,7 @@
   <meta name="description" content="Vertex KANBAN System - Task management, team hierarchy, and personal planning">
   <title>Vertex KANBAN System</title>
   <link rel="icon" type="image/png" href="logokanban.png">
+  <script src="js/theme.js"></script>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -22,6 +23,10 @@
   <!-- ═══════════ AUTH VIEW ═══════════ -->
   <div class="auth-view" id="authView">
     <div class="auth-bg"></div>
+    <div class="auth-hero">
+      <p class="auth-hero-title">Boards for your day, your team and your company.</p>
+      <div class="auth-scene" id="authScene" aria-hidden="true"></div>
+    </div>
     <div class="auth-container">
       <div class="auth-card">
         <div class="auth-logo">
@@ -163,6 +168,8 @@
           <div class="guide-item"><div class="guide-icon">↳</div><div><strong>Delegate & threads</strong><p>Managers can delegate a task down to their team. Hovering any linked card draws ink threads across columns.</p></div></div>
           <div class="guide-item"><div class="guide-icon">✅</div><div><strong>Approval</strong><p>Tasks marked "Require approval" go to In Review; the owner or manager approves or asks for a revision.</p></div></div>
           <div class="guide-item"><div class="guide-icon">🖱️</div><div><strong>Focus & drag</strong><p>Hover a card to bring it forward. Drag cards between columns; columns you cannot use are dimmed.</p></div></div>
+          <div class="guide-item"><div class="guide-icon">⚡</div><div><strong>Quick add</strong><p>Type under a column: "Send the offer friday !high @vertex.id". Enter adds it.</p></div></div>
+          <div class="guide-item"><div class="guide-icon">⌨</div><div><strong>Ctrl+K and shortcuts</strong><p>Ctrl+K finds any task, board or action. Press ? for all keys.</p></div></div>
           <div class="guide-item"><div class="guide-icon">🗂</div><div><strong>Stacked view</strong><p>Use the Comfort / Stacked switch in the top bar to fold cards into a deck.</p></div></div>
           <div class="guide-item"><div class="guide-icon">🔔</div><div><strong>Notifications</strong><p>You get notified when you are assigned, reviewed or commented on. Click one to jump to the task.</p></div></div>
           <div class="guide-item"><div class="guide-icon">🧪</div><div><strong>Try two people</strong><p>Open a second tab and sign in as someone else: changes show up live in both.</p></div></div>
@@ -193,7 +200,7 @@
     <div class="main-content">
       <!-- Top Bar -->
       <div class="topbar">
-        <button class="btn-icon btn-ghost" id="menuToggle" style="display:none" aria-label="Menu">
+        <button class="btn-icon btn-ghost" id="menuToggle" aria-label="Show or hide the sidebar" title="Sidebar (B)">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
         </button>
         <div class="topbar-heading">
@@ -205,7 +212,29 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <input type="text" placeholder="Search tasks..." id="searchInput">
           </div>
-          <div class="filter-group">
+          <div class="filter-wrap" id="filterWrap">
+          <button class="btn btn-ghost btn-sm" id="filterBtn" type="button" aria-expanded="false" aria-controls="filterPop">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+            <span class="filter-btn-label">Filter</span><span class="filter-count" id="filterCount" hidden></span>
+          </button>
+          <div class="filter-pop" id="filterPop" hidden>
+            <label for="filterSort">Sort cards by</label>
+            <select class="filter-select" id="filterSort">
+              <option value="created">Date added</option>
+              <option value="due">Due date</option>
+              <option value="priority">Priority</option>
+              <option value="updated">Last change</option>
+              <option value="title">Title</option>
+            </select>
+            <label for="filterDue">Due</label>
+            <select class="filter-select" id="filterDue">
+              <option value="">Any time</option>
+              <option value="overdue">Overdue</option>
+              <option value="today">Today</option>
+              <option value="week">Next 7 days</option>
+              <option value="none">No due date</option>
+            </select>
+            <label for="filterPriority">Priority</label>
             <select class="filter-select" id="filterPriority" aria-label="Filter by priority">
               <option value="">All Priorities</option>
               <option value="critical">Critical</option>
@@ -213,9 +242,12 @@
               <option value="medium">Medium</option>
               <option value="low">Low</option>
             </select>
+            <label for="filterAssignee" id="filterAssigneeLabel">Member</label>
             <select class="filter-select" id="filterAssignee" aria-label="Filter by member">
               <option value="">All Members</option>
             </select>
+            <button class="btn btn-ghost btn-sm" id="filterClear" type="button">Clear filters</button>
+          </div>
           </div>
           <button class="btn btn-ghost btn-sm share-btn" id="shareBtn" hidden></button>
           <div class="segmented density-toggle" role="group" aria-label="Card density">
@@ -229,6 +261,13 @@
             </button>
           </div>
         </div>
+        <button class="btn btn-ghost btn-sm palette-btn" id="paletteBtn" type="button" title="Find a task, board or action (Ctrl+K)" aria-label="Find a task, board or action">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><kbd>Ctrl K</kbd>
+        </button>
+        <button class="btn-icon btn-ghost" id="themeBtn" type="button" title="Light or dark theme" aria-label="Switch between light and dark theme">
+          <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg>
+          <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        </button>
         <button class="btn-icon btn-ghost notification-btn" id="notifBtn" aria-label="Notifications">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
           <span class="badge" id="notifBadge" style="display:none">0</span>
@@ -237,7 +276,7 @@
 
       <!-- Views -->
       <div class="views">
-        <div class="view board-view" data-view="board"><div class="board" id="board"></div></div>
+        <div class="view board-view" data-view="board"><div class="board-summary" id="boardSummary"></div><div class="board" id="board"></div></div>
         <div class="view" data-view="today" id="viewToday"></div>
         <div class="view" data-view="week" id="viewWeek"></div>
         <div class="view" data-view="assigned" id="viewAssigned"></div>
@@ -438,6 +477,39 @@
     </div>
   </div>
 
+  <!-- ═══════════ COMMAND PALETTE ═══════════ -->
+  <div class="modal-overlay palette-overlay" id="paletteOverlay">
+    <div class="palette" role="dialog" aria-modal="true" aria-label="Find a task, board or action">
+      <input type="text" class="palette-input" id="paletteInput" placeholder="Find a task, board or action…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-label="Find a task, board or action">
+      <div class="palette-list" id="paletteList" role="listbox" aria-label="Results"></div>
+      <div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+    </div>
+  </div>
+
+  <!-- ═══════════ KEYBOARD SHORTCUTS ═══════════ -->
+  <div class="modal-overlay" id="helpModal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+      <div class="modal-header">
+        <h3 id="helpTitle">Keyboard shortcuts</h3>
+        <button class="modal-close" id="helpClose" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <dl class="key-list">
+          <dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>Find a task, board or action</dd>
+          <dt><kbd>N</kbd></dt><dd>New task on the open board</dd>
+          <dt><kbd>/</kbd></dt><dd>Search the board</dd>
+          <dt><kbd>B</kbd></dt><dd>Show or hide the sidebar</dd>
+          <dt><kbd>G</kbd> then <kbd>T</kbd> <kbd>W</kbd> <kbd>A</kbd></dt><dd>Go to Today, This week, Assigned to me</dd>
+          <dt><kbd>G</kbd> then <kbd>R</kbd> <kbd>L</kbd> <kbd>E</kbd></dt><dd>Go to Needs review, Workload, Team</dd>
+          <dt><kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd></dt><dd>On a card: go to the next card</dd>
+          <dt><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>On a card: move it to the next column</dd>
+          <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>Undo, while an Undo message is showing</dd>
+          <dt><kbd>Esc</kbd></dt><dd>Close</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+
   <!-- ═══════════ TOAST CONTAINER ═══════════ -->
   <div class="toast-container" id="toastContainer"></div>
 
@@ -456,6 +528,7 @@
   <script src="js/notification.js"></script>
   <script src="js/quiet.js"></script>
   <script src="js/planner.js"></script>
+  <script src="js/quickadd.js"></script>
   <script src="js/board.js"></script>
   <script src="js/modal.js"></script>
   <script src="js/workspace.js"></script>
@@ -465,6 +538,8 @@
   <script src="js/account.js"></script>
   <script src="js/demo.js"></script>
   <script src="js/router.js"></script>
+  <script src="js/palette.js"></script>
+  <script src="js/scene.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

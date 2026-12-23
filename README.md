@@ -20,11 +20,15 @@ It supports solo users and whole companies: an owner can assign work down an Own
 - **📌 Hierarchical Assignment**: Owners assign to anyone, managers to themselves and their team, employees only to themselves. Each person sees the company tasks their position allows.
 - **✅ Approval Workflow**: Mark a task "Require approval when completed". The assignee sends it to **In Review** with a note; the owner, the assigner or the assignee's manager **approves** it or **requests a revision** with feedback.
 - **☀ Private Personal Planning**: *Today* (Top 3 focus, hourly time blocks 08:00–22:00, private to-dos, notes) and *This week* calendar. Drag company tasks onto your timeline; their status stays in sync while your plan stays visible only to you — bosses included. At the end of the day, **🌙 Close the day** moves unticked time blocks and Top 3 to tomorrow, at the same hours where they are free, with one Undo. **Quiet hours** (in your account) keep other people's notifications out of pop-ups and Windows alerts outside your working hours or during a one-hour focus; they stay in your panel, and you get one summary when quiet ends.
-- **📈 Team Workload Dashboard**: Active, in-review, overdue and recently done work per person, with quick reassignment.
+- **📈 Team Workload Dashboard**: Active, in-review, overdue and recently done work per person, with quick reassignment, and two charts: work finished per day over the last 14 days, and open work due in the next 7 (each also as a table).
 - **🔔 Targeted Notifications**: Every notification has a recipient: "assigned you", "sent for review", "approved", "requested a revision", comments and change requests. Clicking one opens the task. Text from other users is always escaped.
 - **☁ Cloud Sync with Firebase**: With Firebase configured, accounts use Firebase Authentication and all data lives in Cloud Firestore, so the boss and employees work together from their own devices in real time. Firestore security rules enforce who can read and change what (hierarchy, private plans, board roles, invites). Without configuration the app runs in **local mode** in the browser.
 - **👥 Live Multi-User on One Device**: In local mode, sessions are per browser tab and tabs sync instantly — sign in as the boss in one tab and as an employee in another to watch assignments and approvals arrive live.
-- **🔍 Real-Time Search & Filters**, **⏰ Reminders & Overdue Alerts**, **🔐 Salted SHA-256 passwords** (older accounts are upgraded on their next login).
+- **⚡ Quick Add**: Type a task under any column and press Enter. `Send the offer friday !high @elif.demir` sets the due date (`today`, `tomorrow`, a weekday, `+3d`, `2027-01-15`, at the end of the line), priority and assignee; a line under the field shows what will be created.
+- **⌨ Command Palette & Shortcuts**: `Ctrl+K` finds any task, board, page or action you can reach. `N` new task, `/` search, `B` sidebar, `G` then a letter for pages, arrows to walk the cards, `Shift` + `←`/`→` to move one. `?` lists them all.
+- **🌗 Light & Dark Theme**: Follows the system until you choose, from the top bar or **My account** (kept per device). Text in both is checked for WCAG AA contrast.
+- **🔎 Filter, Sort & Board Summary**: Filter by due date, priority and member, sort by due date, priority, title or last change; the line above the board shows progress, overdue and upcoming work. **⧉ Duplicate** copies a task from its ⋯ menu.
+- **🔍 Real-Time Search**, **⏰ Reminders & Overdue Alerts**, **🔐 Salted SHA-256 passwords** (older accounts are upgraded on their next login).
 
 ---
 
@@ -44,6 +48,8 @@ Vanilla HTML5, CSS3 and ES6+ JavaScript with no build step. Modules follow the *
 | `TaskManager` (`task.js`) | Task CRUD, status flow, review/approve/revision, comments |
 | `NotificationManager` (`notification.js`) | Per-recipient feed, toasts, reminders |
 | `PersonalPlanner` (`planner.js`) | Today planner and week calendar |
+| `QuickAdd` (`quickadd.js`), `Palette` (`palette.js`) | One-line task entry; Ctrl+K search and keyboard shortcuts |
+| `Theme` (`theme.js`), `SignInScene` (`scene.js`) | Light / dark theme (loaded before the stylesheet); the CSS 3D board on the sign-in page |
 | `BoardRenderer`, `ModalController`, `WorkspaceViews`, `TeamView` | Board, dialogs, Assigned / Review / Workload views, team & org chart |
 | `ShareDialog` (`share.js`), `AccountView` (`account.js`) | Sharing a board or company project; the My account page |
 | `Router`, `App` | Hash routes (`#/board/:id`, `#/today`, `#/week`, `#/assigned`, `#/review`, `#/team`, `#/dashboard`, `#/account`) and bootstrapping |

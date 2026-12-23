@@ -1,0 +1,37 @@
+/* ═══════════════════════════════════════════
+   SIGN-IN SCENE — A small kanban board in CSS 3D
+   Vertex KANBAN System
+
+   Decoration only (aria-hidden): every block is a real box with a
+   front, side and bottom face, in plain CSS transforms. It follows
+   the pointer a little, and stands still with reduced motion.
+   ═══════════════════════════════════════════ */
+
+const SignInScene = (() => {
+  const box = (cls, inner = '') => `<div class="box ${cls}"><i class="face front">${inner}</i><i class="face side"></i><i class="face foot"></i></div>`;
+  const lines = '<b></b><b class="short"></b>';
+  const column = (name, cards) => box(`col ${name}`) + cards.map(c => box(`card ${name} ${c}`, lines)).join('');
+
+  function init(el) {
+    if (!el) return;
+    el.innerHTML = `<div class="scene-world">
+      ${box('slab')}
+      ${column('c1', ['r1', 'r2', 'r3'])}${column('c2', ['r1'])}${column('c3', ['r1', 'r2'])}
+      ${box('card mover', lines)}
+      ${box('token', '✓')}
+    </div>`;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    const world = el.firstElementChild;
+    let frame = null;
+    window.addEventListener('pointermove', e => {
+      if (frame || calm.matches || e.pointerType === 'touch' || !el.offsetParent) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        world.style.setProperty('--px', (e.clientX / window.innerWidth - 0.5).toFixed(3));
+        world.style.setProperty('--py', (e.clientY / window.innerHeight - 0.5).toFixed(3));
+      });
+    }, { passive: true });
+  }
+
+  return { init };
+})();

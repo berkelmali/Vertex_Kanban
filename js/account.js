@@ -143,6 +143,13 @@ const AccountView = (() => {
             </section>
 
             <section class="table-card account-card">
+              <div class="card-head"><h3>Appearance</h3><span class="muted small">On this device</span></div>
+              <div class="segmented" role="group" aria-label="Theme">
+                ${Theme.MODES.map(m => `<button type="button" class="seg-btn${Theme.get() === m ? ' active' : ''}" aria-pressed="${Theme.get() === m}" data-acc="theme" data-id="${m}">${{ system: 'Same as system', light: 'Light', dark: 'Dark' }[m]}</button>`).join('')}
+              </div>
+            </section>
+
+            <section class="table-card account-card">
               <div class="card-head"><h3>Password</h3></div>
               <form id="passwordForm" class="account-form" autocomplete="off">
                 <div class="form-group"><label for="accPwCurrent">Current password</label><input class="form-input" id="accPwCurrent" data-focus-key="acc-pw1" type="password" autocomplete="current-password"></div>
@@ -219,6 +226,7 @@ const AccountView = (() => {
       r = await InviteManager.acceptCode(code);
       if (r.ok) { App.goToInviteTarget(r); return; }
     }
+    if (action === 'theme') { Theme.set(el.dataset.id); App.renderView(); return; }
     if (action === 'focus-hour') r = QuietHours.startFocus(60);
     if (action === 'focus-end') r = QuietHours.endFocus();
     if (action === 'focus-hour' || action === 'focus-end') { if (r.ok) App.renderView(); }

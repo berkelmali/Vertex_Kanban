@@ -237,6 +237,28 @@ const TaskManager = (() => {
     return { ok: true, task: saved };
   }
 
+  /** A copy in To Do on the same board. Comments, approval history and the reminder are not copied. */
+  function duplicate(id) {
+    const task = getById(id);
+    if (!task || !PermissionGuard.canViewTask(task)) return fail('Task not found');
+    const project = ProjectManager.getById(task.projectId);
+    if (!PermissionGuard.canCreateTaskIn(project)) return fail('You cannot add tasks to this project');
+    // People you may not assign yourself are left out; with nobody left, the copy is yours.
+    const allowed = PermissionGuard.assignableForProject(project);
+    const assigneeIds = (task.assigneeIds || []).filter(a => allowed.includes(a));
+    const parent = getById(task.parentTaskId);
+    return create({
+      projectId: task.projectId,
+      parentTaskId: parent && PermissionGuard.canDelegate(parent) ? parent.id : null,
+      title: `${task.title.slice(0, 133)} (copy)`,
+      description: task.description,
+      priority: task.priority,
+      dueDate: task.dueDate,
+      requiresApproval: task.requiresApproval,
+      assigneeIds: assigneeIds.length ? assigneeIds : [me()]
+    });
+  }
+
   function update(id, data) {
     const task = getById(id);
     if (!task) return fail('Task not found');
@@ -447,7 +469,7 @@ const TaskManager = (() => {
     STATUS_LABELS, PRIORITY_LABELS, STATUSES, statusesFor,
     getAll, getById, getVisible, getByProject, getAssignedTo, getAwaitingMyReview,
     getChildren, getChainStats, getFamilyIds,
-    create, update, moveTask, submitForReview, approve, requestRevision, requestChange,
+    create, duplicate, update, moveTask, submitForReview, approve, requestRevision, requestChange,
     addComment, getComments, deleteTask, deleteByProject, isOverdue, isDueSoon, watchers,
     computeVisibleTo, refreshOrgVisibility, setAssignees
   };
