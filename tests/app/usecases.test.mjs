@@ -1087,7 +1087,7 @@ await test('UC-M9 while quiet, your own reminder still rings and is not counted 
   const { Q, w, heard } = await quietPerson();
   Q.save({ focusUntil: later(3600000) });
   const board = w.ProjectManager.create({ name: 'Mine', scope: 'personal' }).project;
-  w.TaskManager.create({ projectId: board.id, title: 'Call the bank', dueDate: '2026-12-20', reminder: new Date().toISOString() });
+  w.TaskManager.create({ projectId: board.id, title: 'Call the bank', dueDate: w.Utils.addDays(w.Utils.dayStr(), 7), reminder: new Date().toISOString() });
   w.NotificationManager.startReminderChecker();
   w.NotificationManager.stopReminderChecker();
   const reminders = heard.filter(t => t.type === 'reminder');
