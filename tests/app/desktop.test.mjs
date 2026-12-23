@@ -150,6 +150,53 @@ await test('DESK-8 tabs: today, tomorrow, both; empty days and signed-out text',
   eq(w.run('[WidgetView.validTab("evil"), WidgetView.validMode("fullscreen")]'), ['today', 'top']);
 });
 
+await test('DESK-17 "Now" marks this hour\'s open blocks, otherwise "Next" the first one after; only today', async () => {
+  const w = newWorld(DESKTOP);
+  const block = (blockId, hour, done = false) => ({ id: blockId, hour, time: hour + ':00', title: blockId, done, taskId: null, color: null });
+  const day = { date: '2026-12-24', label: 'Today', focus: [{ title: 'F', done: true, taskId: null }], due: [], blocks: [block('a', 9, true), block('b', 10), block('c', 14)] };
+  const mark = (date, hour) => w.run(`WidgetView.highlight(${JSON.stringify(day)}, { date: '${date}', hour: ${hour} })`);
+  eq([mark('2026-12-24', 10), mark('2026-12-24', 9), mark('2026-12-24', 11), mark('2026-12-24', 20), mark('2026-12-25', 10)],
+    [{ b: 'Now' }, { b: 'Next' }, { c: 'Next' }, {}, {}]);
+  eq(w.run(`WidgetView.progress(${JSON.stringify(day)})`), { done: 2, total: 4 });
+  eq(w.run('WidgetView.progress({ blocks: [], focus: [] })'), null);
+});
+
+await test('DESK-18 quick add goes on your own board, due on the day shown unless the text says otherwise', async () => {
+  const { w, board, today, tomorrow, feed } = await person();
+  const shared = w.ProjectManager.create({ name: 'Team', scope: 'shared' }).project;
+  w.ProjectManager.setActive(shared.id);
+  const mine = w.ProjectManager.getPersonal()[0];
+  const add = (text, day = tomorrow) => w.run('WidgetFeed').quickAdd({ requestId: 'r1', day, text });
+  const r = add('Call the bank !high');
+  eq([r.id, r.ok, r.msg.startsWith('Added to ' + mine.name)], ['r1', true, true]);
+  const made = w.TaskManager.getAll().find(t => t.title === 'Call the bank');
+  eq([made.projectId, made.dueDate, made.priority, made.status], [mine.id, tomorrow, 'high', 'todo']);
+  eq(feed().days[1].due.map(t => t.title), ['Call the bank'], 'the widget would not show it');
+  add('Pay rent today');
+  eq(w.TaskManager.getAll().find(t => t.title === 'Pay rent').dueDate, today);
+  eq(w.TaskManager.getByProject(shared.id).length, 0, 'added to a shared board');
+  const count = w.TaskManager.getAll().length;
+  ok(!add('!high').ok && w.TaskManager.getAll().length === count, 'a task without a title was added');
+  await w.AuthManager.logout();
+  eq([add('Sneak in').ok, w.DataStore.all('tasks').length], [false, count], 'added while signed out');
+  ok(board);
+});
+
+await test('DESK-19 what the widget sends is what Rust accepts, and a reply travels with a feed only once', async () => {
+  const js = read('desktop/web/widget.js');
+  const rust = read('desktop/src-tauri/src/widget.rs');
+  const sent = [...js.matchAll(/kind: '([a-z-]+)'/g)].map(m => m[1]).sort();
+  const known = rust.slice(rust.indexOf('pub enum Action'), rust.indexOf('impl Action')).match(/^    [A-Z]\w+(?= \{)/gm)
+    .map(n => n.trim().replace(/(?!^)([A-Z])/g, '-$1').toLowerCase()).sort();
+  eq(sent, known, 'the widget and Rust disagree on the actions');
+  ok(/deny_unknown_fields/.test(rust), 'unknown fields are let through');
+  const max = rust.match(/MAX_QUICK_ADD_CHARS: usize = (\d+)/)[1];
+  ok(read('desktop/web/widget.html').includes(`maxlength="${max}"`), 'the field and Rust have different limits');
+  const bridge = read('desktop/web/bridge.js');
+  const at = bridge.indexOf('lastFeed = feed;');
+  ok(at > 0 && at < bridge.indexOf('...JSON.parse(feed), reply'), 'the reply became part of the remembered feed');
+});
+
 /* ═════════ W3. Desktop build and permissions ═════════ */
 group('W3. Desktop build and permissions');
 
@@ -160,7 +207,7 @@ await test('DESK-9 the desktop build adds the bridge; the website never ships it
   ok(app > 0 && built.indexOf('desktop/widget-feed.js') > app && built.indexOf('desktop/bridge.js') > app, 'desktop scripts missing or before app.js');
   ok(built.includes('desktop/desktop.css'), 'desktop stylesheet missing');
   ok(!read('index.html').includes('desktop/'), 'the website loads desktop files');
-  ['desktop/widget.html', 'desktop/widget.js', 'css/style.css', 'logokanban.png'].forEach(f => ok(existsSync(ROOT + 'desktop/dist/' + f), `${f} missing`));
+  ['desktop/widget.html', 'desktop/widget.js', 'js/theme.js', 'css/style.css', 'logokanban.png'].forEach(f => ok(existsSync(ROOT + 'desktop/dist/' + f), `${f} missing`));
   ['tests', 'desktop/src-tauri', 'firestore.rules'].forEach(f => ok(!existsSync(ROOT + 'desktop/dist/' + f), `${f} shipped in the app`));
 });
 

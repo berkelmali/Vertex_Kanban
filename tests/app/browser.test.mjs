@@ -574,6 +574,155 @@ await test('UI-18 phone, tablet and laptop widths: no page is wider than the win
   eq(wide, [], 'too wide [page, top bar, bell, view]');
 });
 
+await test('UI-19 board keys: Q quick add, F filters, V stacked; on a card C duplicates and T plans it', async () => {
+  const ids = await freshBoard();
+  await evaluate('document.activeElement.blur()');
+  await key('q');
+  ok(await evaluate(`document.activeElement.matches('.quick-add-input') && document.activeElement.value === ''`), 'Q did not reach the empty quick add field');
+  await evaluate('document.activeElement.blur()');
+  await key('f');
+  eq(await evaluate('document.activeElement.id'), 'filterSort', 'F did not open the filters');
+  await key('Escape');
+  await evaluate('document.activeElement.blur()');
+  await key('v');
+  eq(await evaluate('BoardRenderer.getDensity()'), 'compact');
+  await key('v');
+  const focus = id => evaluate(`document.querySelector('#board .task-card[data-task-id="${id}"]').focus()`);
+  await focus(ids.Alpha);
+  await key('c');
+  await until(`DataStore.find('tasks', t => t.title === 'Alpha (copy)').length === 1 && document.activeElement.dataset.taskId === '${ids.Alpha}'`, 'the copy, with focus back on Alpha');
+  await key('t');
+  await until(`PersonalPlanner.isPlanned('${ids.Alpha}') && document.activeElement.dataset.taskId === '${ids.Alpha}'`, 'Alpha to be planned');
+  await key('t');
+  await until(`!PersonalPlanner.isPlanned('${ids.Alpha}')`, 'Alpha to leave the plan');
+  await until(`document.activeElement.dataset.taskId === '${ids.Alpha}'`, 'focus on Alpha');
+  await key('e');
+  ok(await evaluate(`document.getElementById('taskModal').classList.contains('active') && document.getElementById('taskTitle').value === 'Alpha'`), 'E did not open Alpha for editing');
+  await evaluate('ModalController.closeTaskModal(); document.activeElement.blur()');
+  await settle();
+  await evaluate(`Router.go('today')`);
+  await until(`document.body.dataset.view === 'today'`, 'Today');
+  const heading = () => evaluate(`document.querySelector('#viewToday h2').textContent`);
+  const before = await heading();
+  await key('.');
+  ok((await heading()) !== before, '. did not go to the next day');
+  await key(',');
+  eq(await heading(), before, ', did not come back');
+});
+
+await test('UI-20 3D only when something happens: the card that changed column lands, others and later redraws stay flat', async () => {
+  const ids = await freshBoard();
+  const landed = () => evaluate(`[...document.querySelectorAll('#board .landed')].map(c => TaskManager.getById(c.dataset.taskId).title + (c.classList.contains('landed-done') ? ' turned' : ''))`);
+  eq(await landed(), [], 'cards land when a board opens');
+  await evaluate(`TaskManager.moveTask('${ids.Alpha}', 'inprogress')`);
+  await until(`TaskManager.getById('${ids.Alpha}').status === 'inprogress'`, 'the move');
+  await sleep(50);
+  eq(await landed(), ['Alpha']);
+  await evaluate(`TaskManager.moveTask('${ids.Beta}', 'done')`);
+  await sleep(50);
+  eq(await landed(), ['Beta turned']);
+  await settle();
+  await relabel(ids);
+  await evaluate(`BoardRenderer.render()`);
+  eq(await landed(), [], 'a plain redraw played it again');
+});
+
+await test('UI-23 the boxes of the sign-in scene stay 3D: nothing that flattens them is animated on a box', async () => {
+  const flat = await evaluate(`(() => {
+    const found = [];
+    for (const sheet of document.styleSheets) {
+      let rules; try { rules = [...sheet.cssRules]; } catch { continue; }
+      const frames = new Map(rules.filter(r => r instanceof CSSKeyframesRule).map(r => [r.name, r]));
+      for (const box of document.querySelectorAll('#authScene .box, #authScene .scene-world')) {
+        for (const name of getComputedStyle(box).animationName.split(', ')) {
+          if (frames.has(name) && /opacity|filter|clip-path/.test(frames.get(name).cssText)) found.push(name);
+        }
+      }
+    }
+    return [...new Set(found)];
+  })()`);
+  eq(flat, []);
+});
+
+await test('UI-21 with reduced motion nothing in the sign-in scene or on the board moves', async () => {
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  try {
+    const names = await evaluate(`(() => {
+      const probe = document.createElement('div');
+      probe.className = 'task-card landed landed-done';
+      document.body.append(probe);
+      const all = [...document.querySelectorAll('#authScene *'), probe].map(e => getComputedStyle(e).animationName);
+      const check = getComputedStyle(document.querySelector('#authScene .mover .front'), '::after').animationName;
+      probe.remove();
+      return [...new Set([...all, check])];
+    })()`);
+    eq(names, ['none']);
+  } finally {
+    await send('Emulation.setEmulatedMedia', { features: [] });
+  }
+});
+
+/* ═════════ U7. The desktop widget, with a stand-in for Tauri ═════════ */
+group('U7. Desktop widget page');
+
+await test('UI-22 the widget works by keyboard, keeps a failed quick add, and is readable in both themes', async () => {
+  const frame = `window.Tauri = { calls: [], on: {} }; window.__TAURI__ = {
+    core: { invoke: (cmd, args) => { Tauri.calls.push([cmd, args]); return Promise.resolve(cmd === 'widget_feed' ? Tauri.feed : null); } },
+    event: { listen: (name, fn) => { Tauri.on[name] = fn; return Promise.resolve(() => {}); } } };
+    const day = (date, label, blocks, due) => ({ date, label, blocks, due, focus: label === 'Today' ? [{ title: 'Ship it', done: true, taskId: 't9' }] : [] });
+    const pad = n => String(n).padStart(2, '0'), d = new Date(), today = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    Tauri.feed = { version: 1, signedIn: true, user: { name: 'Pia' }, today, days: [
+      day(today, 'Today', [{ id: 'b1', hour: d.getHours(), time: '09:00', title: 'Write', done: false, taskId: 't1', color: '#22c55e' }, { id: 'b2', hour: 23, time: '23:00', title: 'Read', done: true, taskId: null, color: null }],
+        [{ taskId: 't2', title: 'Late', priority: 'high', overdue: true, color: '#22c55e' }, { taskId: 't3', title: 'Soon', priority: 'critical', overdue: false, color: '#22c55e' }]),
+      day('2099-01-02', 'Tomorrow', [], [])] };`;
+  const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.pathname.endsWith('/widget.html')) { ${frame} }` });
+  await send('Page.navigate', { url: `http://127.0.0.1:${port}/desktop/web/widget.html` });
+  await until(`!!document.querySelector('#wBody .w-item')`, 'the widget');
+  await settle();
+  const calls = cmd => evaluate(`Tauri.calls.filter(c => c[0] === '${cmd}').map(c => c[1])`);
+  eq(await evaluate(`[document.querySelector('.is-now .w-title').textContent, document.getElementById('wRing').dataset.text]`), ['Write', '2/3']);
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`document.documentElement.dataset.theme = '${theme}'`);
+    await evaluate(`document.getElementById('wHelp').hidden = false`);
+    await settle();
+    eq(await lowContrast('#widget'), [], `hard to read in ${theme}`);
+    await evaluate(`document.getElementById('wHelp').hidden = true`);
+  }
+  // Walk the list, and keep the place when a new feed redraws it.
+  await key('ArrowDown'); await key('ArrowDown');
+  eq(await evaluate('document.activeElement.dataset.block'), 'b1');
+  await evaluate(`Tauri.on['widget://feed']({ payload: Tauri.feed })`);
+  eq(await evaluate('document.activeElement.dataset.block'), 'b1', 'a redraw lost the focus');
+  await key('2');
+  eq(await evaluate(`document.querySelector('[aria-selected="true"]').dataset.tab`), 'tomorrow');
+  // Quick add.
+  await key('n');
+  await type('Call the bank');
+  eq(await evaluate(`document.querySelector('[aria-selected="true"]').dataset.tab + document.getElementById('wText').value`), 'tomorrowCall the bank');
+  const reply = async (ok, msg) => {
+    const { action } = (await calls('widget_action')).at(-1);
+    await evaluate(`Tauri.on['widget://feed']({ payload: { ...Tauri.feed, reply: { id: '${action.requestId}', ok: ${ok}, msg: '${msg}' } } })`);
+    return action;
+  };
+  const field = () => evaluate(`[document.getElementById('wText').value, document.getElementById('wNote').textContent]`);
+  await key('Enter'); await key('Enter');
+  eq((await calls('widget_action')).length, 1, 'Enter twice added it twice');
+  const sent = await reply(false, 'No board');
+  eq([sent.kind, sent.day, sent.text], ['quick-add', '2099-01-02', 'Call the bank']);
+  eq(await field(), ['Call the bank', 'No board'], 'a failed add lost the text');
+  await key('Enter');
+  await reply(true, 'Added');
+  eq(await field(), ['', 'Added']);
+  await key('Escape');
+  await key('p');
+  eq((await calls('widget_set_mode')).map(c => c.mode), ['top', 'desktop']);
+  await key('?');
+  ok(await evaluate(`document.getElementById('wHelp').checkVisibility()`), '? did not show the keys');
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+  await until(`typeof AuthManager !== 'undefined' && !document.getElementById('bootOverlay').classList.contains('active')`, 'the app again', 30000);
+});
+
 /* ═════════ U4. App Check under the site's CSP ═════════ */
 group('U4. App Check');
 
