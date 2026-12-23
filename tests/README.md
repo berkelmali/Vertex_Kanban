@@ -157,6 +157,7 @@ presses Win+D twice (your windows hide and come back), so leave the mouse and ke
 
 ```bash
 cd desktop && npm run smoke                 # builds and tests the debug app
+cd desktop && npm run smoke -- --quiet       # the same without moving the mouse or pressing Win+D
 cd desktop && npm run smoke -- <path.exe>   # another build (close Vertex first)
 ```
 
