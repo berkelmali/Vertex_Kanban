@@ -96,5 +96,19 @@ const WidgetFeed = (() => {
     };
   }
 
-  return { VERSION, MAX_ITEMS, build };
+  /**
+   * The widget's quick add: the task goes on the person's own first personal board, never on a
+   * shared or company one, due on the day the widget shows unless the text names a date.
+   * Returns the reply the widget waits for: { id, ok, msg }.
+   */
+  function quickAdd({ requestId, day: date, text }) {
+    const reply = (ok, msg) => ({ id: requestId, ok, msg });
+    if (!AuthManager.getCurrentUser()) return reply(false, 'Sign in to Vertex first');
+    const board = ProjectManager.getPersonal()[0];
+    if (!board) return reply(false, 'Create a personal board in Vertex first');
+    const r = QuickAdd.create(text, board, 'todo', date);
+    return r.ok ? reply(true, `Added to ${board.name} · ${Utils.fmtShort(r.task.dueDate)}`) : reply(false, r.msg);
+  }
+
+  return { VERSION, MAX_ITEMS, build, quickAdd };
 })();
