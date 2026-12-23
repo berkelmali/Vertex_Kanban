@@ -82,6 +82,13 @@ node tests/app/usecases.test.mjs
 | UC-M9 | While quiet, your own reminder still shows and is not counted in the summary |
 | UC-M10 | While quiet, the overdue reminder is held back and counted; the summary reports it when quiet ends |
 | UC-M11 | A notification with no actor (your own note) is never held back |
+| UC-N1…2 | Quick add reads priority, people and a due date at the end of the line; words that only look like a command stay in the title |
+| UC-N3…4 | Quick add obeys the permission matrix: an employee cannot assign a colleague, a viewer cannot add |
+| UC-N5 | Cards sort and filter by due date, priority, title and last change; the stored list is not reordered |
+| UC-N6…7 | A duplicate starts fresh in To Do (no reminder, approval or completion); people you may not assign are left out; a task you cannot see cannot be copied |
+| UC-N8 | Ctrl+K search finds by any word, ignores accents, and never shows hidden tasks or pages |
+| UC-N9 | Workload charts count finished work per day and open work by due date |
+| UC-N10 | The theme follows the device until you choose; unknown themes are refused |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -176,6 +183,13 @@ keyboard are not used, and nothing appears on screen.
 | UI-9 | 🌙 Close the day on the Today page moves the unticked blocks and the open focus to tomorrow; the toast's Undo brings them back |
 | UI-10 | The Close the day button is only on today's page, and only while something is unfinished |
 | UI-11 | Focus for an hour, set on the account page, holds back another person's notification; ending focus shows them again |
+| UI-12 | Light and dark: the text of every page, the task details and the task form meets WCAG AA contrast (measured from computed colours; `VERTEX_VERBOSE=1` lists every finding) |
+| UI-13 | Quick add: a typed line and Enter adds the card, and the field is ready for the next |
+| UI-14 | Filter and sort: order, hidden cards announced, Escape, Clear |
+| UI-15 | Ctrl+K takes focus, Enter opens the task found, Escape closes |
+| UI-16 | On a card, Shift+arrow moves it and keeps it focused; arrows walk between cards |
+| UI-17 | Single-key shortcuts work on the page, never while typing |
+| UI-18 | At 375, 768, 1024 and 1280 px no page is wider than the window and the bell stays reachable |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in

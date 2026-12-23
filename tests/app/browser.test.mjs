@@ -393,6 +393,187 @@ await test('UI-11 focus for an hour, set on the account page, holds back others\
   ok(/Shown after focus/.test(await evaluate(`document.getElementById('toastContainer').textContent`)), 'the wrong notification was shown');
 });
 
+/* ═════════ U6. Theme, board tools and keyboard ═════════ */
+group('U6. Theme, board tools and keyboard');
+const KEYS = { Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+/** A real key press in the hidden page. modifiers: 2 = Ctrl, 8 = Shift. */
+async function key(name, modifiers = 0) {
+  const code = KEYS[name] || name.toUpperCase().charCodeAt(0);
+  const text = name === 'Enter' ? '\r' : name.length === 1 && !modifiers ? name : undefined;
+  await send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: name, windowsVirtualKeyCode: code, modifiers, ...(text ? { text } : {}) });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, windowsVirtualKeyCode: code, modifiers });
+  await sleep(60);
+  await settle();
+}
+const type = async text => { await send('Input.insertText', { text }); await settle(); };
+const quick = status => `[data-focus-key="quick-${status}"]`;
+
+/** Text whose contrast with what is behind it is below WCAG AA (4.5, or 3 for large text). */
+const lowContrast = root => evaluate(`(() => {
+  const nums = c => { const m = c.match(/[\\d.]+/g).map(Number); return [m[0], m[1], m[2], m[3] ?? 1]; };
+  const over = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3]));
+  const lum = c => c.slice(0, 3).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  // Every colour that can be behind the element (a gradient gives one per stop).
+  const behind = el => {
+    const layers = [];
+    for (let e = el; e; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      const stops = s.backgroundImage.includes('gradient') && !s.backgroundImage.includes('repeating') ? s.backgroundImage.match(/rgba?\\([^)]+\\)/g).map(nums) : null;
+      if (stops) { layers.push(stops); if (stops.every(c => c[3] === 1)) break; }
+      const c = nums(s.backgroundColor);
+      if (c[3] > 0) layers.push([c]);
+      if (c[3] === 1) break;
+    }
+    return layers.reverse().reduce((under, tops) => under.flatMap(u => tops.map(t => over(t, u))), [[255, 255, 255]]);
+  };
+  const found = new Map();
+  for (const el of document.querySelectorAll(${JSON.stringify(root)} + ' *')) {
+    const own = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data.trim()).join(' ').trim();
+    if (!/[\\p{L}\\p{N}]/u.test(own) || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest('[aria-hidden="true"], :disabled, option')) continue;
+    const s = getComputedStyle(el);
+    const size = parseFloat(s.fontSize);
+    const need = size >= 24 || (size >= 18.66 && s.fontWeight >= 700) ? 3 : 4.5;
+    const worst = Math.min(...behind(el).map(bg => ratio(over(nums(s.color), bg), bg)));
+    const name = el.tagName.toLowerCase() + '.' + [...el.classList].join('.');
+    if (worst < need && !found.has(name)) found.set(name, name + ' "' + own.slice(0, 24) + '" ' + worst.toFixed(2));
+  }
+  return [...found.values()];
+})()`);
+
+await test('UI-12 light and dark: text on every page is readable (WCAG AA contrast)', async () => {
+  await closeDetails();
+  const seeded = await evaluate(`DataStore.find('projects', p => p.name === 'Mobile App v2')[0].id`);
+  const bad = [];
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`Theme.set('${theme}')`);
+    eq(await evaluate('document.documentElement.dataset.theme'), theme, 'the theme was not applied');
+    for (const page of ['board', 'today', 'week', 'assigned', 'review', 'dashboard', 'team', 'account']) {
+      await evaluate(`Router.go('${page}'${page === 'board' ? `, '${seeded}'` : ''})`);
+      await until(`document.body.dataset.view === '${page}'`, page);
+      await point(NOWHERE);
+      await settle();
+      for (const line of await lowContrast('#appView')) bad.push(`${theme} ${page}: ${line}`);
+    }
+    await evaluate(`Router.go('board', '${seeded}')`);
+    await until(`document.body.dataset.view === 'board'`, 'the board');
+    await evaluate(`ModalController.openDetailModal(DataStore.find('tasks', t => t.projectId === '${seeded}')[0].id)`);
+    await settle();
+    for (const line of await lowContrast('#taskDetailModal')) bad.push(`${theme} details: ${line}`);
+    await closeDetails();
+    await evaluate(`ModalController.openTaskModal('todo')`);
+    await settle();
+    for (const line of await lowContrast('#taskModal')) bad.push(`${theme} form: ${line}`);
+    await key('Escape');
+    await evaluate(`ModalController.closeTaskModal()`);
+    await settle();
+  }
+  await evaluate(`Theme.set('light')`);
+  if (process.env.VERTEX_VERBOSE) console.log([...new Set(bad)].join('\n'));
+  eq([...new Set(bad)], [], 'hard to read');
+});
+
+await test('UI-13 quick add: typing a line and Enter adds the card and keeps the field ready for the next', async () => {
+  await freshBoard();
+  await click(await centre(quick('todo')));
+  await type('Call the bank tomorrow !high');
+  ok(/Due .+ · High/.test(await evaluate(`document.querySelector('[data-quick-add="todo"]').nextElementSibling.textContent`)), 'the preview is missing');
+  await key('Enter');
+  await until(`[...document.querySelectorAll('#board .column[data-status="todo"] .task-card-title')].some(t => t.textContent.trim() === 'Call the bank')`, 'the new card');
+  const t = JSON.parse(await evaluate(`JSON.stringify(DataStore.find('tasks', t => t.title === 'Call the bank').map(t => [t.priority, t.dueDate === Utils.addDays(Utils.dayStr(), 1)]))`));
+  eq(t, [['high', true]], 'the task');
+  await until(`document.activeElement.matches('${quick('todo').replace(/"/g, '\\"')}') && document.activeElement.value === ''`, 'the field to be ready again');
+});
+
+await test('UI-14 filter and sort: the menu orders cards, hides what does not match, says so, and clears', async () => {
+  const ids = await freshBoard();
+  await evaluate(`(() => { TaskManager.update('${ids.Gamma}', { priority: 'critical', dueDate: Utils.addDays(Utils.dayStr(), -1) }); })()`);
+  await settle();
+  const titles = () => evaluate(`[...document.querySelectorAll('#board .column[data-status="todo"] .task-card')].map(c => TaskManager.getById(c.dataset.taskId).title)`);
+  const pick = (field, value) => evaluate(`(() => { const f = document.getElementById('${field}'); f.value = '${value}'; f.dispatchEvent(new Event('change', { bubbles: true })); })()`).then(settle);
+  await click(await centre('#filterBtn'));
+  ok(await evaluate(`document.getElementById('filterPop').checkVisibility()`), 'the menu did not open');
+  await pick('filterSort', 'priority');
+  eq(await titles(), ['Gamma', 'Alpha', 'Beta'], 'order by priority');
+  await pick('filterDue', 'overdue');
+  eq(await titles(), ['Gamma'], 'overdue only');
+  ok(/Showing 1 of 4/.test(await evaluate(`document.getElementById('boardSummary').textContent`)), 'the board does not say cards are hidden');
+  eq(await evaluate(`document.getElementById('filterCount').textContent`), '1');
+  await key('Escape');
+  ok(!(await evaluate(`document.getElementById('filterPop').checkVisibility()`)), 'Escape did not close the menu');
+  await click(await centre('#boardSummary [data-clear-filters]'));
+  eq((await titles()).length, 3, 'Clear did not bring the cards back');
+  await pick('filterSort', 'created');
+});
+
+await test('UI-15 Ctrl+K opens the search, and Enter opens the task it found', async () => {
+  const ids = await freshBoard();
+  await key('k', 2);
+  await until(`document.activeElement.id === 'paletteInput'`, 'the field to take focus');
+  await type('delta');
+  eq(await evaluate(`document.querySelector('#paletteList [aria-selected="true"] .palette-label').textContent`), 'Delta');
+  await key('Enter');
+  await until(`document.getElementById('taskDetailModal').classList.contains('active')`, 'the details of Delta');
+  ok(!(await evaluate(`document.getElementById('paletteOverlay').classList.contains('active')`)), 'the search stayed open');
+  await closeDetails();
+  await key('k', 2);
+  await key('Escape');
+  ok(!(await evaluate(`document.getElementById('paletteOverlay').classList.contains('active')`)), 'Escape did not close the search');
+  ok(ids.Delta);
+});
+
+await test('UI-16 on a card, Shift+arrow moves it to the next column and keeps it focused; arrows walk', async () => {
+  const ids = await freshBoard();
+  const focused = () => evaluate(`document.activeElement.dataset.taskId || ''`);
+  await evaluate(`document.querySelector('#board .task-card[data-task-id="${ids.Alpha}"]').focus()`);
+  await key('ArrowDown');
+  eq(await focused(), ids.Beta, 'arrow down');
+  await key('ArrowRight', 8);
+  await until(`TaskManager.getById('${ids.Beta}').status === 'inprogress' && document.activeElement.dataset.taskId === '${ids.Beta}'`, 'Beta to move with focus');
+  await key('ArrowLeft');
+  ok([ids.Alpha, ids.Gamma].includes(await focused()), 'arrow left did not reach To Do');
+});
+
+await test('UI-17 shortcuts work on the page but never while typing', async () => {
+  await freshBoard();
+  await evaluate('document.activeElement.blur()');
+  await key('b');
+  ok(await evaluate(`!document.getElementById('sidebar').checkVisibility()`), 'B did not hide the sidebar');
+  await key('b');
+  ok(await evaluate(`document.getElementById('sidebar').checkVisibility()`), 'B did not bring the sidebar back');
+  await click(await centre('#searchInput'));
+  await key('b');
+  eq(await evaluate(`[document.getElementById('sidebar').checkVisibility(), document.getElementById('searchInput').value]`), [true, 'b'], 'typing b ran a shortcut');
+  await evaluate(`BoardRenderer.clearFilters(); document.activeElement.blur()`);
+  await key('g'); await key('t');
+  await until(`document.body.dataset.view === 'today'`, 'G T to open Today');
+});
+
+await test('UI-18 phone, tablet and laptop widths: no page is wider than the window, and the bell stays reachable', async () => {
+  const wide = [];
+  try {
+    for (const [width, height] of [[375, 812], [768, 1024], [1024, 768], [1280, 800]]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      for (const page of ['board', 'today', 'dashboard', 'account']) {
+        await evaluate(`Router.go('${page}'${page === 'board' ? ", DataStore.find('projects', p => p.name === 'Mobile App v2')[0].id" : ''})`);
+        await until(`document.body.dataset.view === '${page}'`, page);
+        await settle();
+        const r = await evaluate(`(() => {
+          const bar = document.querySelector('.topbar'), bell = document.getElementById('notifBtn').getBoundingClientRect();
+          const view = document.querySelector('.view.active');
+          return [document.documentElement.scrollWidth <= innerWidth, bar.scrollWidth <= bar.clientWidth, bell.right <= innerWidth && bell.left >= 0,
+            '${page}' === 'board' || view.scrollWidth <= view.clientWidth];
+        })()`);
+        if (r.includes(false)) wide.push([width, page, r]);
+      }
+    }
+  } finally {
+    await send('Emulation.clearDeviceMetricsOverride');
+    await settle();
+  }
+  eq(wide, [], 'too wide [page, top bar, bell, view]');
+});
+
 /* ═════════ U4. App Check under the site's CSP ═════════ */
 group('U4. App Check');
 

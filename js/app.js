@@ -16,6 +16,7 @@ const App = (() => {
 
   /* ═════════ BOOT ═════════ */
   const PENDING_INVITE_KEY = 'vertex_pending_invite';
+  const SIDEBAR_KEY = 'vertex_pref_sidebar';
 
   const DEMO_AFTER_RELOAD = 'vertex_open_demo';
   let authFlowActive = false;   // a login/sign-up handler will show the app itself
@@ -34,6 +35,8 @@ const App = (() => {
     ModalController.init();
     bindAuth();
     bindShell();
+    Palette.init();
+    SignInScene.init($('authScene'));
     Router.init(renderView);
 
     let mode = Backend.preferredMode();
@@ -679,12 +682,24 @@ const App = (() => {
     $('searchInput').addEventListener('input', e => BoardRenderer.setSearch(e.target.value));
     $('filterPriority').addEventListener('change', e => BoardRenderer.setPriorityFilter(e.target.value));
     $('filterAssignee').addEventListener('change', e => BoardRenderer.setAssigneeFilter(e.target.value));
+    $('filterDue').addEventListener('change', e => BoardRenderer.setDueFilter(e.target.value));
+    $('filterSort').addEventListener('change', e => BoardRenderer.setSort(e.target.value));
+    $('filterClear').addEventListener('click', () => BoardRenderer.clearFilters());
+    $('filterBtn').addEventListener('click', () => showFilters($('filterPop').hidden));
+    document.addEventListener('click', e => { if (!e.target.closest('#filterWrap')) showFilters(false); });
+    $('filterWrap').addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || $('filterPop').hidden) return;
+      e.stopPropagation();
+      showFilters(false);
+      $('filterBtn').focus();
+    });
+    $('themeBtn').addEventListener('click', () => { Theme.toggle(); if (currentView === 'account') renderView(); });
     document.querySelectorAll('[data-density]').forEach(btn => btn.addEventListener('click', () => BoardRenderer.setDensity(btn.dataset.density)));
 
     $('notifBtn').addEventListener('click', toggleNotifPanel);
     $('notifCloseBtn').addEventListener('click', () => $('notifPanel').classList.remove('open'));
     $('clearNotifs').addEventListener('click', () => NotificationManager.clearAll());
-    $('menuToggle').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+    $('menuToggle').addEventListener('click', toggleSidebar);
     $('guideToggle').addEventListener('click', () => $('sidebarGuide').classList.toggle('open'));
     $('orgSwitcher').addEventListener('click', e => { e.stopPropagation(); showOrgMenu(); });
     $('shareBtn').addEventListener('click', () => { const pid = ProjectManager.getActive(); if (pid) ShareDialog.open(pid); });
@@ -715,8 +730,19 @@ const App = (() => {
     });
 
     document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !isEditing()) refresh(); }, 0));
-    checkResponsive();
-    window.addEventListener('resize', checkResponsive);
+    document.body.classList.toggle('sidebar-collapsed', localStorage.getItem(SIDEBAR_KEY) === 'collapsed');
+  }
+
+  function showFilters(open) {
+    $('filterPop').hidden = !open;
+    $('filterBtn').setAttribute('aria-expanded', String(open));
+  }
+
+  /** Phones slide the sidebar over the page; wider windows fold it away and remember that. */
+  function toggleSidebar() {
+    if (window.innerWidth <= 768) { $('sidebar').classList.toggle('open'); return; }
+    const collapsed = document.body.classList.toggle('sidebar-collapsed');
+    localStorage.setItem(SIDEBAR_KEY, collapsed ? 'collapsed' : 'open');
   }
 
   function navItem(view, icon, label, { param = null, count = 0, countCls = '' } = {}) {
@@ -918,6 +944,7 @@ const App = (() => {
       <button data-menu="view">👁️ View details</button>
       ${PermissionGuard.canEditTask(task) ? '<button data-menu="edit">✏️ Edit</button>' : ''}
       ${canDel ? `<button data-menu="delegate">↳ ${task.scope === 'org' ? 'Delegate a piece' : 'Split sub-task'}</button>` : ''}
+      ${PermissionGuard.canCreateTaskIn(ProjectManager.getById(task.projectId)) ? '<button data-menu="duplicate">⧉ Duplicate</button>' : ''}
       ${canPlan ? '<button data-menu="plan">☀ Add to today</button>' : ''}
       ${planned ? '<button data-menu="unplan">☀ Remove from my plan</button>' : ''}
       ${PermissionGuard.canEditTask(task) ? '<button class="danger" data-menu="delete">🗑️ Delete</button>' : ''}`;
@@ -933,6 +960,7 @@ const App = (() => {
       if (btn.dataset.menu === 'view') ModalController.openDetailModal(taskId);
       if (btn.dataset.menu === 'edit') ModalController.openTaskModal(null, taskId);
       if (btn.dataset.menu === 'delegate') ModalController.openTaskModal('todo', null, { parentTaskId: taskId });
+      if (btn.dataset.menu === 'duplicate') { const r = TaskManager.duplicate(taskId); if (!r.ok) NotificationManager.showToast('info', r.msg); }
       if (btn.dataset.menu === 'plan') { const r = PersonalPlanner.addTaskToDay(taskId); if (!r.ok) NotificationManager.showToast('info', r.msg); }
       if (btn.dataset.menu === 'unplan') { const r = PersonalPlanner.removeTaskFromPlan(taskId); if (!r.ok) NotificationManager.showToast('info', r.msg); }
       if (btn.dataset.menu === 'delete') {
@@ -966,11 +994,7 @@ const App = (() => {
     }
   }
 
-  function checkResponsive() {
-    $('menuToggle').style.display = window.innerWidth <= 768 ? 'flex' : 'none';
-  }
-
-  return { init, renderView, renderSidebar, showCardMenu, openTask, orgAction, withFocusPreserved, goToInviteTarget, renderStrength };
+  return { init, renderView, renderSidebar, toggleSidebar, showCardMenu, openTask, orgAction, withFocusPreserved, goToInviteTarget, renderStrength };
 })();
 
 /* ── Bootstrap ── */

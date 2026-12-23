@@ -1118,4 +1118,132 @@ await test('UC-M11 a notification with no actor (your own note) is never held ba
   eq(heard.map(t => t.type), ['assigned'], 'a note with no actor was held back');
 });
 
+/* ═════════ N. Quick add, sorting, duplicate, search and charts ═════════ */
+group('N. Quick add, sorting, duplicate, search and charts');
+
+const THURSDAY = '2026-12-24';
+
+await test('UC-N1 quick add reads priority, people and a due date at the end; the rest is the title', async () => {
+  const Q = newWorld().run('QuickAdd');
+  const people = [{ id: 'u1', handle: 'elif.demir' }];
+  const parse = text => Q.parse(text, { today: THURSDAY, people });
+  eq(parse('Send the offer friday !high @Elif.Demir'), { title: 'Send the offer', priority: 'high', dueDate: '2026-12-25', assigneeIds: ['u1'] });
+  eq(['today', 'tomorrow', 'thu', 'monday', '+3d', '2027-01-15'].map(d => parse('Task ' + d).dueDate),
+    ['2026-12-24', '2026-12-25', '2026-12-31', '2026-12-28', '2026-12-27', '2027-01-15'], 'due dates');
+  eq(parse('Pay rent by monday').title, 'Pay rent', '"by" stayed in the title');
+});
+
+await test('UC-N2 quick add leaves words alone that only look like a command', async () => {
+  const Q = newWorld().run('QuickAdd');
+  const parse = text => Q.parse(text, { today: THURSDAY });
+  eq(parse('Monday report draft'), { title: 'Monday report draft', priority: 'medium', dueDate: '', assigneeIds: [] });
+  eq(parse('Today').title, 'Today', 'a single word was taken as a date');
+  eq([parse('Ship 2027-02-31').title, parse('Ship 2027-02-31').dueDate], ['Ship 2027-02-31', ''], 'a day that does not exist');
+  eq(parse('Ask @nobody !now').title, 'Ask @nobody !now', 'unknown person or priority');
+  eq(parse('Fix su').title, 'Fix su', 'two letters taken as a weekday');
+  eq(parse('   ').title, '');
+});
+
+await test('UC-N3 quick add makes the task yours; it cannot assign people you may not assign', async () => {
+  const { w, project } = await company();
+  await as(w, 'can@t.io');
+  const mine = w.run('QuickAdd').create('Check logs !low', project);
+  ok(mine.ok, mine.msg);
+  eq([mine.task.title, mine.task.priority, mine.task.assigneeIds, mine.task.status], ['Check logs', 'low', [id(w, 'can.employee')], 'todo']);
+  const blocked = w.run('QuickAdd').create('Check logs @zeynep.employee', project);
+  eq(blocked.task.assigneeIds, [id(w, 'can.employee')], 'an employee assigned a colleague');
+  ok(!w.run('QuickAdd').create('!high', project).ok, 'a task without a title was created');
+  await as(w, 'mert@t.io');
+  const given = w.run('QuickAdd').create('Fix login @can.employee', project);
+  eq([given.task.assigneeIds, given.task.requiresApproval], [[id(w, 'can.employee')], true], 'a manager assigns the team, with approval');
+});
+
+await test('UC-N4 quick add obeys board roles: a viewer cannot add', async () => {
+  const w = newWorld();
+  await signUp(w, 'Vera Viewer', 'vera@t.io');
+  await signUp(w, 'Ada Owner', 'ada@t.io');
+  const board = w.ProjectManager.create({ name: 'Trip', scope: 'shared' }).project;
+  w.DataStore.update('projects', board.id, w.run('ProjectManager').getById(board.id) && {
+    members: [{ userId: id(w, 'vera.viewer'), role: 'viewer' }], memberIds: [id(w, 'vera.viewer')], editorIds: [] });
+  await as(w, 'vera@t.io');
+  const r = w.run('QuickAdd').create('Sneak in', w.ProjectManager.getById(board.id));
+  ok(!r.ok, 'a viewer added a task');
+  eq(w.TaskManager.getByProject(board.id).length, 0);
+});
+
+await test('UC-N5 cards sort and filter by due date and priority; nothing in the store is reordered', async () => {
+  const w = newWorld();
+  const B = w.run('BoardRenderer');
+  const today = w.Utils.dayStr();
+  const t = (title, priority, due, status = 'todo') => ({ title, priority, status, dueDate: due === null ? '' : w.Utils.addDays(today, due), createdAt: '2026-01-0' + title[1], updatedAt: '2026-02-0' + (9 - title[1]), assigneeIds: [] });
+  const list = [t('b1', 'low', 3), t('a2', 'critical', null), t('d3', 'high', -2), t('c4', 'medium', 0), t('e5', 'critical', -5, 'done')];
+  const names = opts => B.arrange(list, opts).map(x => x.title);
+  eq(names({}), ['b1', 'a2', 'd3', 'c4', 'e5'], 'date added');
+  eq(names({ sort: 'due' }), ['e5', 'd3', 'c4', 'b1', 'a2'], 'due date, none last');
+  eq(names({ sort: 'priority' }), ['e5', 'a2', 'd3', 'c4', 'b1'], 'priority, then due date');
+  eq(names({ sort: 'title' }), ['a2', 'b1', 'c4', 'd3', 'e5'], 'title');
+  eq(names({ sort: 'updated' }), ['b1', 'a2', 'd3', 'c4', 'e5'], 'last change first');
+  eq(names({ due: 'overdue' }), ['d3'], 'overdue leaves finished work out');
+  eq([names({ due: 'today' }), names({ due: 'week' }), names({ due: 'none' })], [['c4'], ['b1', 'c4'], ['a2']]);
+  eq(names({ due: 'week', priority: 'low' }), ['b1'], 'filters add up');
+  eq(list.map(x => x.title), ['b1', 'a2', 'd3', 'c4', 'e5'], 'the given list was reordered');
+});
+
+await test('UC-N6 a duplicate starts fresh in To Do, without reminder, approval or comments', async () => {
+  const { w, project } = await company();
+  const can = id(w, 'can.employee');
+  const made = w.TaskManager.create({ projectId: project.id, title: 'Launch page', description: 'Hero and footer', priority: 'high', dueDate: '2027-03-01', assigneeIds: [can], requiresApproval: true, reminder: '2027-02-01T09:00' }).task;
+  w.TaskManager.moveTask(made.id, 'done');
+  const r = w.TaskManager.duplicate(made.id);
+  ok(r.ok, r.msg);
+  const c = w.TaskManager.getById(r.task.id);
+  eq([c.title, c.description, c.priority, c.dueDate, c.assigneeIds, c.requiresApproval], ['Launch page (copy)', 'Hero and footer', 'high', '2027-03-01', [can], true]);
+  eq([c.status, c.reminder || null, c.approvedBy || null, c.completedAt || null], ['todo', null, null, null], 'state was copied');
+  ok(w.TaskManager.duplicate(w.TaskManager.create({ projectId: project.id, title: 'x'.repeat(140), assigneeIds: [can] }).task.id).task.title.length <= 140, 'title too long');
+});
+
+await test('UC-N7 an employee\'s duplicate is theirs, and a task they cannot see cannot be copied', async () => {
+  const { w, project } = await company();
+  const [can, zeynep] = [id(w, 'can.employee'), id(w, 'zeynep.employee')];
+  const both = w.TaskManager.create({ projectId: project.id, title: 'Pair work', assigneeIds: [can, zeynep] }).task;
+  const other = w.TaskManager.create({ projectId: project.id, title: 'Not for Can', assigneeIds: [id(w, 'ece.employee')] }).task;
+  await as(w, 'can@t.io');
+  eq(w.TaskManager.duplicate(both.id).task.assigneeIds, [can], 'a colleague was assigned through a copy');
+  ok(!w.TaskManager.duplicate(other.id).ok, 'a hidden task was copied');
+});
+
+await test('UC-N8 Ctrl+K search finds by any word, ignores accents, and never shows hidden tasks or pages', async () => {
+  const { w, project } = await company();
+  w.TaskManager.create({ projectId: project.id, title: 'Görev planı', assigneeIds: [id(w, 'can.employee')] });
+  w.TaskManager.create({ projectId: project.id, title: 'Salary review', assigneeIds: [id(w, 'ece.employee')] });
+  const labels = q => w.run('Palette').search(q).map(i => i.label);
+  eq([labels('gorev plan')[0], labels('salary')[0], labels('workload')[0]], ['Görev planı', 'Salary review', 'Workload']);
+  await as(w, 'can@t.io');
+  eq(labels('gorev'), ['Görev planı']);
+  eq([labels('salary'), labels('workload'), labels('needs review')], [[], [], []], 'an employee found something hidden');
+  await w.AuthManager.logout();
+  eq(labels('gorev'), [], 'results while signed out');
+});
+
+await test('UC-N9 the workload charts count finished work per day and open work by due date', async () => {
+  const w = newWorld();
+  const V = w.run('WorkspaceViews');
+  const at = (day, extra) => ({ status: 'done', completedAt: new Date(w.Utils.parseDay(day).getTime() + 12 * 3600000).toISOString(), ...extra });
+  const done = V.finishedPerDay([at('2026-12-24'), at('2026-12-24'), at('2026-12-11'), at('2026-12-10'), at('2026-12-24', { status: 'todo' })], 14, THURSDAY);
+  eq([done.length, done[0], done[13]], [14, { day: '2026-12-11', count: 1 }, { day: THURSDAY, count: 2 }]);
+  const due = (dueDate, status = 'todo') => ({ dueDate, status });
+  const next = V.comingUp([due('2026-12-20'), due('2026-12-24'), due('2026-12-30'), due('2026-12-31'), due('2026-12-24', 'done'), due('')], 7, THURSDAY);
+  eq(next.map(d => d.count), [1, 1, 0, 0, 0, 0, 0, 1], 'late, then today and six days');
+});
+
+await test('UC-N10 the theme follows the device until you choose; only known themes are kept', async () => {
+  const w = newWorld();
+  const T = w.run('Theme');
+  eq([T.get(), T.resolved()], ['system', 'light']);
+  eq([T.set('dark').ok, T.get(), T.resolved()], [true, 'dark', 'dark']);
+  eq([T.set('neon').ok, T.get()], [false, 'dark'], 'an unknown theme was kept');
+  T.toggle();
+  eq(T.get(), 'light');
+});
+
 process.exit(summary() ? 1 : 0);

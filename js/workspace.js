@@ -190,6 +190,49 @@ const WorkspaceViews = (() => {
   }
 
   /* ═════════ WORKLOAD DASHBOARD ═════════ */
+  /** Tasks finished on each of the last `days` calendar days, oldest first. */
+  function finishedPerDay(tasks, days = 14, today = Utils.dayStr()) {
+    const list = Array.from({ length: days }, (_, i) => ({ day: Utils.addDays(today, i - days + 1), count: 0 }));
+    const byDay = new Map(list.map(d => [d.day, d]));
+    tasks.filter(t => t.status === 'done').forEach(t => {
+      const slot = byDay.get(Utils.dayStr(new Date(t.completedAt || t.updatedAt)));
+      if (slot) slot.count++;
+    });
+    return list;
+  }
+
+  /** Open tasks due on each of the next `days` days; what is already late comes first as one entry. */
+  function comingUp(tasks, days = 7, today = Utils.dayStr()) {
+    const open = tasks.filter(t => t.status !== 'done' && t.dueDate);
+    return [{ day: null, count: open.filter(t => t.dueDate < today).length },
+      ...Array.from({ length: days }, (_, i) => {
+        const day = Utils.addDays(today, i);
+        return { day, count: open.filter(t => t.dueDate === day).length };
+      })];
+  }
+
+  function barChart(title, note, data, everyLabel) {
+    const max = Math.max(1, ...data.map(d => d.count));
+    const today = Utils.dayStr();
+    const name = d => (d.day === null ? 'Overdue' : d.day === today ? 'Today' : `${Utils.dayName(d.day)}, ${Utils.fmtShort(d.day)}`);
+    const tasks = n => `${n} task${n === 1 ? '' : 's'}`;
+    const bars = data.map((d, i) => `
+      <div class="bar-col${d.day === null ? ' late' : ''}" data-tip="${esc(name(d))}: ${tasks(d.count)}">
+        <span class="bar-value">${d.count || ''}</span>
+        <span class="bar" style="height:${d.count ? Math.max(4, (d.count / max) * 100) : 0}%"></span>
+        <span class="bar-label">${d.day === null ? '⚠ Late' : d.day === today ? 'Today' : (data.length - 1 - i) % everyLabel === 0 ? Utils.dayName(d.day) : ''}</span>
+      </div>`).join('');
+    return `
+      <section class="chart-card">
+        <h3>${title}</h3><p class="muted small">${note}</p>
+        <div class="bars" aria-hidden="true">${bars}</div>
+        <details><summary>Show as a table</summary>
+          <table class="data-table"><thead><tr><th>Day</th><th class="num">Tasks</th></tr></thead>
+          <tbody>${data.map(d => `<tr><td>${esc(name(d))}</td><td class="num">${d.count}</td></tr>`).join('')}</tbody></table>
+        </details>
+      </section>`;
+  }
+
   function renderDashboard(focusMemberId) {
     const el = $('viewDashboard');
     bindCommon(el, 'dashboard');
@@ -222,6 +265,8 @@ const WorkspaceViews = (() => {
       overdue: scoped.filter(TaskManager.isOverdue).length,
       done7: scoped.filter(t => t.status === 'done' && (t.completedAt || t.updatedAt) >= weekAgo).length
     };
+
+    const done14 = finishedPerDay(scoped);
 
     const rowsData = memberIds.map(id => ({ id, member: OrgManager.getMember(orgId, id), s: statsFor(id) }))
       .filter(r => r.member);
@@ -281,7 +326,11 @@ const WorkspaceViews = (() => {
           <div class="kpi"><div class="kpi-label">Overdue</div><div class="kpi-value overdue">${kpi.overdue}</div></div>
           <div class="kpi"><div class="kpi-label">Done in 7 days</div><div class="kpi-value done">${kpi.done7}</div></div>
         </div>
-        <div class="table-card">
+        <div class="chart-grid">
+          ${barChart('Finished, last 14 days', `${done14.reduce((n, d) => n + d.count, 0)} tasks moved to Done`, done14, 2)}
+          ${barChart('Due in the next 7 days', 'Open tasks by due date', comingUp(scoped), 1)}
+        </div>
+        <div class="table-card table-scroll">
           <table class="data-table">
             <thead><tr><th>Member</th><th class="num">To Do</th><th class="num">In Progress</th><th class="num">In Review</th><th class="num">Overdue</th><th class="num">Done 7d</th><th>Load</th></tr></thead>
             <tbody>${rows}</tbody>
@@ -298,5 +347,5 @@ const WorkspaceViews = (() => {
       </div>`;
   }
 
-  return { renderAssigned, renderReview, renderDashboard };
+  return { renderAssigned, renderReview, renderDashboard, finishedPerDay, comingUp };
 })();

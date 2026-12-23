@@ -11,10 +11,24 @@ const BoardRenderer = (() => {
     done: { title: 'Done', color: 'var(--status-done)' }
   };
   const DENSITY_KEY = 'vertex_pref_density';
+  const SORT_KEY = 'vertex_pref_sort';
+  const PRIORITY_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
+  const byAdded = (a, b) => a.createdAt.localeCompare(b.createdAt);
+  const byDue = (a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999');
+  const byPriority = (a, b) => (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9);
+  const SORTS = {
+    created: byAdded,
+    due: (a, b) => byDue(a, b) || byPriority(a, b) || byAdded(a, b),
+    priority: (a, b) => byPriority(a, b) || byDue(a, b) || byAdded(a, b),
+    updated: (a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '') || byAdded(a, b),
+    title: (a, b) => a.title.localeCompare(b.title) || byAdded(a, b)
+  };
 
   let searchQuery = '';
   let filterPriority = '';
   let filterAssignee = '';
+  let filterDue = '';
+  const drafts = {}; // quick-add text per column, kept while the board redraws
   let draggingId = null;
   let didDrag = false;
   let bound = false;
@@ -37,6 +51,7 @@ const BoardRenderer = (() => {
     const project = ProjectManager.getById(ProjectManager.getActive());
     if (!project || !PermissionGuard.canViewProject(project)) {
       el.dataset.columns = '0';
+      renderSummary([], []);
       el.innerHTML = `
         <div class="board-empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg>
@@ -50,8 +65,9 @@ const BoardRenderer = (() => {
     el.querySelectorAll('.column').forEach(c => { scroll[c.dataset.status] = c.querySelector('.column-body')?.scrollTop || 0; });
 
     const statuses = TaskManager.statusesFor(project);
-    const tasks = applyFilters(TaskManager.getByProject(project.id))
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const all = TaskManager.getByProject(project.id);
+    const tasks = arrange(all, { search: searchQuery, priority: filterPriority, assignee: filterAssignee, due: filterDue, sort: getSort() });
+    renderSummary(all, tasks);
     el.dataset.columns = String(statuses.length);
     el.innerHTML = statuses.map(s => renderColumn(s, tasks.filter(t => t.status === s), project)).join('') +
       '<svg class="board-threads" id="boardThreads" aria-hidden="true"></svg>';
@@ -61,22 +77,55 @@ const BoardRenderer = (() => {
     });
   }
 
-  function applyFilters(tasks) {
-    let list = tasks;
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      list = list.filter(t => t.title.toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q));
-    }
-    if (filterPriority) list = list.filter(t => t.priority === filterPriority);
-    if (filterAssignee) list = list.filter(t => (t.assigneeIds || []).includes(filterAssignee));
-    return list;
+  /** Whether a task falls in a due window. Finished work is never overdue or coming up. */
+  function isDue(task, when, today = Utils.dayStr()) {
+    if (when === 'none') return !task.dueDate;
+    if (!task.dueDate || task.status === 'done') return false;
+    if (when === 'overdue') return task.dueDate < today;
+    if (when === 'today') return task.dueDate === today;
+    return task.dueDate >= today && task.dueDate <= Utils.addDays(today, 6);
+  }
+
+  /** The cards to show, filtered and in order. Leaves the given list as it is. */
+  function arrange(tasks, { search = '', priority = '', assignee = '', due = '', sort = 'created' } = {}) {
+    const q = search.trim().toLowerCase();
+    return tasks
+      .filter(t => (!q || t.title.toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q))
+        && (!priority || t.priority === priority)
+        && (!assignee || (t.assigneeIds || []).includes(assignee))
+        && (!due || isDue(t, due)))
+      .sort(SORTS[sort] || SORTS.created);
+  }
+
+  const activeFilters = () => [filterPriority, filterAssignee, filterDue].filter(Boolean).length;
+
+  /** The line above the columns: progress, what is late or close, and whether cards are hidden. */
+  function renderSummary(all, shown) {
+    const count = document.getElementById('filterCount');
+    if (count) { count.hidden = !activeFilters(); count.textContent = activeFilters() || ''; }
+    const el = document.getElementById('boardSummary');
+    if (!el) return;
+    el.hidden = !all.length;
+    if (!all.length) { el.innerHTML = ''; return; }
+    const done = all.filter(t => t.status === 'done').length;
+    const pct = Math.round((done / all.length) * 100);
+    const chip = (when, cls, label) => {
+      const n = all.filter(t => isDue(t, when)).length;
+      return n ? `<button type="button" class="sum-chip ${cls}" data-due-chip="${when}" aria-pressed="${filterDue === when}">${n} ${label}</button>` : '';
+    };
+    const filtered = activeFilters() || searchQuery.trim();
+    el.innerHTML = `
+      <span class="sum-bar" aria-hidden="true"><span style="width:${pct}%"></span></span>
+      <span class="sum-text"><strong>${done} of ${all.length}</strong> done</span>
+      ${chip('overdue', 'late', 'overdue')}${chip('week', 'soon', 'due in 7 days')}
+      ${filtered ? `<span class="sum-filter">Showing ${shown.length} of ${all.length} <button type="button" class="link-btn" data-clear-filters>Clear</button></span>` : ''}`;
   }
 
   function renderColumn(status, tasks, project) {
     const meta = COLUMN_META[status];
     const body = tasks.length
       ? tasks.map(t => renderCard(t, project)).join('')
-      : `<div class="empty-state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg><p>${status === 'inreview' ? 'Nothing waiting for approval' : 'No tasks here'}</p></div>`;
+      : `<div class="empty-state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg><p>${status === 'inreview' ? 'Nothing waiting for approval' : activeFilters() || searchQuery.trim() ? 'No matching tasks' : 'No tasks here'}</p></div>`;
     return `
       <div class="column" data-status="${status}">
         <div class="column-header">
@@ -88,10 +137,14 @@ const BoardRenderer = (() => {
         <div class="column-body">${body}</div>
         ${status === 'inreview' || !PermissionGuard.canCreateTaskIn(project) ? '' : `
         <div class="column-footer">
-          <button class="add-task-btn" data-add-status="${status}">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            Add Task
-          </button>
+          <form class="quick-add" data-quick-add="${status}" autocomplete="off">
+            <input class="quick-add-input" data-focus-key="quick-${status}" value="${esc(drafts[status] || '')}" maxlength="240" placeholder="Quick add a task…" aria-label="Quick add a task to ${meta.title}" title="Try: Send the offer friday !high">
+            <button type="button" class="add-task-btn" data-add-status="${status}" title="Add with all details">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              Add Task
+            </button>
+          </form>
+          <div class="quick-hint" aria-live="polite"></div>
         </div>`}
       </div>`;
   }
@@ -370,16 +423,59 @@ const BoardRenderer = (() => {
         return;
       }
       const addBtn = e.target.closest('[data-add-status]');
-      if (addBtn) { ModalController.openTaskModal(addBtn.dataset.addStatus); return; }
+      if (addBtn) {
+        // Text already typed in the quick field carries over to the form.
+        const status = addBtn.dataset.addStatus;
+        const typed = (drafts[status] || '').trim();
+        ModalController.openTaskModal(status);
+        if (typed) { document.getElementById('taskTitle').value = typed.slice(0, 140); setDraft(status, ''); }
+        return;
+      }
       if (card && !didDrag && !e.target.closest('.context-menu')) ModalController.openDetailModal(card.dataset.taskId);
     });
 
     el.addEventListener('keydown', e => {
       const card = e.target.closest?.('.task-card');
-      if (card && e.target === card && (e.key === 'Enter' || e.key === ' ')) {
+      if (!card || e.target !== card) return;
+      if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         ModalController.openDetailModal(card.dataset.taskId);
+      } else if (/^Arrow/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        const side = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+        if (e.shiftKey) { if (side) shiftCard(card.dataset.taskId, side); } else walk(card, e.key, side);
       }
+    });
+
+    el.addEventListener('input', e => {
+      const form = e.target.closest('[data-quick-add]');
+      if (!form) return;
+      drafts[form.dataset.quickAdd] = e.target.value;
+      form.nextElementSibling.textContent = QuickAdd.describe(e.target.value, ProjectManager.getById(ProjectManager.getActive()));
+    });
+
+    el.addEventListener('submit', e => {
+      const form = e.target.closest('[data-quick-add]');
+      if (!form) return;
+      e.preventDefault();
+      const status = form.dataset.quickAdd;
+      const r = QuickAdd.create(drafts[status] || '', ProjectManager.getById(ProjectManager.getActive()), status);
+      if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
+      setDraft(status, '');
+      // The board waits to redraw while a field has focus: let go, draw the new card, then return to the field.
+      document.activeElement?.blur();
+      setTimeout(() => {
+        el.querySelector(`[data-focus-key="quick-${status}"]`)?.focus();
+        const body = el.querySelector(`.column[data-status="${status}"] .column-body`);
+        const added = [...el.querySelectorAll('.task-card')].find(c => c.dataset.taskId === r.task.id);
+        if (added && body) added.scrollIntoView({ block: 'nearest' });
+      }, 0);
+    });
+
+    document.getElementById('boardSummary').addEventListener('click', e => {
+      const chip = e.target.closest('[data-due-chip]');
+      if (chip) { setDueFilter(filterDue === chip.dataset.dueChip ? '' : chip.dataset.dueChip); return; }
+      if (e.target.closest('[data-clear-filters]')) clearFilters();
     });
 
     el.addEventListener('pointerover', e => {
@@ -468,6 +564,40 @@ const BoardRenderer = (() => {
     });
   }
 
+  /* ── Keyboard: walk the cards, and move one between columns ── */
+  const focusCard = taskId => [...boardEl().querySelectorAll('.task-card')].find(c => c.dataset.taskId === taskId)?.focus();
+
+  function walk(card, key, side) {
+    const column = card.closest('.column');
+    const cards = [...column.querySelectorAll('.task-card')];
+    const at = cards.indexOf(card);
+    if (!side) { cards[at + (key === 'ArrowDown' ? 1 : -1)]?.focus(); return; }
+    const columns = [...boardEl().querySelectorAll('.column')];
+    for (let i = columns.indexOf(column) + side; columns[i]; i += side) {
+      const next = columns[i].querySelectorAll('.task-card');
+      if (next.length) { next[Math.min(at, next.length - 1)].focus(); return; }
+    }
+  }
+
+  function shiftCard(taskId, side) {
+    const task = TaskManager.getById(taskId);
+    if (!task) return;
+    const statuses = TaskManager.statusesFor(ProjectManager.getById(task.projectId));
+    const to = statuses[statuses.indexOf(task.status) + side];
+    if (!to) return;
+    const r = TaskManager.moveTask(taskId, to);
+    if (!r.ok) NotificationManager.showToast('info', r.msg);
+    else setTimeout(() => focusCard(taskId), 0); // after the board has redrawn
+  }
+
+  function setDraft(status, text) {
+    drafts[status] = text;
+    const input = boardEl().querySelector(`[data-focus-key="quick-${status}"]`);
+    if (!input) return;
+    input.value = text;
+    input.closest('form').nextElementSibling.textContent = '';
+  }
+
   /* ── Density (Comfort / Stacked deck) ── */
   function getDensity() { return localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'comfort'; }
 
@@ -492,6 +622,7 @@ const BoardRenderer = (() => {
     if (!select) return;
     const team = project && project.scope !== 'personal';
     select.style.display = team ? '' : 'none';
+    document.getElementById('filterAssigneeLabel').hidden = !team;
     if (!team) { filterAssignee = ''; select.value = ''; return; }
     const ids = [...new Set(TaskManager.getByProject(project.id).flatMap(t => t.assigneeIds || []))];
     if (filterAssignee && !ids.includes(filterAssignee)) filterAssignee = '';
@@ -503,14 +634,31 @@ const BoardRenderer = (() => {
   }
 
   function resetFilters() {
-    searchQuery = ''; filterPriority = ''; filterAssignee = '';
-    const s = document.getElementById('searchInput'); if (s) s.value = '';
-    const p = document.getElementById('filterPriority'); if (p) p.value = '';
+    searchQuery = ''; filterPriority = ''; filterAssignee = ''; filterDue = '';
+    Object.keys(drafts).forEach(k => { delete drafts[k]; });
+    ['searchInput', 'filterPriority', 'filterAssignee', 'filterDue'].forEach(id => { const f = document.getElementById(id); if (f) f.value = ''; });
+    const sort = document.getElementById('filterSort');
+    if (sort) sort.value = getSort();
+  }
+
+  function clearFilters() {
+    const kept = { ...drafts };
+    resetFilters();
+    Object.assign(drafts, kept);
+    render();
+  }
+
+  function getSort() { const s = localStorage.getItem(SORT_KEY); return Object.hasOwn(SORTS, s || '') ? s : 'created'; }
+  function setSort(s) { if (Object.hasOwn(SORTS, s)) localStorage.setItem(SORT_KEY, s); render(); }
+  function setDueFilter(d) {
+    filterDue = d;
+    const f = document.getElementById('filterDue'); if (f) f.value = d;
+    render();
   }
 
   function setSearch(q) { searchQuery = q; render(); }
   function setPriorityFilter(p) { filterPriority = p; render(); }
   function setAssigneeFilter(a) { filterAssignee = a; render(); }
 
-  return { render, setSearch, setPriorityFilter, setAssigneeFilter, populateAssigneeFilter, resetFilters, getDensity, setDensity, applyDensity };
+  return { render, arrange, isDue, setDueFilter, setSort, getSort, clearFilters, setSearch, setPriorityFilter, setAssigneeFilter, populateAssigneeFilter, resetFilters, getDensity, setDensity, applyDensity };
 })();
