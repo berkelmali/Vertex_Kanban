@@ -21,6 +21,10 @@
      watch(callback(collection))
                                 call back whenever a collection was
                                 changed by someone else
+     saved(collection, id)      optional: whether the last write arrived
+                                (true / false, or a promise of it)
+     boardLoaded(projectId)     optional: whether a board's tasks and
+                                comments have arrived from the server
      fetchDoc(collection, id)   optional: read one document on demand
      remote(op, args)           optional: server-side operations
 
@@ -64,6 +68,7 @@ const DataStore = (() => {
   let adapter = null;
   let pending = { local: new Set(), external: new Set() };
   let flushScheduled = false;
+  const unsaved = new Set(); // "collection/id" of documents the adapter could not write
 
   function init(selectedAdapter) {
     adapter = selectedAdapter || LocalAdapter;
@@ -139,14 +144,34 @@ const DataStore = (() => {
   function persist(collection, upserts, deletedIds, patches = null) {
     try {
       adapter.write(collection, all(collection), upserts, deletedIds, patches);
+      upserts.forEach(d => unsaved.delete(`${collection}/${d.id}`));
     } catch (e) {
       console.error('[DataStore] write failed', e);
+      upserts.forEach(d => unsaved.add(`${collection}/${d.id}`));
       if (typeof NotificationManager !== 'undefined') {
         NotificationManager.showToast('info', 'Could not save changes: browser storage is full or unavailable.');
       }
     }
     emit(collection, 'local');
   }
+
+  /** Did the last write (or delete) of this document reach the store? true or false; in the cloud, a promise of it until the server answers. */
+  function saved(collection, id) {
+    if (unsaved.has(`${collection}/${id}`)) return false;
+    return adapter.saved ? adapter.saved(collection, id) : true;
+  }
+
+  /** Whether this board's tasks and comments have arrived (in the cloud they come after sign-in), so "not here" means "does not exist". */
+  function boardLoaded(projectId) { return adapter.boardLoaded ? adapter.boardLoaded(projectId) : true; }
+
+  /** Forgets a document that could not be saved. Nothing is written. */
+  function discard(collection, id) {
+    unsaved.delete(`${collection}/${id}`);
+    if (cache[collection].delete(id)) emit(collection, 'local');
+  }
+
+  /** Redraws what depends on a collection when only its presentation changed (nothing is written). */
+  function touch(collection) { emit(collection, 'local'); }
 
   /* Changes are batched per microtask so one user action (e.g. create task
      + notifications) triggers a single re-render. */
@@ -197,7 +222,7 @@ const DataStore = (() => {
   function remote(op, args) { return adapter.remote(op, args); }
 
   return {
-    init, all, find, get, insert, update, put, remove, removeWhere, subscribe, fetch, waitFor, supports, remote,
+    init, all, find, get, insert, update, put, remove, removeWhere, saved, boardLoaded, discard, touch, subscribe, fetch, waitFor, supports, remote,
     get adapterName() { return adapter ? adapter.name : 'none'; }
   };
 })();

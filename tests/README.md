@@ -82,6 +82,15 @@ node tests/app/usecases.test.mjs
 | UC-M9 | While quiet, your own reminder still shows and is not counted in the summary |
 | UC-M10 | While quiet, the overdue reminder is held back and counted; the summary reports it when quiet ends |
 | UC-M11 | A notification with no actor (your own note) is never held back |
+| UC-O1…2 | Reminders missed in the last 24 hours and overdue tasks come in one summary, once; the panel lists each reminder; one at its time keeps its own toast |
+| UC-O3…5 | An alert is shown by one visible tab per browser; background tabs leave it; a second device does not call it missed |
+| UC-O6 | While quiet, the summary has your missed reminders but not overdue tasks |
+| UC-O7…8 | Comments: 1 to 2000 characters, refused rather than cut; one that cannot be stored leaves no trace and notifies nobody |
+| UC-O9…11 | Deleting on a personal board: hidden at once in every tab, Undo restores everything, final when the toast or page goes away |
+| UC-O12…13 | Moves on a personal board can be undone; shared and company boards are unchanged |
+| UC-O14 | What quiet hours held back survives closing the tab: afterwards the summary and the overdue task come, once, in one tab |
+| UC-O15 | The summary is not spent in a background tab or a hidden Windows app window |
+| UC-O16…17 | An unfinished delete gives way to a later edit or comment, and is finished when nothing changed |
 | UC-N1…2 | Quick add reads priority, people and a due date at the end of the line; words that only look like a command stay in the title |
 | UC-N3…4 | Quick add obeys the permission matrix: an employee cannot assign a colleague, a viewer cannot add |
 | UC-N5 | Cards sort and filter by due date, priority, title and last change; the stored list is not reordered |
@@ -118,6 +127,9 @@ node tests/app/security.test.mjs
 | SEC-23 | If App Check cannot load, cloud mode still starts and the console says why |
 | SEC-24 | Cloud settings carry the config's App Check entry, the emulator's none; `firebase-config.js` has the entry |
 | SEC-25 | The CSP allows reCAPTCHA only under `/recaptcha/` (script, frames, and the reports it sends from the page) plus App Check's token endpoint; no whole Google host, no wildcards |
+| SEC-26 | The comment limit matches `firestore.rules`; a cloud comment counts as saved only when the server says so, and a refused one disappears |
+| SEC-27 | A delete the server never heard of is remembered until the board's tasks have really arrived (an empty offline cache does not count) and until the server confirms it |
+| SEC-28…29 | It is dropped when the task was edited on another device, or is already gone; a refused delete shows the task again |
 
 To try the app with the production headers (CSP and friends) before deploying:
 
@@ -183,6 +195,10 @@ keyboard are not used, and nothing appears on screen.
 | UI-9 | 🌙 Close the day on the Today page moves the unticked blocks and the open focus to tomorrow; the toast's Undo brings them back |
 | UI-10 | The Close the day button is only on today's page, and only while something is unfinished |
 | UI-11 | Focus for an hour, set on the account page, holds back another person's notification; ending focus shows them again |
+| UI-24…25 | Deleting and moving on a personal board: Undo from the toast or with Ctrl+Z; the delete is final when the toast goes |
+| UI-26 | The comment box counts down, refuses too much, and keeps the text until the comment is stored |
+| UI-27 | A task without a date can be edited without one; a new task still asks for it |
+| UI-28 | Several late things make one toast that leads to Today |
 | UI-12 | Light and dark: the text of every page, the task details and the task form meets WCAG AA contrast (measured from computed colours; `VERTEX_VERBOSE=1` lists every finding) |
 | UI-13 | Quick add: a typed line and Enter adds the card, and the field is ready for the next |
 | UI-14 | Filter and sort: order, hidden cards announced, Escape, Clear |

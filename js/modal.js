@@ -191,6 +191,9 @@ const ModalController = (() => {
     const isOrg = project.scope === 'org';
     const team = project.scope !== 'personal';
 
+    // A task may have no date (quick add makes such tasks), so editing one never asks for it.
+    $('taskDue').required = !task;
+    $('taskDueStar').hidden = !!task;
     $('dueDateError').classList.remove('show');
     $('assigneeError').classList.remove('show');
     document.querySelectorAll('.form-input.invalid').forEach(el => el.classList.remove('invalid'));
@@ -261,7 +264,7 @@ const ModalController = (() => {
     const dueInput = $('taskDue');
     let valid = true;
     if (!titleInput.value.trim()) { flagInvalid(titleInput); valid = false; }
-    if (!dueInput.value) { flagInvalid(dueInput, 'dueDateError'); valid = false; }
+    if (!editingTaskId && !dueInput.value) { flagInvalid(dueInput, 'dueDateError'); valid = false; }
     if (team && !selectedAssignees.length) { flagInvalid($('assigneeWrap'), 'assigneeError'); valid = false; }
     if (!valid) return;
 
@@ -292,6 +295,50 @@ const ModalController = (() => {
     revision: { icon: '🔁', verb: 'requested a revision' },
     request: { icon: '✋', verb: 'requested a change' }
   };
+
+  /* ── Comment box ──
+     What you type is kept here, per task, until the comment is really stored: redrawing the
+     details, closing them, or a refused or unanswered write never loses it. */
+  const drafts = new Map(); // "user:task" → { text, state: '' | 'sending' | 'waiting' | 'failed' }
+  const draftKey = taskId => `${me()}:${taskId}`;
+  const COMMENT_NOTES = {
+    waiting: 'Waiting for the connection. Your text stays here until it is saved.',
+    failed: 'Not saved. Your text is still here, so you can try again.'
+  };
+
+  function paintComposer() {
+    const input = $('commentInput');
+    if (!input) return;
+    const { text = '', state = '' } = drafts.get(draftKey(detailTaskId)) || {};
+    const sending = state === 'sending' || state === 'waiting';
+    const left = TaskManager.COMMENT_MAX - text.trim().length;
+    if (input.value !== text) input.value = text;
+    input.readOnly = sending;
+    input.classList.toggle('invalid', left < 0);
+    $('commentPost').disabled = sending || left < 0;
+    $('commentPost').textContent = sending ? 'Posting…' : 'Post';
+    $('commentCount').textContent = left < 0 ? `${-left} over the limit` : `${left} left`;
+    $('commentCount').classList.toggle('over', left < 0);
+    $('commentNote').textContent = COMMENT_NOTES[state] || '';
+    $('commentNote').classList.toggle('over', state === 'failed');
+  }
+
+  async function postComment(taskId) {
+    const key = draftKey(taskId);
+    const draft = drafts.get(key) || { text: '' };
+    if (draft.state === 'sending' || draft.state === 'waiting') return;
+    const r = TaskManager.addComment(taskId, draft.text);
+    if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
+    draft.state = 'sending';
+    $('commentInput').blur();
+    paintComposer();
+    const slow = setTimeout(() => { draft.state = 'waiting'; paintComposer(); }, 5000);
+    const stored = await r.saved;
+    clearTimeout(slow);
+    if (stored) drafts.delete(key);
+    else draft.state = 'failed';
+    if (isDetailOpen() && detailTaskId === taskId) renderDetail();
+  }
 
   function openDetailModal(taskId) {
     const task = TaskManager.getById(taskId);
@@ -404,9 +451,10 @@ const ModalController = (() => {
         <div class="activity-list">${activityHtml}</div>
         ${PermissionGuard.canComment(task) ? `
         <div class="activity-composer">
-          <textarea class="form-input" id="commentInput" rows="2" placeholder="${team ? 'Add a progress note or comment…' : 'Add a note…'}"></textarea>
+          <textarea class="form-input" id="commentInput" rows="2" aria-describedby="commentCount" placeholder="${team ? 'Add a progress note or comment…' : 'Add a note…'}"></textarea>
           <button class="btn btn-primary btn-sm" id="commentPost">Post</button>
-        </div>` : ''}
+        </div>
+        <div class="composer-foot"><span id="commentNote" role="status"></span><span id="commentCount"></span></div>` : ''}
       </div>`;
 
     $('detailBody').querySelectorAll('[data-open-chain-task]').forEach(btn => {
@@ -422,14 +470,13 @@ const ModalController = (() => {
 
     const post = $('commentPost');
     if (post) {
-      post.addEventListener('click', () => {
-        const input = $('commentInput');
-        const r = TaskManager.addComment(task.id, input.value);
-        if (!r.ok) { NotificationManager.showToast('info', r.msg); return; }
-        input.value = '';
-        input.blur();
-        renderDetail();
+      const input = $('commentInput');
+      paintComposer();
+      input.addEventListener('input', () => {
+        drafts.set(draftKey(task.id), { text: input.value, state: '' });
+        paintComposer();
       });
+      post.addEventListener('click', () => postComment(task.id));
     }
     renderDetailActions(task);
   }
@@ -443,7 +490,7 @@ const ModalController = (() => {
 
     if (PermissionGuard.canEditTask(task)) {
       add('delete', '🗑️ Delete', 'btn-danger btn-sm push-left', () => {
-        showConfirm('Delete Task', `Delete "${task.title}"? This cannot be undone.`, () => {
+        showConfirm('Delete Task', deleteQuestion(task), () => {
           const r = TaskManager.deleteTask(task.id);
           if (!r.ok) NotificationManager.showToast('info', r.msg);
           closeDetailModal();
@@ -578,6 +625,9 @@ const ModalController = (() => {
     $('confirmOverlay').classList.add('active');
     $('confirmOk').onclick = () => { const fn = confirmCb; closeConfirm(); if (fn) fn(); };
   }
+  function deleteQuestion(task) {
+    return `Delete "${task.title}"? ${task.scope === 'personal' ? 'You can undo it for a few seconds.' : 'This cannot be undone.'}`;
+  }
   function closeConfirm() { $('confirmOverlay').classList.remove('active'); confirmCb = null; }
 
   /* ── Prompt (returns a Promise<string|null>) ── */
@@ -617,6 +667,6 @@ const ModalController = (() => {
 
   return {
     init, openTaskModal, closeTaskModal, openProjectModal, closeProjectModal, openDetailModal, closeDetailModal,
-    refreshDetail, isDetailOpen, showConfirm, prompt
+    refreshDetail, isDetailOpen, showConfirm, deleteQuestion, prompt
   };
 })();
