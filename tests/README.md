@@ -219,6 +219,14 @@ npm test        # starts the emulator, runs the tests, stops it
 ```
 
 With the emulator already running (`firebase emulators:start --only firestore`), `node rules.test.mjs` is enough.
+The suites use separate projects, so they can run at the same time.
+
+On a Windows set to Turkish (or another language the emulator has no messages for) the emulator crashes on some refused
+requests and the tests hang. Start it in English, in the same terminal:
+
+```powershell
+$env:JAVA_TOOL_OPTIONS = '-Duser.language=en -Duser.country=US'
+```
 
 `rules.test.mjs` also covers quiet hours: your settings (`prefs/{uid}`) are readable and writable only by you, with only the listed fields and valid times.
 
@@ -226,3 +234,11 @@ With the emulator already running (`firebase emulators:start --only firestore`),
 cross-company task moves, fake notification senders, oversized or markup-carrying fields, and profile photos that are
 someone else's, too large, or not a base64 JPEG / PNG / WebP `data:` URL (SVG, links, `javascript:`). Every attack must fail and
 every legitimate action next to it must still succeed.
+
+`takeover.test.mjs` (T1–T15) covers taking over a company or a board: rewriting an invite, using one that was rewritten
+earlier, a removed manager turning a company board into a personal one, and reopening a closed invitation. Each attack must
+fail and the legitimate action next to it must work. `node takeover.test.mjs company` runs one group (`company`, `board`,
+`removedManager`, `reopening`).
+
+`client.test.mjs` (C1–C5) runs the real app code in cloud mode against the rules: four people found a company, invite, join,
+accept, decline, cancel, share, leave and delete. No write may be refused, so a rule change cannot break the live app unnoticed.
