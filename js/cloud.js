@@ -155,6 +155,7 @@ const CloudBackend = (() => {
   const sources = {};             // collection → Map(sourceKey → Map(id → doc))
   const pendingIds = new Map();   // sourceKey → Set(ids not yet confirmed by the server)
   const signatures = new Map();   // sourceKey → last snapshot signature
+  const synced = new Set();       // sourceKeys the server (not just the empty local cache) has answered
   const listeners = new Map();    // sourceKey → { unsubscribe, collection, failed? }
   const attempts = new Map();     // sourceKey → failed attempts (retried with backoff)
   const localTimers = new Map();
@@ -175,6 +176,7 @@ const CloudBackend = (() => {
   function dropSource(collection, key) {
     pendingIds.delete(key);
     signatures.delete(key);
+    synced.delete(key);
     if (sources[collection] && sources[collection].delete(key)) notify(collection);
   }
 
@@ -240,6 +242,7 @@ const CloudBackend = (() => {
         if (snap.docs) snap.docs.forEach(add);
         else if (snap.exists()) add(snap);
         attempts.delete(key);
+        if (!snap.metadata.fromCache) synced.add(key);
         const sig = JSON.stringify([...docs.values()]) + '|' + [...pending].join(',');
         const pendingChanged = (pendingIds.get(key) || new Set()).size !== pending.size;
         pendingIds.set(key, pending);
@@ -254,6 +257,7 @@ const CloudBackend = (() => {
         console.warn(`[cloud] listener ${key} stopped`, error.code || error);
         const n = (attempts.get(key) || 0) + 1;
         attempts.set(key, n);
+        synced.delete(key);
         listeners.set(key, { unsubscribe: () => {}, collection, failed: true });
         setSource(collection, key, new Map());
         done();
@@ -374,26 +378,35 @@ const CloudBackend = (() => {
       const op = patch
         ? F.setDoc(ref, cleanForWrite(collection, patch), { merge: true })
         : F.setDoc(ref, cleanForWrite(collection, doc));
-      const key = `${collection}/${doc.id}`;
-      const answer = op.then(() => true, e => {
+      awaitAnswer(collection, doc.id, op.then(() => true, e => {
         // Another of your devices stored the same reminder a moment earlier: nothing is lost.
         if (collection === 'notifications' && doc.id.startsWith('rem_')) console.warn('[cloud] reminder already stored', e.code || e);
         else report(e, `saving ${collection}`);
         if (!patch && collection === 'comments') { forgetLocal(collection, doc.id); notify(collection); }
         return false;
-      });
-      writes.set(key, answer);
-      answer.then(() => { if (writes.get(key) === answer) writes.delete(key); });
+      }));
     });
     deletedIds.forEach(id => {
       const known = load(collection).find(d => d.id === id);
       forgetLocal(collection, id);
       const ref = refFor(collection, known || { id });
-      if (ref) F.deleteDoc(ref).catch(e => report(e, `deleting ${collection}`));
+      if (ref) awaitAnswer(collection, id, F.deleteDoc(ref).then(() => true, e => { report(e, `deleting ${collection}`); return false; }));
     });
   }
 
+  /** Remembers a write until the server has answered it. */
+  function awaitAnswer(collection, id, answer) {
+    const key = `${collection}/${id}`;
+    writes.set(key, answer);
+    answer.then(() => { if (writes.get(key) === answer) writes.delete(key); });
+  }
   function saved(collection, id) { return writes.get(`${collection}/${id}`) || true; }
+
+  function boardLoaded(projectId) {
+    if (synced.has(`tasks:${projectId}`) && synced.has(`comments:${projectId}`)) return true;
+    // No queries for it: fine only when the server says I have no such board any more.
+    return synced.has('own-projects') && synced.has('shared-projects') && !load('projects').some(p => p.id === projectId);
+  }
 
   /** Reads one document on demand (e.g. an invite by its code, before signing in). */
   async function fetchDoc(collection, id) {
@@ -426,7 +439,7 @@ const CloudBackend = (() => {
     throw new Error(`Unknown remote operation ${op}`);
   }
 
-  const adapter = { name: 'cloud', load, write, saved, watch, fetchDoc, remote, connect, disconnect, onError };
+  const adapter = { name: 'cloud', load, write, saved, boardLoaded, watch, fetchDoc, remote, connect, disconnect, onError };
 
   /** Firebase sends the reset e-mail; the link opens Firebase's own reset page. */
   async function sendPasswordReset(email) {

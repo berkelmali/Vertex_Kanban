@@ -22,12 +22,13 @@ const TaskManager = (() => {
 
   /* ── Deleted, but can still be undone (personal boards) ──
      The task is hidden at once and really deleted, with its comments, when the Undo toast
-     goes away. Its id waits in localStorage: { taskId: time after which any tab may finish }.
-     So other tabs hide it too, and a page that closes early never leaves it half-deleted. */
+     goes away. Until the server has confirmed that, its id waits in localStorage:
+       { taskId: { due: when any tab may finish, projectId, version: its updatedAt, comments: how many } }
+     So other tabs hide it too, and a page that closes early never leaves it half-deleted. A task
+     that was changed or commented on since (on another device) is not deleted but shown again. */
   const UNDO_GRACE = 5 * 60000;
   const trashKey = userId => `vertex_trash:${userId}`;
   const undoable = new Map(); // deleted from this tab: task id → user id
-  const retried = new Set();
   let trashText = null;
   let trashIds = {};
 
@@ -501,7 +502,9 @@ const TaskManager = (() => {
     if (!PermissionGuard.canEditTask(task)) return fail('Only the person who assigned this task can delete it');
     const message = `Task "${task.title}" deleted`;
     const u = me();
-    if (task.scope === 'personal' && saveTrash(u, { ...trash(u), [id]: Date.now() + UNDO_GRACE })) {
+    if (task.scope === 'personal' && saveTrash(u, {
+      ...trash(u), [id]: { due: Date.now() + UNDO_GRACE, projectId: task.projectId, version: task.updatedAt, comments: getComments(id).length }
+    })) {
       undoable.set(id, u);
       DataStore.touch('tasks');
       const undo = () => {
@@ -510,12 +513,7 @@ const TaskManager = (() => {
         DataStore.touch('tasks');
         return { ok: true, msg: `"${task.title}" is back` };
       };
-      const expired = () => {
-        if (me() !== u || !Object.hasOwn(trash(u), id)) return; // signed out: finished at the next sign-in
-        erase(id);
-        takeFromTrash(u, id);
-      };
-      NotificationManager.showUndo('deleted', message, undo, expired);
+      NotificationManager.showUndo('deleted', message, undo, () => finishDelete(u, id));
       return { ok: true, undo };
     }
     if (task.scope !== 'personal') notify(task.assigneeIds, 'deleted', task, 'deleted');
@@ -532,26 +530,43 @@ const TaskManager = (() => {
     DataStore.remove('tasks', id);
   }
 
+  /** Finishes one waiting delete of person u, unless the task was used since. The id is forgotten only once the task is certainly gone. */
+  function finishDelete(u, id) {
+    const entry = trash(u)[id];
+    if (!entry || me() !== u) return; // undone, or signed out: finished at the next sign-in
+    undoable.delete(id);
+    const showAgain = () => { takeFromTrash(u, id); DataStore.touch('tasks'); };
+    if (!DataStore.boardLoaded(entry.projectId)) return; // too early to tell: the next check decides
+    const task = DataStore.get('tasks', id);
+    if (task) {
+      if (task.updatedAt !== entry.version || getComments(id).length > entry.comments) {
+        showAgain();
+        NotificationManager.showToast('info', `"${task.title}" was changed after you deleted it, so it was kept`);
+        return;
+      }
+      if (!PermissionGuard.canEditTask(task)) { showAgain(); return; }
+      erase(id);
+    }
+    const stored = DataStore.saved('tasks', id);
+    if (stored === true) takeFromTrash(u, id);
+    else if (task && stored) stored.then(done => { if (done) takeFromTrash(u, id); else showAgain(); });
+  }
+
   /** The page closes or the person signs out: their Undo is over, so finish now what this tab deleted. */
   function finishDeletes() {
     const u = me();
-    const ids = [...undoable].filter(([, owner]) => owner === u).map(([id]) => id);
+    const ids = [...undoable].filter(([id, owner]) => owner === u && Object.hasOwn(trash(u), id)).map(([id]) => id);
     if (!u || !ids.length) return;
-    // The ids stay listed as due: if the cloud does not hear about it in time, settleDeletes() finishes the job.
-    saveTrash(u, { ...trash(u), ...Object.fromEntries(ids.map(id => [id, 0])) });
-    ids.forEach(id => { undoable.delete(id); erase(id); });
+    // Due from now on: if the cloud does not hear about it in time, settleDeletes() finishes the job.
+    saveTrash(u, { ...trash(u), ...Object.fromEntries(ids.map(id => [id, { ...trash(u)[id], due: 0 }])) });
+    ids.forEach(id => finishDelete(u, id));
   }
 
   /** Finishes deletes whose tab went away before it could. Runs at sign-in and with every reminder check. */
   function settleDeletes() {
     const u = me();
     if (!u) return;
-    Object.entries(trash(u)).filter(([, due]) => !(due > Date.now())).forEach(([id]) => {
-      const task = DataStore.get('tasks', id);
-      if (task && !retried.has(id) && PermissionGuard.canEditTask(task)) { retried.add(id); erase(id); return; }
-      takeFromTrash(u, id);
-      if (task) DataStore.touch('tasks'); // it could not be deleted: show it again
-    });
+    Object.entries(trash(u)).filter(([, entry]) => !(entry.due > Date.now())).forEach(([id]) => finishDelete(u, id));
   }
 
   window.addEventListener('pagehide', finishDeletes);

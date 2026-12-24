@@ -417,6 +417,111 @@ await test('SEC-26 comment limits match firestore.rules; the server\'s answer de
   } finally { w.run('console').warn = warn; }
 });
 
+/* ═════════ S9. Deleting in the cloud ═════════ */
+group('S9. Deleting in the cloud');
+
+const cloudTick = () => new Promise(r => setTimeout(r, 15));
+/**
+ * Pia in cloud mode with a stand-in Firestore: the test decides when each live query answers
+ * (emit) and what the server says to each delete. Her board b1 is loaded, its tasks are not.
+ */
+async function cloudPia(storage) {
+  const w = newWorld(storage ? { storage } : {});
+  const queries = new Map();
+  const deletes = [];
+  const sdk = {
+    'firebase-app': { initializeApp: () => ({}) },
+    'firebase-auth': { initializeAuth: () => ({}) },
+    'firebase-firestore': {
+      initializeFirestore: () => ({}), doc: (_db, ...path) => path.join('/'), collection: (_db, ...path) => path.join('/'),
+      where: (...w) => w.join(' '), query: (path, ...by) => `${path}?${by.join('&')}`,
+      onSnapshot: (target, _options, next, error) => { queries.set(target, { next, error }); return () => queries.delete(target); },
+      setDoc: async () => {}, deleteDoc: path => new Promise((done, fail) => deletes.push({ path, done, fail }))
+    }
+  };
+  const emit = (target, docs, { fromCache = false } = {}) => queries.get(target).next({
+    metadata: { fromCache }, docs: docs.map(d => ({ id: d.id, data: () => d, metadata: { hasPendingWrites: false } }))
+  });
+  const cloud = w.run('CloudBackend');
+  await cloud.start({ config: {}, emulator: false }, async name => sdk[name]);
+  w.Backend.setActive('cloud');
+  w.DataStore.init(cloud.adapter);
+  const connected = cloud.adapter.connect('pia');
+  await cloudTick();
+  emit('projects?ownerId == pia', [{ id: 'b1', scope: 'personal', orgId: null, ownerId: 'pia', name: 'Mine', createdAt: '2026-12-01' }]);
+  await cloudTick(); // the board's own queries start here, before sign-in is finished
+  ['members?userId == pia', 'projects?memberIds array-contains pia', 'plans?userId == pia', 'notifications?recipientId == pia', 'invites?targetUserId == pia', 'invites?createdBy == pia']
+    .forEach(q => emit(q, []));
+  queries.get('prefs/pia').next({ metadata: { fromCache: false }, exists: () => false });
+  emit('users', [{ id: 'pia', name: 'Pia', handle: 'pia.p', createdAt: '2026-12-01' }]);
+  await Promise.race([connected, cloudTick()]);
+  w.AuthManager.setCloudUser({ uid: 'pia', email: 'pia@t.io' });
+  const checkNow = async () => { w.NotificationManager.startReminderChecker(); w.NotificationManager.stopReminderChecker(); await cloudTick(); };
+  const waiting = () => w.storage.getItem('vertex_trash:pia') !== null;
+  return { w, emit, deletes, checkNow, waiting };
+}
+const TRIP = { id: 't1', projectId: 'b1', orgId: null, scope: 'personal', title: 'Plan trip', status: 'todo', priority: 'medium', assigneeIds: ['pia'], createdBy: 'pia', dueDate: '', reminder: '', createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-02T10:00:00.000Z' };
+const load = (p, tasks, how) => { p.emit('projects/b1/tasks', tasks, how); p.emit('projects/b1/comments', [], how); return cloudTick(); };
+/** She deletes the task and closes the tab; the server never hears about it. */
+async function closedTooEarly() {
+  const p = await cloudPia();
+  await load(p, [TRIP]);
+  p.w.TaskManager.deleteTask('t1');
+  p.w.fire('pagehide');
+  await cloudTick();
+  ok(p.deletes.length === 1 && p.waiting(), 'the delete was forgotten before the server answered');
+  return p.w.storage;
+}
+
+await test('SEC-27 a delete the server never heard of is remembered until the tasks are loaded, then finished', async () => {
+  const p = await cloudPia(await closedTooEarly());
+  await p.checkNow();
+  ok(p.waiting(), 'forgotten before the tasks were loaded');
+  await load(p, [], { fromCache: true }); // offline start: "no tasks" from an empty cache proves nothing
+  await p.checkNow();
+  ok(p.waiting(), 'forgotten because of an empty cache');
+  await load(p, [TRIP]);
+  eq(p.w.TaskManager.getById('t1'), null, 'the deleted task is back');
+  await p.checkNow();
+  eq(p.deletes.map(d => d.path), ['projects/b1/tasks/t1']);
+  await p.checkNow();
+  ok(p.waiting() && p.deletes.length === 1, 'forgotten, or sent twice, while the server has not answered');
+  p.deletes[0].done();
+  await load(p, []);
+  await p.checkNow();
+  eq([p.waiting(), p.w.TaskManager.getById('t1')], [false, null]);
+});
+
+await test('SEC-28 the same delete is dropped when the task was edited on another device meanwhile', async () => {
+  const p = await cloudPia(await closedTooEarly());
+  await load(p, [{ ...TRIP, title: 'Plan trip to Rome', updatedAt: '2026-12-24T10:00:00.000Z' }]);
+  await p.checkNow();
+  eq([p.deletes.length, p.waiting(), p.w.TaskManager.getById('t1')?.title], [0, false, 'Plan trip to Rome']);
+});
+
+await test('SEC-29 it is also dropped when another device already deleted the task or its board, and a refused delete shows the task again', async () => {
+  const gone = await cloudPia(await closedTooEarly());
+  await load(gone, []);
+  await gone.checkNow();
+  eq([gone.waiting(), gone.deletes.length], [false, 0], 'already deleted elsewhere');
+  const noBoard = await cloudPia(await closedTooEarly());
+  noBoard.emit('projects?ownerId == pia', []);
+  await cloudTick();
+  await noBoard.checkNow();
+  eq([noBoard.waiting(), noBoard.deletes.length], [false, 0], 'its board is gone');
+
+  const p = await cloudPia(await closedTooEarly());
+  const warn = p.w.run('console').warn;
+  p.w.run('console').warn = () => {};
+  await load(p, [TRIP]);
+  await p.checkNow();
+  await load(p, []); // Firestore takes it out at once, and puts it back when the server refuses
+  p.deletes[0].fail(Object.assign(new Error('refused'), { code: 'permission-denied' }));
+  await load(p, [TRIP]);
+  p.w.run('console').warn = warn;
+  eq([p.waiting(), !!p.w.TaskManager.getById('t1')], [false, true]);
+});
+
 /* ═════════ S7. App Check ═════════ */
 group('S7. App Check');
 

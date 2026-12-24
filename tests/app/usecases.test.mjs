@@ -1141,6 +1141,12 @@ function check(w) {
   stop();
   return shown.filter(t => t.type === 'reminder');
 }
+/** As if the tab that deleted something had been gone for longer than others wait for it. */
+function graceOver(w, me) {
+  const key = `vertex_trash:${me}`;
+  const age = e => (typeof e === 'number' ? 1 : { ...e, due: 1 });
+  w.storage.setItem(key, JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(w.storage.getItem(key))).map(([id, e]) => [id, age(e)]))));
+}
 const panel = w => w.NotificationManager.mine().filter(n => n.type === 'reminder').map(n => n.taskTitle).sort();
 
 await test('UC-O1 what came due while Vertex was closed arrives in one summary, once; the panel lists each reminder', async () => {
@@ -1294,7 +1300,7 @@ await test('UC-O11 other tabs hide it too, and finish the job only after the tab
   eq([other.TaskManager.getById(t.id), redrawn], [null, 1]);
   other.TaskManager.settleDeletes();
   ok(other.DataStore.get('tasks', t.id), 'deleted while the first tab still offered Undo');
-  w.storage.setItem(`vertex_trash:${me}`, JSON.stringify({ [t.id]: Date.now() - 1 }));
+  graceOver(w, me);
   other.TaskManager.settleDeletes();
   eq(other.DataStore.get('tasks', t.id), null);
 });
@@ -1319,6 +1325,92 @@ await test('UC-O13 shared and company boards are as before: no Undo, and a delet
   eq(w.TaskManager.moveTask(seed.id, 'inprogress').undo, undefined);
   eq(w.TaskManager.deleteTask(seed.id).undo, undefined);
   eq(w.DataStore.get('tasks', seed.id), null);
+});
+
+/** Pia in a new tab of the same browser; `shown` collects every toast of that tab. */
+async function newTab(w) {
+  const tab = newWorld({ storage: w.storage });
+  await tab.AuthManager.login('pia@t.io', 'pass1234');
+  tab.NotificationManager.primeSeen();
+  const shown = [];
+  tab.NotificationManager.onToast(t => shown.push(t.message));
+  return { tab, shown };
+}
+/** Puts a tab in the background or brings it to the front. */
+function setHidden(w, hidden, desktop = false) {
+  w.run('document').hidden = hidden;
+  w.run('document').documentElement = { dataset: desktop ? { desktop: 'true' } : {} };
+}
+
+await test('UC-O14 held in quiet hours, tab closed, opened again afterwards: the overdue task and the summary still come, once', async () => {
+  const { w, Q, make } = await latePerson();
+  make('Pay tax', { dueDate: '2020-01-01' });
+  Q.save({ focusUntil: later(3600000) });
+  eq(check(w), [], 'shown while quiet');
+  arrive(w, [{ id: 'note-1', type: 'comment' }]);
+  // The same comment reaches a second open tab: it is one notification, not two.
+  const { tab: second } = await newTab(w);
+  arrive(second, [{ id: 'note-1', type: 'comment' }]);
+  check(second);
+  Q.save({ focusUntil: null });
+
+  const { tab, shown } = await newTab(w);
+  check(tab);
+  eq(shown, ['Sessizken 2 bildirim geldi', '"Pay tax" is overdue!']);
+  check(tab);
+  eq(shown.length, 2, 'repeated in the same tab');
+  const again = await newTab(w);
+  check(again.tab);
+  eq(again.shown, [], 'repeated in the next tab');
+});
+
+await test('UC-O15 the summary waits for a tab you can see, and comes in one tab only', async () => {
+  const { w, Q, heard } = await latePerson();
+  Q.save({ focusUntil: later(3600000) });
+  arrive(w, [{ id: 'note-1', type: 'comment' }]);
+  Q.save({ focusUntil: null });
+  heard.length = 0;
+  setHidden(w, true);
+  check(w);
+  setHidden(w, true, true); // the Windows app's window, hidden: Windows never shows this summary
+  check(w);
+  eq(heard, [], 'spent where nobody looks');
+  const { tab, shown } = await newTab(w);
+  setHidden(tab, true);
+  check(tab);
+  setHidden(w, false);
+  check(w);
+  eq(heard.map(t => t.message), ['Sessizken 1 bildirim geldi']);
+  setHidden(tab, false);
+  check(tab);
+  eq(shown, [], 'the other tab repeated it');
+});
+
+await test('UC-O16 an unfinished delete gives way to a later edit or comment, and is finished when nothing changed', async () => {
+  for (const [change, survives] of [['edit', true], ['comment', true], ['nothing', false]]) {
+    const { w, me, make } = await latePerson();
+    const t = make('Plan trip');
+    w.TaskManager.addComment(t.id, 'Ask Ada');
+    w.TaskManager.deleteTask(t.id);
+    // The tab is gone before it could finish; meanwhile the task is used on the phone.
+    const { tab } = await newTab(w);
+    if (change === 'edit') tab.DataStore.update('tasks', t.id, { title: 'Plan trip to Rome', updatedAt: later(1000) });
+    if (change === 'comment') tab.DataStore.insert('comments', { taskId: t.id, projectId: t.projectId, visibleTo: [], userId: me, kind: 'comment', text: 'Booked!', createdAt: later(1000) });
+    graceOver(tab, me);
+    check(tab);
+    eq([!!tab.TaskManager.getById(t.id), tab.DataStore.find('comments', c => c.taskId === t.id).length], [survives, survives ? (change === 'comment' ? 2 : 1) : 0], change);
+    eq(tab.storage.getItem(`vertex_trash:${me}`), null, `${change}: the delete is still waiting`);
+  }
+});
+
+await test('UC-O17 an edit that arrives while Undo is still on screen also wins', async () => {
+  const { w, make } = await latePerson();
+  const t = make('Plan trip');
+  const r = w.TaskManager.deleteTask(t.id);
+  w.DataStore.update('tasks', t.id, { title: 'Plan trip to Rome', updatedAt: later(1000) });
+  w.fire('pagehide');
+  eq(w.TaskManager.getById(t.id)?.title, 'Plan trip to Rome');
+  ok(!r.undo().ok);
 });
 
 /* ═════════ N. Quick add, sorting, duplicate, search and charts ═════════ */

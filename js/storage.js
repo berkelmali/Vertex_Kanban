@@ -23,6 +23,8 @@
                                 changed by someone else
      saved(collection, id)      optional: whether the last write arrived
                                 (true / false, or a promise of it)
+     boardLoaded(projectId)     optional: whether a board's tasks and
+                                comments have arrived from the server
      fetchDoc(collection, id)   optional: read one document on demand
      remote(op, args)           optional: server-side operations
 
@@ -153,11 +155,14 @@ const DataStore = (() => {
     emit(collection, 'local');
   }
 
-  /** Did the last write of this document reach the store? true or false; in the cloud, a promise of it until the server answers. */
+  /** Did the last write (or delete) of this document reach the store? true or false; in the cloud, a promise of it until the server answers. */
   function saved(collection, id) {
     if (unsaved.has(`${collection}/${id}`)) return false;
     return adapter.saved ? adapter.saved(collection, id) : true;
   }
+
+  /** Whether this board's tasks and comments have arrived (in the cloud they come after sign-in), so "not here" means "does not exist". */
+  function boardLoaded(projectId) { return adapter.boardLoaded ? adapter.boardLoaded(projectId) : true; }
 
   /** Forgets a document that could not be saved. Nothing is written. */
   function discard(collection, id) {
@@ -217,7 +222,7 @@ const DataStore = (() => {
   function remote(op, args) { return adapter.remote(op, args); }
 
   return {
-    init, all, find, get, insert, update, put, remove, removeWhere, saved, discard, touch, subscribe, fetch, waitFor, supports, remote,
+    init, all, find, get, insert, update, put, remove, removeWhere, saved, boardLoaded, discard, touch, subscribe, fetch, waitFor, supports, remote,
     get adapterName() { return adapter ? adapter.name : 'none'; }
   };
 })();

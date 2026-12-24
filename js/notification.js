@@ -117,7 +117,7 @@ const NotificationManager = (() => {
       fresh.slice(0, 3).reverse().forEach(n => {
         if (n.type === 'reminder' && !n.actorId) return; // every device shows its own (see deliverAlerts)
         const fromOthers = !!n.actorId && n.actorId !== user?.userId;
-        if (fromOthers && QuietHours.hold(n.type)) return;
+        if (fromOthers && QuietHours.hold(n.type, new Date(), n.id)) return;
         toast(n.type, plain(n), n.taskId, n.detail, n.link);
       });
     }
@@ -342,20 +342,24 @@ const NotificationManager = (() => {
   }
 
   function checkReminders() {
-    QuietHours.checkSummary();
     TaskManager.settleDeletes();
     // Nobody sees a toast in a background tab. The Windows app turns them into system notifications.
     if (document.hidden && document.documentElement.dataset.desktop !== 'true') return;
-    if (navigator.locks) navigator.locks.request('vertex-alerts', deliverAlerts).catch(deliverAlerts);
-    else deliverAlerts();
+    const deliver = () => {
+      if (!document.hidden) QuietHours.checkSummary(); // Windows does not show this one, so it waits for the window
+      deliverAlerts();
+    };
+    if (navigator.locks) navigator.locks.request('vertex-alerts', deliver).catch(deliver);
+    else deliver();
   }
 
-  /** Marks alerts as shown in this browser; returns those that no tab had shown before. */
+  /** Marks alerts as shown in this browser; returns those that no tab had shown before. Overdue tasks held back by quiet hours are not marked: they come when it ends. */
   function claim(userId, alerts) {
     const store = `vertex_alerts:${userId}`;
     let shown = {};
     try { shown = JSON.parse(localStorage.getItem(store)) || {}; } catch { /* start a new list */ }
-    const fresh = alerts.filter(a => !Object.hasOwn(shown, a.key) && !shownHere.has(`${userId}|${a.key}`));
+    const fresh = alerts.filter(a => !Object.hasOwn(shown, a.key) && !shownHere.has(`${userId}|${a.key}`))
+      .filter(a => a.kind !== 'overdue' || !QuietHours.hold('overdue', new Date(), `overdue:${a.task.id}`));
     if (!fresh.length) return fresh;
     const now = Date.now();
     const next = Object.fromEntries(Object.entries(shown).filter(([, at]) => now - at < SHOWN_KEEP));
@@ -398,7 +402,7 @@ const NotificationManager = (() => {
 
     const missed = fresh.filter(a => a.kind === 'missed');
     const reminded = new Set(fresh.filter(a => a.kind !== 'overdue').map(a => a.task.id));
-    const overdue = fresh.filter(a => a.kind === 'overdue' && !reminded.has(a.task.id) && !QuietHours.hold('overdue'));
+    const overdue = fresh.filter(a => a.kind === 'overdue' && !reminded.has(a.task.id));
     const late = [...missed, ...overdue];
     if (late.length === 1) {
       const { kind, task } = late[0];
