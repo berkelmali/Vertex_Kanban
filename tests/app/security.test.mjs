@@ -376,6 +376,47 @@ await test('SEC-20 only real JPEG / PNG / WebP files are read: checked by type, 
   ok(!bomb.ok && /too large/.test(bomb.msg) && huge.closed === 1, 'a 50-megapixel image was drawn');
 });
 
+/* ═════════ S8. Comments in the cloud ═════════ */
+group('S8. Comments in the cloud');
+
+await test('SEC-26 comment limits match firestore.rules; the server\'s answer decides whether a comment is saved', async () => {
+  const rule = root('firestore.rules').slice(root('firestore.rules').indexOf('match /comments/')).match(/'text', ''\), (\d+)\)/)[1];
+  const w = newWorld();
+  eq([String(w.TaskManager.COMMENT_MAX), root('index.html').match(/id="promptInput"[^>]*maxlength="(\d+)"/)[1]], [rule, rule]);
+
+  const answers = [];
+  const sdk = {
+    'firebase-app': { initializeApp: () => ({}) },
+    'firebase-auth': { initializeAuth: () => ({}) },
+    'firebase-firestore': {
+      initializeFirestore: () => ({}), doc: (_db, ...path) => path.join('/'),
+      setDoc: path => new Promise((done, fail) => answers.push({ path, done, fail }))
+    }
+  };
+  await w.run('CloudBackend').start({ config: { apiKey: 'not-a-real-key', projectId: 'demo-vertex', appId: '1:1:web:1' }, emulator: false }, async name => sdk[name]);
+  w.DataStore.init(w.run('CloudBackend').adapter);
+  const reported = [];
+  w.run('CloudBackend').adapter.onError(m => reported.push(m));
+  const add = commentId => { w.DataStore.insert('comments', { id: commentId, projectId: 'p1', taskId: 't1', text: 'Hi' }); return w.DataStore.saved('comments', commentId); };
+
+  const first = add('c1');
+  let state = 'waiting';
+  first.then(v => { state = v; });
+  await new Promise(r => setTimeout(r, 20));
+  eq(state, 'waiting', 'called saved before the server answered');
+  answers[0].done();
+  eq([await first, w.DataStore.saved('comments', 'c1')], [true, true]);
+
+  const warn = w.run('console').warn;
+  w.run('console').warn = () => {};
+  try {
+    const second = add('c2');
+    answers[1].fail(Object.assign(new Error('refused'), { code: 'permission-denied' }));
+    eq(await second, false);
+    eq([reported.length, w.run('CloudBackend').adapter.load('comments').map(c => c.id)], [1, ['c1']], 'a refused comment is still shown');
+  } finally { w.run('console').warn = warn; }
+});
+
 /* ═════════ S7. App Check ═════════ */
 group('S7. App Check');
 
