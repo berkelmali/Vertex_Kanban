@@ -162,6 +162,7 @@ const CloudBackend = (() => {
   let errorHandler = null;
   let me = null;
   let reconcileQueued = false;
+  const writes = new Map(); // "collection/id" → promise of true / false, until the server answers
 
   function notify(collection) { if (watcher) watcher(collection); }
 
@@ -373,7 +374,16 @@ const CloudBackend = (() => {
       const op = patch
         ? F.setDoc(ref, cleanForWrite(collection, patch), { merge: true })
         : F.setDoc(ref, cleanForWrite(collection, doc));
-      op.catch(e => report(e, `saving ${collection}`));
+      const key = `${collection}/${doc.id}`;
+      const answer = op.then(() => true, e => {
+        // Another of your devices stored the same reminder a moment earlier: nothing is lost.
+        if (collection === 'notifications' && doc.id.startsWith('rem_')) console.warn('[cloud] reminder already stored', e.code || e);
+        else report(e, `saving ${collection}`);
+        if (!patch && collection === 'comments') { forgetLocal(collection, doc.id); notify(collection); }
+        return false;
+      });
+      writes.set(key, answer);
+      answer.then(() => { if (writes.get(key) === answer) writes.delete(key); });
     });
     deletedIds.forEach(id => {
       const known = load(collection).find(d => d.id === id);
@@ -382,6 +392,8 @@ const CloudBackend = (() => {
       if (ref) F.deleteDoc(ref).catch(e => report(e, `deleting ${collection}`));
     });
   }
+
+  function saved(collection, id) { return writes.get(`${collection}/${id}`) || true; }
 
   /** Reads one document on demand (e.g. an invite by its code, before signing in). */
   async function fetchDoc(collection, id) {
@@ -414,7 +426,7 @@ const CloudBackend = (() => {
     throw new Error(`Unknown remote operation ${op}`);
   }
 
-  const adapter = { name: 'cloud', load, write, watch, fetchDoc, remote, connect, disconnect, onError };
+  const adapter = { name: 'cloud', load, write, saved, watch, fetchDoc, remote, connect, disconnect, onError };
 
   /** Firebase sends the reset e-mail; the link opens Firebase's own reset page. */
   async function sendPasswordReset(email) {

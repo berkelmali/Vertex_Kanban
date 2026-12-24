@@ -338,7 +338,7 @@
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label for="taskDue">Due Date *</label>
+              <label for="taskDue">Due Date<span id="taskDueStar"> *</span></label>
               <input type="date" class="form-input" id="taskDue" required>
               <div class="field-error" id="dueDateError">Due date is required</div>
             </div>
@@ -438,7 +438,7 @@
     <div class="confirm-dialog prompt-dialog">
       <h4 id="promptTitle">Enter a value</h4>
       <p id="promptMsg"></p>
-      <textarea class="form-input" id="promptInput" rows="3"></textarea>
+      <textarea class="form-input" id="promptInput" rows="3" maxlength="2000"></textarea>
       <div class="field-error" id="promptError">This field is required</div>
       <div class="confirm-actions">
         <button class="btn btn-ghost" id="promptCancel">Cancel</button>

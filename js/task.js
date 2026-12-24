@@ -18,9 +18,50 @@ const TaskManager = (() => {
   const now = () => new Date().toISOString();
   const fail = msg => ({ ok: false, msg });
 
+  const COMMENT_MAX = 2000; // firestore.rules refuses longer ones
+
+  /* ── Deleted, but can still be undone (personal boards) ──
+     The task is hidden at once and really deleted, with its comments, when the Undo toast
+     goes away. Its id waits in localStorage: { taskId: time after which any tab may finish }.
+     So other tabs hide it too, and a page that closes early never leaves it half-deleted. */
+  const UNDO_GRACE = 5 * 60000;
+  const trashKey = userId => `vertex_trash:${userId}`;
+  const undoable = new Map(); // deleted from this tab: task id → user id
+  const retried = new Set();
+  let trashText = null;
+  let trashIds = {};
+
+  function trash(userId = me()) {
+    const text = userId ? localStorage.getItem(trashKey(userId)) : null;
+    if (text !== trashText) {
+      trashText = text;
+      try { trashIds = JSON.parse(text) || {}; } catch { trashIds = {}; }
+    }
+    return trashIds;
+  }
+
+  function saveTrash(userId, ids) {
+    try {
+      if (Object.keys(ids).length) localStorage.setItem(trashKey(userId), JSON.stringify(ids));
+      else localStorage.removeItem(trashKey(userId));
+      return true;
+    } catch { return false; }
+  }
+
+  function takeFromTrash(userId, id) {
+    const { [id]: _taken, ...rest } = trash(userId);
+    undoable.delete(id);
+    saveTrash(userId, rest);
+  }
+
   /* ── Queries ── */
-  function getAll() { return DataStore.all('tasks'); }
-  function getById(id) { return id ? DataStore.get('tasks', id) : null; }
+  /** Every task in the store, except those deleted a moment ago that can still be undone. */
+  function getAll() {
+    const gone = trash();
+    const all = DataStore.all('tasks');
+    return Object.keys(gone).length ? all.filter(t => !Object.hasOwn(gone, t.id)) : all;
+  }
+  function getById(id) { return id && !Object.hasOwn(trash(), id) ? DataStore.get('tasks', id) : null; }
   function getVisible() { return getAll().filter(PermissionGuard.canViewTask); }
 
   function getByProject(projectId) {
@@ -366,8 +407,20 @@ const TaskManager = (() => {
       }
     }
     if (toStatus === 'done') checkParentReady(updated);
-    if (!opts.silent) NotificationManager.showToast('moved', `"${updated.title}" moved to ${STATUS_LABELS[toStatus]}`);
-    return { ok: true, task: updated };
+    if (opts.silent) return { ok: true, task: updated };
+    const message = `"${updated.title}" moved to ${STATUS_LABELS[toStatus]}`;
+    if (task.scope !== 'personal') {
+      NotificationManager.showToast('moved', message);
+      return { ok: true, task: updated };
+    }
+    const undo = () => {
+      const current = getById(id);
+      if (me() !== u || !current || current.status !== toStatus) return fail('Nothing to undo: the task has changed since');
+      DataStore.update('tasks', id, { status: task.status, completedAt: task.completedAt || null, updatedAt: now() });
+      return { ok: true, msg: `"${current.title}" is back in ${STATUS_LABELS[task.status]}` };
+    };
+    NotificationManager.showUndo('moved', message, undo);
+    return { ok: true, task: updated, undo };
   }
 
   function submitForReview(id, note) {
@@ -418,13 +471,23 @@ const TaskManager = (() => {
     return { ok: true };
   }
 
+  /** saved: whether the comment is stored, or (cloud) a promise of it. Keep the person's text until it is true. */
   function addComment(id, text) {
     const task = getById(id);
     if (!PermissionGuard.canComment(task)) return fail('You cannot comment on this task');
-    if (!text || !text.trim()) return fail('Write a comment first');
-    const comment = addActivity(id, 'comment', text);
-    if (task.scope !== 'personal') notify(watchers(task), 'comment', task, 'commented on', text.trim().slice(0, 140));
-    return { ok: true, comment };
+    const body = String(text || '').trim();
+    if (!body) return fail('Write a comment first');
+    if (body.length > COMMENT_MAX) return fail(`A comment can have up to ${COMMENT_MAX} characters`);
+    const u = me();
+    const comment = addActivity(id, 'comment', body);
+    // People hear about it only once it is really stored; one that was refused leaves no trace.
+    const settled = stored => {
+      if (!stored) DataStore.discard('comments', comment.id);
+      else if (task.scope !== 'personal' && me() === u) notify(watchers(task), 'comment', task, 'commented on', body.slice(0, 140));
+      return stored;
+    };
+    const stored = DataStore.saved('comments', comment.id);
+    return { ok: true, comment, saved: typeof stored === 'boolean' ? settled(stored) : stored.then(settled) };
   }
 
   function getComments(taskId) {
@@ -436,17 +499,66 @@ const TaskManager = (() => {
     const task = getById(id);
     if (!task) return fail('Task not found');
     if (!PermissionGuard.canEditTask(task)) return fail('Only the person who assigned this task can delete it');
-    getAll().filter(c => c.parentTaskId === id && PermissionGuard.canViewTask(c))
-      .forEach(c => DataStore.update('tasks', c.id, { parentTaskId: null, parentTitle: '' }));
+    const message = `Task "${task.title}" deleted`;
+    const u = me();
+    if (task.scope === 'personal' && saveTrash(u, { ...trash(u), [id]: Date.now() + UNDO_GRACE })) {
+      undoable.set(id, u);
+      DataStore.touch('tasks');
+      const undo = () => {
+        if (!Object.hasOwn(trash(u), id) || !DataStore.get('tasks', id)) return fail('Nothing to undo: the task is already deleted');
+        takeFromTrash(u, id);
+        DataStore.touch('tasks');
+        return { ok: true, msg: `"${task.title}" is back` };
+      };
+      const expired = () => {
+        if (me() !== u || !Object.hasOwn(trash(u), id)) return; // signed out: finished at the next sign-in
+        erase(id);
+        takeFromTrash(u, id);
+      };
+      NotificationManager.showUndo('deleted', message, undo, expired);
+      return { ok: true, undo };
+    }
     if (task.scope !== 'personal') notify(task.assigneeIds, 'deleted', task, 'deleted');
-    DataStore.removeWhere('comments', c => c.taskId === id);
-    DataStore.remove('tasks', id);
-    NotificationManager.showToast('deleted', `Task "${task.title}" deleted`);
+    erase(id);
+    NotificationManager.showToast('deleted', message);
     return { ok: true };
   }
 
+  /** Really deletes a task and its comments; its pieces stay, unlinked. */
+  function erase(id) {
+    DataStore.find('tasks', c => c.parentTaskId === id && PermissionGuard.canViewTask(c))
+      .forEach(c => DataStore.update('tasks', c.id, { parentTaskId: null, parentTitle: '' }));
+    DataStore.removeWhere('comments', c => c.taskId === id);
+    DataStore.remove('tasks', id);
+  }
+
+  /** The page closes or the person signs out: their Undo is over, so finish now what this tab deleted. */
+  function finishDeletes() {
+    const u = me();
+    const ids = [...undoable].filter(([, owner]) => owner === u).map(([id]) => id);
+    if (!u || !ids.length) return;
+    // The ids stay listed as due: if the cloud does not hear about it in time, settleDeletes() finishes the job.
+    saveTrash(u, { ...trash(u), ...Object.fromEntries(ids.map(id => [id, 0])) });
+    ids.forEach(id => { undoable.delete(id); erase(id); });
+  }
+
+  /** Finishes deletes whose tab went away before it could. Runs at sign-in and with every reminder check. */
+  function settleDeletes() {
+    const u = me();
+    if (!u) return;
+    Object.entries(trash(u)).filter(([, due]) => !(due > Date.now())).forEach(([id]) => {
+      const task = DataStore.get('tasks', id);
+      if (task && !retried.has(id) && PermissionGuard.canEditTask(task)) { retried.add(id); erase(id); return; }
+      takeFromTrash(u, id);
+      if (task) DataStore.touch('tasks'); // it could not be deleted: show it again
+    });
+  }
+
+  window.addEventListener('pagehide', finishDeletes);
+  window.addEventListener('storage', e => { if (e.key && e.key === trashKey(me())) DataStore.touch('tasks'); });
+
   function deleteByProject(projectId) {
-    const ids = getAll().filter(t => t.projectId === projectId).map(t => t.id);
+    const ids = DataStore.find('tasks', t => t.projectId === projectId).map(t => t.id);
     DataStore.removeWhere('comments', c => ids.includes(c.taskId));
     DataStore.removeWhere('tasks', t => t.projectId === projectId);
   }
@@ -466,11 +578,11 @@ const TaskManager = (() => {
   }
 
   return {
-    STATUS_LABELS, PRIORITY_LABELS, STATUSES, statusesFor,
+    STATUS_LABELS, PRIORITY_LABELS, STATUSES, COMMENT_MAX, statusesFor,
     getAll, getById, getVisible, getByProject, getAssignedTo, getAwaitingMyReview,
     getChildren, getChainStats, getFamilyIds,
     create, duplicate, update, moveTask, submitForReview, approve, requestRevision, requestChange,
-    addComment, getComments, deleteTask, deleteByProject, isOverdue, isDueSoon, watchers,
+    addComment, getComments, deleteTask, finishDeletes, settleDeletes, deleteByProject, isOverdue, isDueSoon, watchers,
     computeVisibleTo, refreshOrgVisibility, setAssignees
   };
 })();
