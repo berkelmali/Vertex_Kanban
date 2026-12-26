@@ -363,6 +363,30 @@ await test('UC-E3 leaving returns open tasks to the owner; private only when emp
   ok(w.ProjectManager.makePrivate(board.id).ok, 'could not make private when empty');
 });
 
+await test('UC-E5 private again: what an editor added stays with the board owner, in every view, and is no longer the editor\'s', async () => {
+  const { w, board } = await sharedBoard();
+  await as(w, 'emre@t.io');
+  const t = w.TaskManager.create({ projectId: board.id, title: 'Added by Emre', dueDate: '2026-01-05', assigneeIds: [id(w, 'emre.editor')] }).task;
+  await as(w, 'bora@t.io');
+  w.ProjectManager.removeMember(board.id, id(w, 'emre.editor'));
+  w.ProjectManager.removeMember(board.id, id(w, 'vera.viewer'));
+  ok(w.ProjectManager.makePrivate(board.id).ok, 'could not make private');
+  const now = () => w.TaskManager.getById(t.id);
+  ok(w.TaskManager.getByProject(board.id).some(x => x.id === t.id), 'the task left the owner\'s board');
+  ok(w.PersonalPlanner.plannableTasks().some(x => x.id === t.id), 'the task is missing from Today\'s open tasks');
+  ok(w.TaskManager.update(t.id, { ...now(), title: 'Renamed by Bora' }).ok, 'the owner could not edit it');
+  ok(w.TaskManager.moveTask(t.id, 'inprogress').ok, 'the owner could not move it');
+  ok(w.PermissionGuard.canDelegate(now()), 'the owner could not split it');
+  ok(w.PersonalPlanner.addTaskToDay(t.id, w.Utils.dayStr(), 10).ok !== false, 'the owner could not plan it');
+  ok(check(w).length === 1, 'the owner was not told that it is overdue');
+  await as(w, 'emre@t.io');
+  eq([w.PermissionGuard.canViewTask(now()), w.PermissionGuard.canEditTask(now()), w.PersonalPlanner.plannableTasks().some(x => x.id === t.id)],
+    [false, false, false], 'the removed editor still has it');
+  eq(check(w), [], 'the removed editor is still reminded');
+  await as(w, 'bora@t.io');
+  ok(w.TaskManager.deleteTask(t.id).ok, 'the owner could not delete it');
+});
+
 await test('UC-E4 only the board owner manages people', async () => {
   const { w, board } = await sharedBoard();
   await as(w, 'emre@t.io');
@@ -1051,7 +1075,7 @@ await test('UC-M5 when quiet ends you get one summary of what was held back, the
   eq(heard.length, 0, 'held notifications were shown');
   Q.save({ focusUntil: null });
   Q.checkSummary();
-  eq(heard.map(t => [t.type, t.message]), [['info', 'Sessizken 2 bildirim geldi']], 'no summary when quiet ends');
+  eq(heard.map(t => [t.type, t.message]), [['info', '2 notifications arrived during your quiet time']], 'no summary when quiet ends');
   Q.checkSummary();
   eq(heard.length, 1, 'the summary was repeated');
 });
@@ -1108,7 +1132,7 @@ await test('UC-M10 while quiet, the overdue reminder is held back and counted; i
   eq(heard.filter(t => t.type === 'reminder').length, 0, 'the overdue reminder was shown while quiet');
   Q.save({ focusUntil: null });
   Q.checkSummary();
-  eq(heard.map(t => t.message), ['Sessizken 1 bildirim geldi'], 'the held overdue reminder was not counted');
+  eq(heard.map(t => t.message), ['1 notification arrived during your quiet time'], 'the held overdue reminder was not counted');
 });
 
 await test('UC-M11 a notification with no actor (your own note) is never held back', async () => {
@@ -1356,7 +1380,7 @@ await test('UC-O14 held in quiet hours, tab closed, opened again afterwards: the
 
   const { tab, shown } = await newTab(w);
   check(tab);
-  eq(shown, ['Sessizken 2 bildirim geldi', '"Pay tax" is overdue!']);
+  eq(shown, ['2 notifications arrived during your quiet time', '"Pay tax" is overdue!']);
   check(tab);
   eq(shown.length, 2, 'repeated in the same tab');
   const again = await newTab(w);
@@ -1380,7 +1404,7 @@ await test('UC-O15 the summary waits for a tab you can see, and comes in one tab
   check(tab);
   setHidden(w, false);
   check(w);
-  eq(heard.map(t => t.message), ['Sessizken 1 bildirim geldi']);
+  eq(heard.map(t => t.message), ['1 notification arrived during your quiet time']);
   setHidden(tab, false);
   check(tab);
   eq(shown, [], 'the other tab repeated it');
@@ -1547,6 +1571,19 @@ await test('UC-N10 the theme follows the device until you choose; only known the
   eq([T.set('neon').ok, T.get()], [false, 'dark'], 'an unknown theme was kept');
   T.toggle();
   eq(T.get(), 'light');
+});
+
+await test('UC-N12 a new personal account starts with a board about Vertex itself: nothing overdue, nothing private to someone\'s course', async () => {
+  const w = newWorld();
+  const { user } = await signUp(w, 'Nil Newcomer', 'nil@t.io');
+  const board = w.DemoSeeder.seedStarterBoard(user.id);
+  const tasks = w.TaskManager.getByProject(board.id);
+  const text = JSON.stringify([board, tasks]);
+  ok(!/CMPE|Software Engineering|Requirements|Use Case|Database Design/i.test(text), 'the course project is still in it');
+  ok(tasks.length >= 4 && tasks.length <= 7, `${tasks.length} cards`);
+  eq([...new Set(tasks.map(t => t.status))].sort(), ['done', 'inprogress', 'todo'], 'a column is empty');
+  ok(!tasks.some(t => w.TaskManager.isOverdue(t)), 'something is overdue on the first day');
+  ok(tasks.every(t => w.PermissionGuard.canEditTask(t) && t.description), 'a card cannot be edited or explains nothing');
 });
 
 process.exit(summary() ? 1 : 0);

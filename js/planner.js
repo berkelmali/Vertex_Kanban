@@ -76,7 +76,7 @@ const PersonalPlanner = (() => {
 
   function canPlanTask(task) {
     if (!task || !PermissionGuard.canViewTask(task)) return false;
-    return task.scope === 'personal' ? task.createdBy === me() : PermissionGuard.isAssignee(task);
+    return task.scope === 'personal' ? PermissionGuard.ownsPersonalTask(task) : PermissionGuard.isAssignee(task);
   }
 
   /* ── Undo ──
@@ -251,7 +251,7 @@ const PersonalPlanner = (() => {
 
   /** Personal tasks you own; shared-board and active-company tasks assigned to you. */
   function isMine(t, u, orgId) {
-    if (t.scope === 'personal') return t.createdBy === u;
+    if (t.scope === 'personal') return PermissionGuard.ownsPersonalTask(t, u);
     if (!(t.assigneeIds || []).includes(u) || !PermissionGuard.canViewTask(t)) return false;
     return t.scope === 'shared' || t.orgId === orgId;
   }

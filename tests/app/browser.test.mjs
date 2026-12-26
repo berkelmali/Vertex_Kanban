@@ -472,6 +472,52 @@ await test('UI-27 a task without a date can be edited without inventing one; a n
   await settle();
 });
 
+await test('UI-29 the task form asks before it throws away what you typed; untouched, it just closes', async () => {
+  const ids = await freshBoard();
+  const state = () => evaluate(`[document.getElementById('taskModal').classList.contains('active'), document.getElementById('confirmOverlay').classList.contains('active')]`);
+  const press = async key => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: key === 'Escape' ? 27 : 13 }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key }); await settle(); };
+  const open = async (arg = `'todo'`) => { await evaluate(`ModalController.openTaskModal(${arg})`); await settle(); await sleep(250); };
+  const type = text => evaluate(`document.getElementById('taskDesc').focus(); document.getElementById('taskDesc').value = '${text}'`);
+  const click2 = id => evaluate(`document.getElementById('${id}').click()`);
+
+  await open(); await press('Escape');
+  eq(await state(), [false, false], 'an untouched new task did not close');
+  await open(`null, '${ids.Alpha}'`); await press('Escape');
+  eq(await state(), [false, false], 'an untouched edit did not close');
+
+  await open(); await type('A long note');
+  await press('Escape');
+  eq(await state(), [true, true], 'Escape did not ask');
+  await sleep(250);
+  eq(await evaluate('document.activeElement.id'), 'confirmCancel', 'Enter would not keep the text');
+  await press('Escape');
+  eq([await state(), await evaluate(`[document.getElementById('taskDesc').value, document.activeElement.id]`)], [[true, false], ['A long note', 'taskDesc']], 'keeping lost the text or the place');
+  await click({ x: 20, y: 300 }); // beside the form
+  eq(await state(), [true, true], 'a click outside did not ask');
+  await click2('confirmCancel'); await click2('taskModalClose');
+  eq(await state(), [true, true], 'the × did not ask');
+  await click2('confirmOk');
+  eq(await state(), [false, false], 'Discard did not close the form');
+
+  await open(`null, '${ids.Alpha}'`); await type('Changed'); await click2('taskModalCancel');
+  eq([await state(), await evaluate(`TaskManager.getById('${ids.Alpha}').description.startsWith('A description')`)], [[false, false], true], 'Cancel should discard at once');
+  await open(); eq(await evaluate(`document.getElementById('taskDesc').value`), '', 'old text came back');
+  await click2('taskModalCancel'); await settle();
+
+  // Closed again before the form took the keyboard: the next key must not land in the hidden title.
+  eq(await evaluate(`(async () => {
+    const seen = new Set();
+    for (const ms of [60, 120, 180]) {
+      ModalController.openTaskModal('todo');
+      await new Promise(r => setTimeout(r, ms));
+      ModalController.closeTaskModal();
+      document.activeElement.blur();
+      for (let i = 0; i < 25; i++) { await new Promise(r => setTimeout(r, 10)); seen.add(document.activeElement.id); }
+    }
+    return [...seen];
+  })()`), [''], 'the closed form took the keyboard');
+});
+
 await test('UI-28 several late things make one toast that leads to Today, and other tabs do not repeat it', async () => {
   const ids = await freshBoard();
   await evaluate('QuietHours.checkSummary()'); // UI-11 may have held something back
