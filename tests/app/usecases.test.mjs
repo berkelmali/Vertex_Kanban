@@ -1236,6 +1236,14 @@ await test('UC-N9 the workload charts count finished work per day and open work 
   eq(next.map(d => d.count), [1, 1, 0, 0, 0, 0, 0, 1], 'late, then today and six days');
 });
 
+await test('UC-N11 quick add takes a fallback date, used only when the text names none', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const board = w.ProjectManager.create({ name: 'Mine', scope: 'personal' }).project;
+  const due = (text, fallback) => w.run('QuickAdd').create(text, board, 'todo', fallback).task.dueDate;
+  eq([due('One', '2027-05-01'), due('Two 2027-06-01', '2027-05-01'), due('Three') || ''], ['2027-05-01', '2027-06-01', '']);
+});
+
 await test('UC-N10 the theme follows the device until you choose; only known themes are kept', async () => {
   const w = newWorld();
   const T = w.run('Theme');

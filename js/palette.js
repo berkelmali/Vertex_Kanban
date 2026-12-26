@@ -14,6 +14,14 @@ const Palette = (() => {
   let results = [];
   let index = 0;
   let returnFocus = null;
+  const extras = []; // commands other parts of the app add, e.g. the desktop build
+
+  /** Adds a command to the search, with an optional single key (listed in the shortcuts window). */
+  function add({ key = '', label, icon = '•', words = '', run }) {
+    extras.push({ key: key.toLowerCase(), label, icon, words, run });
+    const keys = document.querySelector('#helpModal .key-list');
+    if (key && keys) keys.insertAdjacentHTML('beforeend', `<dt><kbd>${esc(key)}</kbd></dt><dd>${esc(label)}</dd>`);
+  }
 
   /** Lower case without accents, so "gorev" finds "Görev". */
   const fold = s => String(s || '').toLowerCase().replace(/ı/g, 'i').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -35,6 +43,7 @@ const Palette = (() => {
     add('◧', 'Show or hide the sidebar', () => App.toggleSidebar(), 'B', 'menu');
     if (QuietHours.isQuiet() && QuietHours.get().focusUntil) add('🔔', 'End focus', () => QuietHours.endFocus(), '', 'quiet');
     else add('🔕', 'Focus for 1 hour', () => say(QuietHours.startFocus(60), 'Focus is on for an hour'), '', 'quiet mute do not disturb');
+    extras.forEach(x => add(x.icon, x.label, x.run, x.key.toUpperCase(), x.words));
     add('⌨', 'Keyboard shortcuts', openHelp, '?', 'help keys');
     return list;
   }
@@ -153,6 +162,21 @@ const Palette = (() => {
   function closeHelp() { $('helpModal').classList.remove('active'); }
 
   let waitingForPage = 0; // time "g" was pressed
+  const onBoard = () => document.body.dataset.view === 'board';
+  const press = selector => { const b = document.querySelector(selector); if (b && !b.disabled) b.click(); };
+
+  /** Keys that belong to one page; null when the key means nothing there. */
+  function pageKey(key) {
+    if (onBoard()) {
+      if (key === 'q') return () => document.querySelector('#board .quick-add-input')?.focus();
+      if (key === 'f') return () => { press('#filterBtn'); if (!$('filterPop').hidden) $('filterSort').focus(); };
+      if (key === 'v') return () => BoardRenderer.setDensity(BoardRenderer.getDensity() === 'compact' ? 'comfort' : 'compact');
+    }
+    const day = { ',': 'Previous', '.': 'Next' }[key];
+    if (day && document.body.dataset.view === 'today') return () => press(`#viewToday [aria-label="${day} day"]`);
+    if (day && document.body.dataset.view === 'week') return () => press(`#viewWeek [aria-label="${day} week"]`);
+    return null;
+  }
   const GO = { t: 'today', w: 'week', a: 'assigned', r: 'review', l: 'dashboard', e: 'team' };
 
   function onKey(e) {
@@ -173,7 +197,8 @@ const Palette = (() => {
       : key === 'n' ? () => ModalController.openTaskModal('todo')
         : key === '/' ? () => (document.body.dataset.view === 'board' ? $('searchInput').focus() : open())
           : key === 'b' ? () => App.toggleSidebar()
-            : key === '?' ? openHelp : null;
+            : key === '?' ? openHelp
+              : pageKey(key) || extras.find(x => x.key && x.key === key)?.run || null;
     if (run) { e.preventDefault(); run(); }
   }
 
@@ -189,5 +214,5 @@ const Palette = (() => {
     document.addEventListener('keydown', onKey);
   }
 
-  return { init, open, close, search };
+  return { init, open, close, search, add };
 })();

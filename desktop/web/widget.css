@@ -8,12 +8,27 @@
   --line-soft: #e6dccd;
   --text: #2c2418;
   --text-2: #6b5c4d;
-  --muted: #9a8b7a;
-  --accent: #1a8a7d;
-  --late: #d63031;
+  --muted: #756757;
+  --accent: #167a6e;
+  --item: #ffffff;
+  --now: #eef7f5;
+  --now-line: #b9ddd6;
+  --late: #b92525;
+  --late-bg: #fdecec;
+  --hot: #a34825;
+  --star: #d4a017;
   --done: #00b894;
   --radius: 16px;
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #25201a; --paper-2: #342c24; --line: #453c31; --line-soft: #3a3229;
+  --text: #f1eae0; --text-2: #cdc1b2; --muted: #a89a89; --accent: #55c5b5;
+  --item: #2c261f; --now: #1c3431; --now-line: #2d5a53;
+  --late: #ffa3a3; --late-bg: #422424; --hot: #f5ae94; --star: #e5b93c; --done: #2fc7a3;
+}
+.theme-switching * { transition: none !important; }
+[hidden] { display: none !important; }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; background: transparent; overflow: hidden; }
@@ -23,7 +38,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 
 .widget {
   height: 100%; display: flex; flex-direction: column;
-  background: color-mix(in srgb, var(--paper) 96%, transparent);
+  position: relative; background: var(--paper);
   border: 1px solid var(--line-soft); border-radius: var(--radius);
   box-shadow: 0 10px 30px -12px rgba(44, 36, 24, 0.35), 0 2px 6px rgba(44, 36, 24, 0.08);
   overflow: hidden;
@@ -52,7 +67,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .w-day-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 4px 2px 6px; }
 .w-section { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin: 10px 2px 4px; }
 .w-list { list-style: none; display: flex; flex-direction: column; gap: 3px; }
-.w-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; background: #fff; border: 1px solid var(--line-soft); }
+.w-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; background: var(--item); border: 1px solid var(--line-soft); }
 .w-item.done .w-title { text-decoration: line-through; color: var(--muted); }
 .w-item input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); flex-shrink: 0; cursor: pointer; }
 .w-time { font-variant-numeric: tabular-nums; font-size: 11.5px; font-weight: 600; color: var(--text-2); width: 38px; flex-shrink: 0; }
@@ -60,9 +75,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .w-title { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.w-title:hover { color: var(--accent); }
 .w-tag { text-transform: capitalize; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--paper-2); color: var(--text-2); flex-shrink: 0; }
-.w-tag.late { background: #fde7e7; color: var(--late); }
-.w-tag.p-critical, .w-tag.p-high { color: #b9472f; }
-.w-star { color: #d4a017; width: 15px; text-align: center; flex-shrink: 0; }
+.w-tag.late { background: var(--late-bg); color: var(--late); }
+.w-tag.p-critical, .w-tag.p-high { color: var(--hot); }
+.w-star { color: var(--star); width: 15px; text-align: center; flex-shrink: 0; }
 .w-empty { color: var(--muted); font-size: 12px; padding: 10px 4px; line-height: 1.5; }
 .w-empty strong { color: var(--text-2); font-weight: 600; }
 
@@ -70,3 +85,37 @@ button.w-title:hover { color: var(--accent); }
 .w-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px 9px; border-top: 1px solid var(--line-soft); font-size: 11px; color: var(--muted); }
 .w-link { color: var(--accent); font-weight: 600; font-size: 11.5px; }
 .w-link:hover { text-decoration: underline; }
+
+/* Progress ring (in place of the logo once something is planned) */
+.w-ring { --p: 0; width: 30px; height: 30px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center;
+  background: radial-gradient(closest-side, var(--paper) 76%, transparent 78%), conic-gradient(var(--accent) calc(var(--p) * 1turn), var(--line-soft) 0); }
+.w-ring::before { content: attr(data-text); font-size: 10px; font-weight: 700; color: var(--text-2); }
+
+/* The block of this hour, or the next one */
+.w-item.is-now, .w-item.is-next { background: var(--now); border-color: var(--now-line); }
+.w-item.is-now { box-shadow: inset 3px 0 0 var(--accent); }
+.w-tag.now { background: transparent; color: var(--accent); }
+.w-item:focus-within { border-color: var(--accent); }
+
+/* Quick add */
+.w-add { display: flex; gap: 6px; margin: 4px 10px 0; padding: 3px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--item); }
+.w-add:focus-within { border-color: var(--accent); }
+.w-add input { flex: 1; min-width: 0; padding: 5px 7px; font: inherit; color: inherit; background: none; border: 0; outline: 0; }
+.w-add input::placeholder { color: var(--muted); }
+.w-add input:read-only { opacity: .6; }
+.w-add button { width: 28px; border-radius: 7px; font-size: 17px; line-height: 1; color: var(--accent); }
+.w-add button:hover { background: var(--paper-2); }
+.w-note { min-height: 18px; padding: 1px 14px 3px; font-size: 11px; color: var(--accent); }
+.w-note.bad { color: var(--late); }
+
+/* Shortcuts */
+.w-help { position: absolute; inset: 50px 10px auto; z-index: 2; padding: 12px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 34px -10px rgba(0, 0, 0, .45); }
+.w-help dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 12px; align-items: center; }
+kbd { font: 600 10.5px/1 Inter, system-ui, sans-serif; display: inline-block; padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper-2); color: var(--text-2); }
+
+/* The list turns like a page when the day changes */
+.turn-next { animation: turnNext .38s cubic-bezier(.2, .8, .3, 1); transform-origin: left; }
+.turn-back { animation: turnBack .38s cubic-bezier(.2, .8, .3, 1); transform-origin: right; }
+@keyframes turnNext { from { transform: perspective(700px) rotateY(38deg); opacity: 0; } }
+@keyframes turnBack { from { transform: perspective(700px) rotateY(-38deg); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .turn-next, .turn-back { animation: none; } }

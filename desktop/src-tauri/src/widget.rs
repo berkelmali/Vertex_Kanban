@@ -8,6 +8,8 @@ use serde_json::Value;
 pub const MAX_FEED_BYTES: usize = 256 * 1024;
 /// Feed layout version the widget understands.
 pub const FEED_VERSION: u64 = 1;
+/// Longest line the widget's quick add may send (the app's own field has the same limit).
+pub const MAX_QUICK_ADD_CHARS: usize = 240;
 
 /// Checks a feed published by the app window: bounded size, JSON object, known version.
 pub fn validate_feed(raw: &str) -> Result<Value, String> {
@@ -33,6 +35,13 @@ pub enum Action {
         block_id: String,
         done: bool,
     },
+    /// Add a task to the person's own board, from one line of text; `day` is its due date unless the text has one.
+    QuickAdd {
+        #[serde(rename = "requestId")]
+        request_id: String,
+        day: String,
+        text: String,
+    },
     /// Bring the app forward with this task open.
     OpenTask {
         #[serde(rename = "taskId")]
@@ -50,6 +59,18 @@ impl Action {
                     return Err(format!("not a YYYY-MM-DD date: {date:?}"));
                 }
                 check_id(block_id)
+            }
+            Action::QuickAdd { request_id, day, text } => {
+                if !is_day(day) {
+                    return Err(format!("not a YYYY-MM-DD date: {day:?}"));
+                }
+                if text.trim().is_empty() {
+                    return Err("nothing to add".into());
+                }
+                if text.chars().count() > MAX_QUICK_ADD_CHARS || text.chars().any(char::is_control) {
+                    return Err("quick add takes one line of up to 240 characters".into());
+                }
+                check_id(request_id)
             }
             Action::OpenTask { task_id } => check_id(task_id),
             Action::OpenApp {} => Ok(()),
@@ -162,6 +183,20 @@ mod tests {
         for id in ["", "../etc", "a b", "<script>", &"x".repeat(129)] {
             assert!(Action::OpenTask { task_id: id.to_string() }.validate().is_err(), "accepted {id:?}");
         }
+    }
+
+    #[test]
+    fn quick_add_is_one_bounded_line() {
+        let add = |id: &str, day: &str, text: &str| Action::QuickAdd { request_id: id.into(), day: day.into(), text: text.into() }.validate();
+        let a: Action = serde_json::from_str(r#"{"kind":"quick-add","requestId":"r-1","day":"2026-12-24","text":"Call the bank !high"}"#).unwrap();
+        assert!(a.validate().is_ok());
+        assert!(!a.shows_main(), "adding from the widget must not bring the app forward");
+        assert!(add("r", "2026-12-24", &"ş".repeat(240)).is_ok(), "the limit counts characters, not bytes");
+        assert!(add("r", "2026-12-24", &"x".repeat(241)).is_err());
+        assert!(add("r", "2026-12-24", "  ").is_err());
+        assert!(add("r", "2026-12-24", "two\nlines").is_err());
+        assert!(add("r", "tomorrow", "x").is_err());
+        assert!(add("", "2026-12-24", "x").is_err());
     }
 
     #[test]

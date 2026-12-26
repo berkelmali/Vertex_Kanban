@@ -1055,20 +1055,64 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
 .box.card .front{border-left:5px solid var(--tone);padding:14px 12px}
 .box.card b{display:block;height:7px;border-radius:9px;background:var(--line);margin-bottom:9px}
 .box.card b.short{width:58%}
-.box.mover{--x:-61px;--y:-54px;--tone:var(--accent-cyan);animation:sceneMove 7s var(--ease-spring) infinite}
-.box.mover .front{box-shadow:0 0 0 1px var(--line-accent)}
+/* The board builds itself, then one card travels To Do → In Progress → Done, over and over. */
+.face.right{right:0;top:0;width:var(--d);height:100%;background:var(--side);transform-origin:right;transform:rotateY(-90deg)}
+.face.top{left:0;top:0;width:100%;height:var(--d);background:var(--foot);transform-origin:top;transform:rotateX(-90deg)}
+.face.back{inset:0;border-radius:3px;background:var(--side);transform:translateZ(calc(var(--d)*-1))}
+.box.col{animation:sceneRise .7s var(--ease-spring) both}
+.box.card:not(.mover){animation:sceneDrop .8s var(--ease-spring) both}
+.box.c2{animation-delay:.12s}.box.c3{animation-delay:.24s}
+.box.card.r1{animation-delay:.45s}.box.card.r2{animation-delay:.6s}
+/* Fading is done on the faces: opacity on a box would flatten its 3D (preserve-3d stops working). */
+.box.col .face,.box.card:not(.mover) .face{animation:sceneFade .5s both;animation-delay:inherit}
+@keyframes sceneFade{from{opacity:0}}
+@keyframes sceneRise{from{transform:translateZ(0)}}
+@keyframes sceneDrop{from{transform:translateZ(260px) rotateX(50deg)}}
+.scene-world{animation:sceneSway 14s ease-in-out infinite alternate}
+@keyframes sceneSway{from{rotate:y -5deg}to{rotate:y 5deg}}
+.box.mover{--x:-220px;--y:20px;--tone:var(--status-todo);animation:sceneMove 11s 1.2s cubic-bezier(.45,0,.25,1) infinite both}
+.box.mover .face{animation:sceneGhost 11s 1.2s infinite both}
+.box.mover .front{animation:sceneTone 11s 1.2s infinite both,sceneGhost 11s 1.2s infinite both}
+@keyframes sceneGhost{0%{opacity:0}6%,92%{opacity:1}98%,100%{opacity:0}}
+.box.mover .front::after{content:'✓';position:absolute;right:9px;bottom:7px;width:20px;height:20px;border-radius:50%;background:var(--status-done);color:#fff;font-size:13px;font-weight:800;line-height:20px;text-align:center;animation:sceneCheck 11s 1.2s infinite both}
 @keyframes sceneMove{
-  0%,14%{transform:translateZ(46px)}
-  26%{transform:translateZ(120px)}
-  48%{transform:translate3d(159px,74px,120px)}
-  60%,80%{transform:translate3d(159px,74px,46px)}
-  90%{transform:translate3d(80px,37px,150px)}
-  100%{transform:translateZ(46px)}
+  0%{transform:translateZ(240px) rotateX(40deg)}
+  7%,16%{transform:translateZ(46px)}
+  22%{transform:translateZ(120px)}
+  32%{transform:translate3d(159px,-74px,120px) rotateY(12deg)}
+  38%,48%{transform:translate3d(159px,-74px,46px)}
+  54%{transform:translate3d(159px,-74px,150px)}
+  66%{transform:translate3d(318px,0,150px) rotateY(360deg)}
+  72%,90%{transform:translate3d(318px,0,46px) rotateY(360deg)}
+  97%,100%{transform:translate3d(318px,0,150px) rotateY(360deg)}
 }
-.box.token{--w:58px;--h:58px;--x:206px;--y:-196px;--z:70px;--d:16px;--front:#1c8577;--side:#0f5a51;--foot:#0b463f;animation:sceneFloat 5s ease-in-out infinite alternate}
+@keyframes sceneTone{0%,26%{border-left-color:var(--status-todo)}32%,58%{border-left-color:var(--status-progress)}64%,100%{border-left-color:var(--status-done)}}
+@keyframes sceneCheck{0%,70%{scale:0}76%,100%{scale:1}}
+.box.token{--w:58px;--h:58px;--x:206px;--y:-196px;--z:70px;--d:16px;--front:#1c8577;--side:#0f5a51;--foot:#0b463f;animation:sceneToken 11s 1.2s ease-in-out infinite}
 .box.token .front{color:#fff;font-size:34px;font-weight:800;line-height:58px;text-align:center}
-@keyframes sceneFloat{from{transform:translateZ(86px)}to{transform:translateZ(118px)}}
-@media(prefers-reduced-motion:reduce){.box.mover,.box.token{animation:none}.scene-world{transition:none}}
+@keyframes sceneToken{0%,100%{transform:translateZ(86px)}35%{transform:translateZ(112px)}68%{transform:translateZ(92px)}80%{transform:translateZ(150px) rotateY(180deg)}92%{transform:translateZ(86px) rotateY(360deg)}}
+@media(prefers-reduced-motion:reduce){
+  .scene-world,.scene-world .box,.scene-world .face,.box.mover .front::after{animation:none!important}
+  .box.mover .front::after{display:none}
+  .scene-world{transition:none}
+}
+
+/* ═══════════════ 3D ON THE BOARD: only when something happens ═══════════════ */
+/* The view stays flat at rest; a card that changed column tips into place, and turns over once in Done. */
+.task-card.landed{animation:cardLand .6s var(--ease-spring);z-index:2}
+.task-card.landed-done{animation:cardTurn .85s var(--ease-spring)}
+@keyframes cardLand{from{transform:perspective(900px) translateZ(120px) rotateX(-24deg);box-shadow:var(--shadow-lift)}to{transform:perspective(900px)}}
+@keyframes cardTurn{
+  from{transform:perspective(900px) translateZ(90px) rotateY(-180deg);box-shadow:var(--shadow-lift)}
+  60%{border-color:var(--status-done);box-shadow:0 0 0 3px var(--tint-good)}
+  to{transform:perspective(900px)}
+}
+.modal{transform:perspective(1100px) rotateX(-9deg) translateY(18px) scale(.96)}
+.modal-overlay.active .modal{transform:none}
+@media(prefers-reduced-motion:reduce){
+  .task-card.landed,.task-card.landed-done{animation:none}
+  .modal{transform:none}
+}
 
 @media(min-width:1240px){.scene-world{--zoom:.95}}
 

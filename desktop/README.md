@@ -6,6 +6,10 @@ The Vertex web app in a native window, plus things only the desktop app has:
   above other windows, sit on the desktop like a gadget, or behave like a normal window, and it remembers
   its tab, size and position. On the desktop it belongs to the desktop itself: it stays behind your windows,
   stays visible and clickable when Win+D (Show desktop) hides them, and is left out of the taskbar and Alt+Tab. Tick a time block and it is ticked in your day plan; click a task to open it in Vertex.
+  A line at the bottom adds a task to your own personal board, due on the day shown (`Call the bank !high`), without opening
+  Vertex. A ring shows how much of the plan is done, *Now* / *Next* mark the time block that matters, and it follows the
+  app's light or dark theme. Keys: `N` add, `1` `2` `3` tabs, arrows and Space, `P` pin mode, `O` open Vertex, `?` all of them;
+  `W` in Vertex shows or hides it.
 - **Tray icon**: closing the window keeps Vertex running. The tray menu has *Open Vertex*, *Show / hide desktop widget*,
   *Start with Windows* and *Quit*.
 - **Start with Windows**: starts in the tray, and reopens the widget if it was open.
@@ -25,8 +29,8 @@ desktop/
 
 The website (Vercel / Firebase Hosting) never contains the desktop files. The app window has the same Content
 Security Policy as the website plus Tauri's IPC. Each window may call only the commands its file in
-`src-tauri/capabilities/` grants: the widget can read the feed, send one of three checked actions
-(tick a block, open a task, open the app) and move or hide itself, and nothing else.
+`src-tauri/capabilities/` grants: the widget can read the feed, send one of four checked actions
+(tick a block, add a task, open a task, open the app) and move or hide itself, and nothing else.
 
 ## Build
 

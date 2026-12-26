@@ -89,6 +89,7 @@ node tests/app/usecases.test.mjs
 | UC-N8 | Ctrl+K search finds by any word, ignores accents, and never shows hidden tasks or pages |
 | UC-N9 | Workload charts count finished work per day and open work by due date |
 | UC-N10 | The theme follows the device until you choose; unknown themes are refused |
+| UC-N11 | Quick add's fallback date is used only when the text names none |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -139,6 +140,9 @@ cd desktop/src-tauri && cargo test     # Rust unit tests
 | DESK-9 | The desktop build adds the bridge after `app.js`; the website never ships desktop files |
 | DESK-10 | Every command a page calls is declared in Rust and granted to that window only (no unused grants) |
 | DESK-11 | The app window's CSP covers the website's, plus Tauri IPC |
+| DESK-17 | Widget: Now marks this hour's open blocks, otherwise Next; only on today |
+| DESK-18 | Widget quick add: on your own board, due on the day shown unless the text names one; refused when signed out |
+| DESK-19 | The widget's actions and limits match what Rust accepts; a reply is not part of the remembered feed |
 | DESK-12 | Commands that create, show or move windows are async, and the tray toggles the widget off the main thread (a sync command freezes the app on Windows) |
 | DESK-13 | Pin modes change one at a time, in click order, and end with a synchronous `SetWindowPos` (tao's asynchronous one can be dropped) |
 | DESK-14 | The app window turns off Tauri's file-drop handler (`dragDropEnabled: false`), so cards can be dropped on another column and tasks on the day planner |
@@ -153,6 +157,7 @@ presses Win+D twice (your windows hide and come back), so leave the mouse and ke
 
 ```bash
 cd desktop && npm run smoke                 # builds and tests the debug app
+cd desktop && npm run smoke -- --quiet       # the same without moving the mouse or pressing Win+D
 cd desktop && npm run smoke -- <path.exe>   # another build (close Vertex first)
 ```
 
@@ -190,6 +195,10 @@ keyboard are not used, and nothing appears on screen.
 | UI-16 | On a card, Shift+arrow moves it and keeps it focused; arrows walk between cards |
 | UI-17 | Single-key shortcuts work on the page, never while typing |
 | UI-18 | At 375, 768, 1024 and 1280 px no page is wider than the window and the bell stays reachable |
+| UI-19 | Board keys (Q, F, V), card keys (E, C, T) and day navigation (, .) |
+| UI-20…21 | 3D plays only for a card that changed column, never on other redraws; with reduced motion nothing moves |
+| UI-23 | The sign-in scene's boxes stay 3D (no opacity or filter animation on a box, which would flatten it) |
+| UI-22 | The widget page with a stand-in for Tauri: arrow keys, tabs, quick add (sent once, text kept on failure), Now mark, progress ring, focus kept across feeds, contrast in both themes |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in

@@ -67,12 +67,16 @@ const QuickAdd = (() => {
     ].join(' · ');
   }
 
-  /** Creates the task on a board. With no @id it is yours; approval follows the same default as the task form. */
-  function create(text, project, status = 'todo') {
+  /**
+   * Creates the task on a board. With no @id it is yours; approval follows the same default as the task form.
+   * fallbackDue: the due date when the text names none (the desktop widget adds to the day it shows).
+   */
+  function create(text, project, status = 'todo', fallbackDue = '') {
     const t = parse(text, { people: peopleFor(project) });
     if (!t.title) return { ok: false, msg: 'Type a title for the task' };
     return TaskManager.create({
       ...t,
+      dueDate: t.dueDate || fallbackDue,
       projectId: project ? project.id : null,
       status,
       assigneeIds: t.assigneeIds.length ? t.assigneeIds : [AuthManager.getCurrentUser()?.userId],
