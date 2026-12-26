@@ -6,7 +6,8 @@
    While you are outside your window, or focusing, notifications from
    other people, and the overdue reminder, are not shown as toasts (and so
    not sent to Windows either). They are still kept in your notifications
-   panel. When quiet ends you get one summary of how many were held back.
+   panel. When quiet ends you get one summary of how many were held back, even
+   if the tab was closed meanwhile (what was held is kept on this device).
    Your own confirmations (planned, undone, created, …) and your own
    reminders are never held back.
    ═══════════════════════════════════════════ */
@@ -23,8 +24,8 @@ const QuietHours = (() => {
    */
   const HELD_TYPES = new Set(['assigned', 'submitted', 'approved', 'revision', 'comment', 'request', 'invite', 'member', 'role', 'overdue']);
 
-  let held = 0;
-  let wasQuiet = false;
+  const KEEP_HELD = 24 * 3600000; // a summary about older things is no news
+  const unstored = new Map();     // person → held, in case localStorage is blocked
 
   const me = () => AuthManager.getCurrentUser()?.userId || null;
   const toMinutes = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
@@ -98,26 +99,43 @@ const QuietHours = (() => {
 
   function endFocus() { return save({ focusUntil: null }); }
 
+  /* What was held back, per person and shared by the tabs of this browser: { key: when }. */
+  const heldKey = u => `vertex_held:${u}`;
+  function held(u) {
+    let list = {};
+    try { list = JSON.parse(localStorage.getItem(heldKey(u))) || {}; } catch { /* nothing readable */ }
+    return { ...list, ...unstored.get(u) };
+  }
+  function storeHeld(u, list) {
+    unstored.delete(u);
+    try {
+      if (Object.keys(list).length) localStorage.setItem(heldKey(u), JSON.stringify(list));
+      else localStorage.removeItem(heldKey(u));
+    } catch { unstored.set(u, list); }
+  }
+
   /**
    * Called for each notification about to be shown. Returns true when it is held back
    * (it is then counted for the summary). Callers pass only incoming notifications and the overdue reminder.
+   * key: the same thing seen again, or in another tab, is counted once.
    */
-  function hold(type, now = new Date()) {
-    if (!HELD_TYPES.has(type) || !isQuiet(now)) return false;
-    held++;
-    wasQuiet = true;
+  function hold(type, now = new Date(), key = Utils.uid()) {
+    const u = me();
+    if (!u || !HELD_TYPES.has(type) || !isQuiet(now)) return false;
+    const list = held(u);
+    if (!Object.hasOwn(list, key)) storeHeld(u, { ...list, [key]: now.getTime() });
     return true;
   }
 
-  /** When quiet ends after something was held, shows one summary. Runs every reminder check. */
+  /** Once quiet is over, shows one summary of what was held. Runs with every reminder check of a tab the person can see. */
   function checkSummary(now = new Date()) {
-    const quiet = isQuiet(now);
-    if (wasQuiet && !quiet && held > 0) {
-      const n = held;
-      held = 0;
-      NotificationManager.showToast('info', `Sessizken ${n} bildirim geldi`);
-    }
-    wasQuiet = quiet;
+    const u = me();
+    if (!u || isQuiet(now)) return;
+    const list = held(u);
+    if (!Object.keys(list).length) return;
+    const n = Object.values(list).filter(at => now.getTime() - at < KEEP_HELD).length;
+    if (n) NotificationManager.showToast('info', `Sessizken ${n} bildirim geldi`);
+    storeHeld(u, {});
   }
 
   return { DEFAULTS, get, save, isQuiet, isQuietFor, startFocus, endFocus, hold, checkSummary };

@@ -393,6 +393,106 @@ await test('UI-11 focus for an hour, set on the account page, holds back others\
   ok(/Shown after focus/.test(await evaluate(`document.getElementById('toastContainer').textContent`)), 'the wrong notification was shown');
 });
 
+/* ═════════ U8. Undo, comments and tasks without a date ═════════ */
+group('U8. Undo, comments and tasks without a date');
+const toasts = () => evaluate(`[...document.querySelectorAll('#toastContainer .toast:not(.removing) .toast-msg')].map(t => t.textContent)`);
+const press = (key, code, vk, modifiers = 0) => ['keyDown', 'keyUp'].reduce((p, type) => p.then(() => send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, modifiers })), Promise.resolve());
+const noToasts = () => evaluate(`document.getElementById('toastContainer').innerHTML = ''`);
+
+await test('UI-24 delete from the card menu, then Ctrl+Z brings the card back; without it the delete becomes final with the toast', async () => {
+  const ids = await freshBoard();
+  await noToasts();
+  const remove = async () => {
+    await evaluate(`document.querySelector('#board .task-card[data-task-id="${ids.Alpha}"] [data-card-action="menu"]').click()`);
+    await evaluate(`document.querySelector('.context-menu [data-menu="delete"]').click()`);
+    ok(/You can undo it/.test(await evaluate(`document.getElementById('confirmMsg').textContent`)), 'the question still says it cannot be undone');
+    await evaluate(`document.getElementById('confirmOk').click()`);
+    await until(`!document.querySelector('#board .task-card[data-task-id="${ids.Alpha}"]')`, 'the card to go');
+  };
+  await remove();
+  eq(await toasts(), ['Task "Alpha" deleted']);
+  await evaluate('document.activeElement.blur()');
+  await press('z', 'KeyZ', 90, 2);
+  await until(`!!document.querySelector('#board .task-card[data-task-id="${ids.Alpha}"]')`, 'the card to come back');
+  await remove();
+  ok(await evaluate(`!!DataStore.get('tasks', '${ids.Alpha}')`), 'deleted for good while Undo was on screen');
+  // Newer toasts push it off the screen: the chance to undo is over.
+  await evaluate(`[1, 2, 3, 4].forEach(n => NotificationManager.showToast('info', 'Note ' + n))`);
+  await until(`!DataStore.get('tasks', '${ids.Alpha}')`, 'the delete to become final');
+});
+
+await test('UI-25 a move on a personal board offers Undo', async () => {
+  const ids = await freshBoard();
+  await noToasts();
+  await evaluate(`TaskManager.moveTask('${ids.Beta}', 'done')`);
+  await evaluate(`document.querySelector('#toastContainer .toast-action').click()`);
+  await until(`!!document.querySelector('#board .column[data-status="todo"] .task-card[data-task-id="${ids.Beta}"]')`, 'Beta to be back in To Do');
+});
+
+await test('UI-26 comment box: counts down, refuses too much, and keeps the text until the comment is stored', async () => {
+  const ids = await freshBoard();
+  await evaluate(`ModalController.openDetailModal('${ids.Alpha}')`);
+  await settle();
+  const fill = text => evaluate(`(() => { const i = document.getElementById('commentInput'); i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  const box = () => evaluate(`(() => { const g = id => document.getElementById(id); return { text: g('commentInput').value, count: g('commentCount').textContent, note: g('commentNote').textContent, off: g('commentPost').disabled, locked: g('commentInput').readOnly }; })()`);
+  eq((await box()).count, '2000 left');
+  await fill('x'.repeat(2003));
+  eq([(await box()).count, (await box()).off], ['3 over the limit', true]);
+  await fill('Call them on Monday');
+  eq([(await box()).count, (await box()).off], ['1981 left', false]);
+  // Someone else's change redraws the details, and the window is closed and opened again.
+  await evaluate(`document.activeElement.blur(); TaskManager.update('${ids.Alpha}', { priority: 'high' }); ModalController.refreshDetail(); ModalController.closeDetailModal(); ModalController.openDetailModal('${ids.Alpha}')`);
+  eq((await box()).text, 'Call them on Monday', 'a redraw lost the text');
+  // The server has not answered yet, then refuses, then accepts.
+  await evaluate(`(() => { window.realSaved = DataStore.saved; DataStore.saved = () => new Promise(done => { window.answer = done; }); document.getElementById('commentPost').click(); })()`);
+  eq(await box(), { text: 'Call them on Monday', count: '1981 left', note: '', off: true, locked: true });
+  await evaluate('answer(false)');
+  await until(`/still here/.test(document.getElementById('commentNote').textContent)`, 'the refusal');
+  eq([(await box()).text, (await box()).off, await evaluate(`TaskManager.getComments('${ids.Alpha}').length`)], ['Call them on Monday', false, 0]);
+  await evaluate(`document.getElementById('commentPost').click()`);
+  await evaluate('answer(true)');
+  await until(`document.getElementById('commentInput').value === ''`, 'the box to clear');
+  await evaluate('DataStore.saved = window.realSaved');
+  eq(await evaluate(`[...document.querySelectorAll('#detailBody .activity-text')].map(t => t.textContent)`), ['Call them on Monday']);
+  await closeDetails();
+});
+
+await test('UI-27 a task without a date can be edited without inventing one; a new task still asks for it', async () => {
+  const ids = await freshBoard();
+  const save = () => evaluate(`document.getElementById('taskModalSave').click()`);
+  const isOpen = () => evaluate(`document.getElementById('taskModal').classList.contains('active')`);
+  await evaluate(`ModalController.openTaskModal(null, '${ids.Alpha}'); document.getElementById('taskTitle').value = 'Alpha, renamed'`);
+  ok(!(await evaluate(`document.getElementById('taskDueStar').checkVisibility() || document.getElementById('taskDue').required`)), 'the date is still marked as required');
+  await save();
+  eq([await isOpen(), await evaluate(`[TaskManager.getById('${ids.Alpha}').title, TaskManager.getById('${ids.Alpha}').dueDate]`)], [false, ['Alpha, renamed', '']]);
+  await evaluate(`ModalController.openTaskModal('todo'); document.getElementById('taskTitle').value = 'New one'`);
+  await save();
+  eq([await isOpen(), await evaluate(`document.getElementById('dueDateError').classList.contains('show')`)], [true, true]);
+  await evaluate('ModalController.closeTaskModal()');
+  await settle();
+});
+
+await test('UI-28 several late things make one toast that leads to Today, and other tabs do not repeat it', async () => {
+  const ids = await freshBoard();
+  await evaluate('QuietHours.checkSummary()'); // UI-11 may have held something back
+  await noToasts();
+  await evaluate(`(() => {
+    const ago = m => new Date(Date.now() - m * 60000).toISOString();
+    DataStore.update('tasks', '${ids.Alpha}', { createdAt: ago(3000), reminder: ago(30) });
+    DataStore.update('tasks', '${ids.Beta}', { dueDate: '2020-01-01' });
+    NotificationManager.startReminderChecker();
+  })()`);
+  await until(`!!document.querySelector('#toastContainer .toast')`, 'the summary');
+  await sleep(200);
+  const all = await toasts();
+  ok(all.length === 1 && /1 missed reminder and \d+ overdue task/.test(all[0]), JSON.stringify(all));
+  await evaluate(`NotificationManager.startReminderChecker()`);
+  await sleep(200);
+  eq((await toasts()).length, 1, 'shown twice');
+  await evaluate(`document.querySelector('#toastContainer .toast').click()`);
+  await until(`document.body.dataset.view === 'today'`, 'Today');
+});
+
 /* ═════════ U6. Theme, board tools and keyboard ═════════ */
 group('U6. Theme, board tools and keyboard');
 const KEYS = { Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };

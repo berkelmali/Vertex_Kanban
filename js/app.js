@@ -485,6 +485,7 @@ const App = (() => {
     ModalController.closeDetailModal();
     ShareDialog.close();
     $('notifPanel').classList.remove('open');
+    TaskManager.finishDeletes();
     await AuthManager.logout();
     if (!Backend.isCloud()) showAuthView(); // cloud: the sign-in listener shows the form
   }
@@ -964,7 +965,7 @@ const App = (() => {
       if (btn.dataset.menu === 'plan') { const r = PersonalPlanner.addTaskToDay(taskId); if (!r.ok) NotificationManager.showToast('info', r.msg); }
       if (btn.dataset.menu === 'unplan') { const r = PersonalPlanner.removeTaskFromPlan(taskId); if (!r.ok) NotificationManager.showToast('info', r.msg); }
       if (btn.dataset.menu === 'delete') {
-        ModalController.showConfirm('Delete Task', `Delete "${task.title}"? This cannot be undone.`, () => {
+        ModalController.showConfirm('Delete Task', ModalController.deleteQuestion(task), () => {
           const r = TaskManager.deleteTask(taskId);
           if (!r.ok) NotificationManager.showToast('info', r.msg);
         });

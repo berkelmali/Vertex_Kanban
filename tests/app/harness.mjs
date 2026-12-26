@@ -33,14 +33,15 @@ function element() {
 /**
  * A fresh browser-like world with all app modules loaded and DataStore on local storage.
  * extra: more scripts (paths from the project root) loaded after the app, e.g. the desktop build's.
+ * storage: another world's storage, so the two are tabs of one browser.
  * The world's run(code) evaluates code inside it (to reach globals those scripts define).
  */
-export function newWorld({ extra = [] } = {}) {
+export function newWorld({ extra = [], storage = memoryStorage() } = {}) {
   const listeners = [];
   const sandbox = {
     console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask,
     crypto: globalThis.crypto, TextEncoder, URLSearchParams, URL,
-    localStorage: memoryStorage(),
+    localStorage: storage,
     sessionStorage: memoryStorage(),
     location: { href: 'http://localhost:8765/', origin: 'http://localhost:8765', search: '', hash: '', pathname: '/' },
     history: { replaceState() {} },
@@ -62,6 +63,9 @@ export function newWorld({ extra = [] } = {}) {
     ProjectManager, TaskManager, NotificationManager, PersonalPlanner, DemoSeeder, Router, ProfilePhoto, QuietHours
   })`, context);
   world.run = code => vm.runInContext(code, context);
+  world.storage = storage;
+  /** Fires a window event, e.g. what another tab wrote: fire('storage', { key }). */
+  world.fire = (type, event = {}) => listeners.filter(([t]) => t === type).forEach(([, fn]) => fn({ type, ...event }));
   return world;
 }
 

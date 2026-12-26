@@ -1118,6 +1118,301 @@ await test('UC-M11 a notification with no actor (your own note) is never held ba
   eq(heard.map(t => t.type), ['assigned'], 'a note with no actor was held back');
 });
 
+/* ═════════ O. Late alerts, comments and undo on personal boards ═════════ */
+group('O. Late alerts, comments and undo on personal boards');
+
+const MIN = 60000;
+/** Pia with a personal board; make(title, { ago, ...fields }) adds a task created two days ago whose reminder was `ago` minutes back. */
+async function latePerson() {
+  const { w, heard, Q, me } = await quietPerson();
+  const board = w.ProjectManager.create({ name: 'Mine', scope: 'personal' }).project;
+  const make = (title, { ago = null, ...fields } = {}) => {
+    const t = w.TaskManager.create({ projectId: board.id, title, ...fields, reminder: ago === null ? '' : later(-ago * MIN) }).task;
+    return w.DataStore.update('tasks', t.id, { createdAt: later(-48 * 60 * MIN) });
+  };
+  return { w, heard, Q, me, board, make };
+}
+/** Runs one reminder check in w and returns the reminder toasts it showed. */
+function check(w) {
+  const shown = [];
+  const stop = w.NotificationManager.onToast(t => shown.push(t));
+  w.NotificationManager.startReminderChecker();
+  w.NotificationManager.stopReminderChecker();
+  stop();
+  return shown.filter(t => t.type === 'reminder');
+}
+/** As if the tab that deleted something had been gone for longer than others wait for it. */
+function graceOver(w, me) {
+  const key = `vertex_trash:${me}`;
+  const age = e => (typeof e === 'number' ? 1 : { ...e, due: 1 });
+  w.storage.setItem(key, JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(w.storage.getItem(key))).map(([id, e]) => [id, age(e)]))));
+}
+const panel = w => w.NotificationManager.mine().filter(n => n.type === 'reminder').map(n => n.taskTitle).sort();
+
+await test('UC-O1 what came due while Vertex was closed arrives in one summary, once; the panel lists each reminder', async () => {
+  const { w, make } = await latePerson();
+  make('Five minutes ago', { ago: 5 });
+  make('Last night', { ago: 600 });
+  make('Two days ago', { ago: 25 * 60 });
+  make('In an hour', { ago: -60 });
+  make('Finished', { ago: 30, status: 'done' });
+  make('Pay tax', { dueDate: '2020-01-01' });
+  const shown = check(w);
+  eq(shown.map(t => t.message), ['2 missed reminders and 1 overdue task']);
+  eq(shown[0].detail, '"Five minutes ago", "Last night", "Pay tax"');
+  eq(panel(w), ['Five minutes ago', 'Last night']);
+  eq(check(w), [], 'shown again at the next check');
+});
+
+await test('UC-O2 one late thing is named; a reminder at its time keeps its own toast; one set in the past is not "missed"', async () => {
+  const { w, make, board } = await latePerson();
+  const tax = make('Pay tax', { dueDate: '2020-01-01' });
+  eq(check(w).map(t => [t.message, t.taskId]), [['"Pay tax" is overdue!', tax.id]]);
+  make('Call mum', { ago: 20 });
+  eq(check(w).map(t => t.message), ['Missed reminder: "Call mum"']);
+  make('Stand-up', { ago: 0 });
+  eq(check(w).map(t => t.message), ['Reminder: "Stand-up"']);
+  w.TaskManager.create({ projectId: board.id, title: 'Typo in the time', reminder: later(-30 * MIN) });
+  eq(check(w), [], 'a reminder set to a past time was called missed');
+});
+
+await test('UC-O3 two tabs of one browser: the first visible one shows an alert, the other stays silent', async () => {
+  const { w, make } = await latePerson();
+  make('Missed', { ago: 10 });
+  make('Pay tax', { dueDate: '2020-01-01' });
+  const other = newWorld({ storage: w.storage });
+  await other.AuthManager.login('pia@t.io', 'pass1234');
+  other.NotificationManager.primeSeen();
+  const echoed = [];
+  other.NotificationManager.onToast(t => echoed.push(t));
+  eq(check(w).length, 1);
+  other.fire('storage', { key: 'vx2:notifications' });
+  other.NotificationManager.onStoreChange(new Set(['notifications']), 'external');
+  eq(echoed, [], 'the other tab repeated the reminder when its panel entry arrived');
+  eq(check(other), [], 'the other tab showed it again');
+  eq(panel(other), ['Missed'], 'the panel lists it twice, or not at all');
+});
+
+await test('UC-O4 a background tab leaves alerts for a tab you can see', async () => {
+  const { w, make } = await latePerson();
+  make('Missed', { ago: 10 });
+  w.run('document').hidden = true;
+  w.run('document').documentElement = { dataset: {} };
+  eq(check(w), [], 'shown where nobody looks');
+  w.run('document').documentElement.dataset.desktop = 'true';
+  eq(check(w).length, 1, 'the Windows app must still get it while hidden');
+  make('Later', { ago: 10 });
+  w.run('document').documentElement.dataset.desktop = undefined;
+  w.run('document').hidden = false;
+  eq(check(w).map(t => t.message), ['Missed reminder: "Later"']);
+});
+
+await test('UC-O5 another device: a reminder you already got is not "missed" there; at its time it rings on both', async () => {
+  const { w, make, me } = await latePerson();
+  make('Stand-up', { ago: 0 });
+  eq(check(w).length, 1);
+  w.storage.removeItem(`vertex_alerts:${me}`); // what was shown is kept per browser; the rest syncs
+  const second = newWorld({ storage: w.storage });
+  await second.AuthManager.login('pia@t.io', 'pass1234');
+  eq(check(second).map(t => t.message), ['Reminder: "Stand-up"']);
+  eq(panel(second), ['Stand-up'], 'the panel lists it twice');
+  const t = second.TaskManager.getAll().find(x => x.title === 'Stand-up');
+  const at = later(-10 * MIN);
+  second.DataStore.update('tasks', t.id, { reminder: at });
+  second.DataStore.insert('notifications', { id: `rem_${me}_${t.id}_${Date.parse(at)}`, recipientId: me, actorId: null, type: 'reminder', text: 'Reminder for', taskTitle: 'Stand-up', read: true, createdAt: at });
+  eq(check(second), [], 'reported as missed although another device had shown it');
+});
+
+await test('UC-O6 while quiet, the summary has your missed reminders but not the overdue tasks (they are counted for later)', async () => {
+  const { w, Q, make, heard } = await latePerson();
+  Q.save({ focusUntil: later(3600000) });
+  make('One', { ago: 10 });
+  make('Two', { ago: 20 });
+  make('Pay tax', { dueDate: '2020-01-01' });
+  eq(check(w).map(t => t.message), ['2 missed reminders']);
+  heard.length = 0;
+  Q.save({ focusUntil: null });
+  Q.checkSummary();
+  eq(heard.length, 1, 'the held overdue task was not counted');
+});
+
+await test('UC-O7 a comment has 1 to 2000 characters; a longer one is refused, not cut', async () => {
+  const { w, make } = await latePerson();
+  const t = make('Write');
+  const add = text => w.TaskManager.addComment(t.id, text);
+  eq([add('x'.repeat(2000)).saved, add('x'.repeat(2001)).ok, add('   ').ok], [true, false, false]);
+  eq(w.TaskManager.getComments(t.id).map(c => c.text.length), [2000]);
+});
+
+await test('UC-O8 a comment that cannot be stored says so, leaves no trace, and nobody is told about it', async () => {
+  const { w, seed } = await sharedBoard();
+  w.TaskManager.update(seed.id, { assigneeIds: [id(w, 'vera.viewer')] });
+  const before = w.DataStore.all('notifications').length;
+  const setItem = w.storage.setItem;
+  w.storage.setItem = (k, v) => { if (k === 'vx2:comments') throw new Error('QuotaExceededError'); setItem(k, v); };
+  const errors = w.run('console').error;
+  w.run('console').error = () => {};
+  try { eq(w.TaskManager.addComment(seed.id, 'Lost?').saved, false); } finally { w.run('console').error = errors; }
+  eq([w.TaskManager.getComments(seed.id).length, w.DataStore.all('notifications').length], [0, before]);
+  w.storage.setItem = setItem;
+  eq(w.TaskManager.addComment(seed.id, 'Lost?').saved, true, 'trying again failed');
+  eq([w.TaskManager.getComments(seed.id).length, w.DataStore.all('notifications').length], [1, before + 1]);
+});
+
+await test('UC-O9 deleting on a personal board hides the task; Undo brings back the task, its pieces and its comments', async () => {
+  const { w, make, board } = await latePerson();
+  const t = make('Plan trip', { dueDate: '2027-01-10' });
+  const piece = w.TaskManager.create({ projectId: board.id, parentTaskId: t.id, title: 'Book hotel' }).task;
+  w.TaskManager.addComment(t.id, 'Ask Ada');
+  const before = JSON.stringify([w.DataStore.get('tasks', t.id), w.DataStore.get('tasks', piece.id)]);
+  const r = w.TaskManager.deleteTask(t.id);
+  eq([w.TaskManager.getById(t.id), w.TaskManager.getByProject(board.id).map(x => x.title)], [null, ['Book hotel']]);
+  ok(r.undo().ok, 'undo failed');
+  eq(JSON.stringify([w.TaskManager.getById(t.id), w.TaskManager.getById(piece.id)]), before, 'something changed on the way');
+  eq(w.TaskManager.getComments(t.id).map(c => [c.kind, c.text]), [['delegate', 'Book hotel'], ['comment', 'Ask Ada']]);
+});
+
+await test('UC-O10 without Undo the task is really deleted with its comments when the page closes; its pieces stay', async () => {
+  const { w, make, board } = await latePerson();
+  const t = make('Plan trip');
+  const piece = w.TaskManager.create({ projectId: board.id, parentTaskId: t.id, title: 'Book hotel' }).task;
+  w.TaskManager.addComment(t.id, 'Ask Ada');
+  const r = w.TaskManager.deleteTask(t.id);
+  w.fire('pagehide');
+  eq([w.DataStore.get('tasks', t.id), w.DataStore.all('comments').length], [null, 0]);
+  eq([w.DataStore.get('tasks', piece.id).parentTaskId, w.DataStore.get('tasks', piece.id).parentTitle], [null, '']);
+  ok(!r.undo().ok, 'undo claimed to work after the end');
+  w.TaskManager.settleDeletes();
+  eq(w.storage.getItem(`vertex_trash:${w.AuthManager.getCurrentUser().userId}`), null, 'the id is still listed');
+});
+
+await test('UC-O11 other tabs hide it too, and finish the job only after the tab that deleted it is long gone', async () => {
+  const { w, make, me } = await latePerson();
+  const t = make('Plan trip');
+  const other = newWorld({ storage: w.storage });
+  await other.AuthManager.login('pia@t.io', 'pass1234');
+  ok(other.TaskManager.getById(t.id));
+  w.TaskManager.deleteTask(t.id);
+  let redrawn = 0;
+  other.DataStore.subscribe(c => { if (c.has('tasks')) redrawn++; });
+  other.fire('storage', { key: `vertex_trash:${me}` });
+  await null;
+  eq([other.TaskManager.getById(t.id), redrawn], [null, 1]);
+  other.TaskManager.settleDeletes();
+  ok(other.DataStore.get('tasks', t.id), 'deleted while the first tab still offered Undo');
+  graceOver(w, me);
+  other.TaskManager.settleDeletes();
+  eq(other.DataStore.get('tasks', t.id), null);
+});
+
+await test('UC-O12 moving on a personal board can be undone, also out of Done; a stale undo says so', async () => {
+  const { w, make } = await latePerson();
+  const t = make('Plan trip');
+  const done = w.TaskManager.moveTask(t.id, 'done');
+  const finishedAt = done.task.completedAt;
+  const back = w.TaskManager.moveTask(t.id, 'todo');
+  ok(back.undo().ok);
+  eq([w.TaskManager.getById(t.id).status, w.TaskManager.getById(t.id).completedAt], ['done', finishedAt], 'the finish date was lost');
+  ok(done.undo().ok);
+  eq([w.TaskManager.getById(t.id).status, w.TaskManager.getById(t.id).completedAt], ['todo', null]);
+  const r = w.TaskManager.moveTask(t.id, 'inprogress');
+  w.TaskManager.moveTask(t.id, 'done');
+  eq([r.undo().ok, w.TaskManager.getById(t.id).status], [false, 'done']);
+});
+
+await test('UC-O13 shared and company boards are as before: no Undo, and a delete is immediate', async () => {
+  const { w, seed } = await sharedBoard();
+  eq(w.TaskManager.moveTask(seed.id, 'inprogress').undo, undefined);
+  eq(w.TaskManager.deleteTask(seed.id).undo, undefined);
+  eq(w.DataStore.get('tasks', seed.id), null);
+});
+
+/** Pia in a new tab of the same browser; `shown` collects every toast of that tab. */
+async function newTab(w) {
+  const tab = newWorld({ storage: w.storage });
+  await tab.AuthManager.login('pia@t.io', 'pass1234');
+  tab.NotificationManager.primeSeen();
+  const shown = [];
+  tab.NotificationManager.onToast(t => shown.push(t.message));
+  return { tab, shown };
+}
+/** Puts a tab in the background or brings it to the front. */
+function setHidden(w, hidden, desktop = false) {
+  w.run('document').hidden = hidden;
+  w.run('document').documentElement = { dataset: desktop ? { desktop: 'true' } : {} };
+}
+
+await test('UC-O14 held in quiet hours, tab closed, opened again afterwards: the overdue task and the summary still come, once', async () => {
+  const { w, Q, make } = await latePerson();
+  make('Pay tax', { dueDate: '2020-01-01' });
+  Q.save({ focusUntil: later(3600000) });
+  eq(check(w), [], 'shown while quiet');
+  arrive(w, [{ id: 'note-1', type: 'comment' }]);
+  // The same comment reaches a second open tab: it is one notification, not two.
+  const { tab: second } = await newTab(w);
+  arrive(second, [{ id: 'note-1', type: 'comment' }]);
+  check(second);
+  Q.save({ focusUntil: null });
+
+  const { tab, shown } = await newTab(w);
+  check(tab);
+  eq(shown, ['Sessizken 2 bildirim geldi', '"Pay tax" is overdue!']);
+  check(tab);
+  eq(shown.length, 2, 'repeated in the same tab');
+  const again = await newTab(w);
+  check(again.tab);
+  eq(again.shown, [], 'repeated in the next tab');
+});
+
+await test('UC-O15 the summary waits for a tab you can see, and comes in one tab only', async () => {
+  const { w, Q, heard } = await latePerson();
+  Q.save({ focusUntil: later(3600000) });
+  arrive(w, [{ id: 'note-1', type: 'comment' }]);
+  Q.save({ focusUntil: null });
+  heard.length = 0;
+  setHidden(w, true);
+  check(w);
+  setHidden(w, true, true); // the Windows app's window, hidden: Windows never shows this summary
+  check(w);
+  eq(heard, [], 'spent where nobody looks');
+  const { tab, shown } = await newTab(w);
+  setHidden(tab, true);
+  check(tab);
+  setHidden(w, false);
+  check(w);
+  eq(heard.map(t => t.message), ['Sessizken 1 bildirim geldi']);
+  setHidden(tab, false);
+  check(tab);
+  eq(shown, [], 'the other tab repeated it');
+});
+
+await test('UC-O16 an unfinished delete gives way to a later edit or comment, and is finished when nothing changed', async () => {
+  for (const [change, survives] of [['edit', true], ['comment', true], ['nothing', false]]) {
+    const { w, me, make } = await latePerson();
+    const t = make('Plan trip');
+    w.TaskManager.addComment(t.id, 'Ask Ada');
+    w.TaskManager.deleteTask(t.id);
+    // The tab is gone before it could finish; meanwhile the task is used on the phone.
+    const { tab } = await newTab(w);
+    if (change === 'edit') tab.DataStore.update('tasks', t.id, { title: 'Plan trip to Rome', updatedAt: later(1000) });
+    if (change === 'comment') tab.DataStore.insert('comments', { taskId: t.id, projectId: t.projectId, visibleTo: [], userId: me, kind: 'comment', text: 'Booked!', createdAt: later(1000) });
+    graceOver(tab, me);
+    check(tab);
+    eq([!!tab.TaskManager.getById(t.id), tab.DataStore.find('comments', c => c.taskId === t.id).length], [survives, survives ? (change === 'comment' ? 2 : 1) : 0], change);
+    eq(tab.storage.getItem(`vertex_trash:${me}`), null, `${change}: the delete is still waiting`);
+  }
+});
+
+await test('UC-O17 an edit that arrives while Undo is still on screen also wins', async () => {
+  const { w, make } = await latePerson();
+  const t = make('Plan trip');
+  const r = w.TaskManager.deleteTask(t.id);
+  w.DataStore.update('tasks', t.id, { title: 'Plan trip to Rome', updatedAt: later(1000) });
+  w.fire('pagehide');
+  eq(w.TaskManager.getById(t.id)?.title, 'Plan trip to Rome');
+  ok(!r.undo().ok);
+});
+
 /* ═════════ N. Quick add, sorting, duplicate, search and charts ═════════ */
 group('N. Quick add, sorting, duplicate, search and charts');
 

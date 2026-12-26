@@ -80,7 +80,7 @@ const NotificationManager = (() => {
     const u = me();
     if (!u) return;
     const n = DataStore.insert('notifications', {
-      recipientId: u.userId, actorId: null, actorName: 'Vertex', type: payload.type || 'info',
+      ...(payload.id ? { id: payload.id } : {}), recipientId: u.userId, actorId: null, actorName: 'Vertex', type: payload.type || 'info',
       text: clip(payload.text, 300), taskTitle: clip(payload.taskTitle, 200), detail: clip(payload.detail, 500),
       taskId: payload.taskId || '', projectId: payload.projectId || '', orgId: payload.orgId || '',
       read: false, createdAt: new Date().toISOString()
@@ -115,8 +115,9 @@ const NotificationManager = (() => {
       // Quiet hours hold back what other people send; your own notes (no actor) always show.
       const user = AuthManager.getCurrentUser();
       fresh.slice(0, 3).reverse().forEach(n => {
+        if (n.type === 'reminder' && !n.actorId) return; // every device shows its own (see deliverAlerts)
         const fromOthers = !!n.actorId && n.actorId !== user?.userId;
-        if (fromOthers && QuietHours.hold(n.type)) return;
+        if (fromOthers && QuietHours.hold(n.type, new Date(), n.id)) return;
         toast(n.type, plain(n), n.taskId, n.detail, n.link);
       });
     }
@@ -223,8 +224,8 @@ const NotificationManager = (() => {
 
   /* ── Toast ── */
   /* ── Toasts ──
-     action: { label, run } adds a button (e.g. Undo). The newest action toast
-     also answers Ctrl+Z / Cmd+Z while no text field has focus. */
+     action: { label, run, expired } adds a button (e.g. Undo); expired runs when the toast
+     goes away without the button having been used. The newest action toast also answers Ctrl+Z / Cmd+Z while no text field has focus. */
   let pendingAction = null; // { run, dismiss }
   let undoKeyBound = false;
 
@@ -272,8 +273,11 @@ const NotificationManager = (() => {
       </div>
       ${action ? `<button type="button" class="toast-action" title="${Utils.esc(action.label)} (Ctrl+Z)">${Utils.esc(action.label)}</button>` : ''}`;
     let timer = null;
+    let answered = false;
+    toast.gone = () => { if (!answered && action?.expired) { answered = true; action.expired(); } };
     const dismiss = () => {
       clearTimeout(timer);
+      toast.gone();
       if (pendingAction && pendingAction.toast === toast) pendingAction = null;
       toast.classList.add('removing');
       setTimeout(() => toast.remove(), 300);
@@ -283,6 +287,8 @@ const NotificationManager = (() => {
     if (clickable) toast.addEventListener('click', () => { if (taskId) App.openTask(taskId); else location.hash = link; dismiss(); });
     if (action) {
       const trigger = () => {
+        if (answered) return;
+        answered = true;
         dismiss();
         const r = action.run();
         if (r && r.msg) showToast(r.ok ? 'undone' : 'info', r.msg);
@@ -300,19 +306,33 @@ const NotificationManager = (() => {
       const oldest = container.firstElementChild;
       if (pendingAction && pendingAction.toast === oldest) pendingAction = null;
       oldest.remove();
+      oldest.gone?.();
     }
     arm();
   }
 
-  /** A toast with an Undo button; undo() returns { ok, msg }. */
-  function showUndo(type, message, undo) {
-    showToast(type, message, null, null, null, { label: 'Undo', run: undo });
+  /** A toast with an Undo button; undo() returns { ok, msg }. expired() runs when the chance to undo is over. */
+  function showUndo(type, message, undo, expired) {
+    showToast(type, message, null, null, null, { label: 'Undo', run: undo, expired });
   }
 
-  /* ── Reminders (tasks you own or are assigned to) ── */
+  /* ── Reminders and overdue tasks (tasks you own or are assigned to) ──
+     One check for both. Each alert is shown once per browser, by a tab you can see: tabs
+     share a list of what was shown, and a tab in the background leaves alerts for later.
+     A reminder at its time gets its own toast. Everything late (reminders whose time passed
+     while Vertex was closed, and overdue tasks) comes together in one. */
+  const MISSED_HOURS = 24;
+  const SHOWN_KEEP = 3 * 86400000;
+  const shownHere = new Set(); // in case localStorage is blocked
+  let returnBound = false;
+
   function startReminderChecker() {
     stopReminderChecker();
     reminderInterval = setInterval(checkReminders, 30000);
+    if (!returnBound) {
+      returnBound = true;
+      document.addEventListener('visibilitychange', () => { if (reminderInterval && !document.hidden) checkReminders(); });
+    }
     checkReminders();
   }
 
@@ -322,30 +342,77 @@ const NotificationManager = (() => {
   }
 
   function checkReminders() {
-    QuietHours.checkSummary();
+    TaskManager.settleDeletes();
+    // Nobody sees a toast in a background tab. The Windows app turns them into system notifications.
+    if (document.hidden && document.documentElement.dataset.desktop !== 'true') return;
+    const deliver = () => {
+      if (!document.hidden) QuietHours.checkSummary(); // Windows does not show this one, so it waits for the window
+      deliverAlerts();
+    };
+    if (navigator.locks) navigator.locks.request('vertex-alerts', deliver).catch(deliver);
+    else deliver();
+  }
+
+  /** Marks alerts as shown in this browser; returns those that no tab had shown before. Overdue tasks held back by quiet hours are not marked: they come when it ends. */
+  function claim(userId, alerts) {
+    const store = `vertex_alerts:${userId}`;
+    let shown = {};
+    try { shown = JSON.parse(localStorage.getItem(store)) || {}; } catch { /* start a new list */ }
+    const fresh = alerts.filter(a => !Object.hasOwn(shown, a.key) && !shownHere.has(`${userId}|${a.key}`))
+      .filter(a => a.kind !== 'overdue' || !QuietHours.hold('overdue', new Date(), `overdue:${a.task.id}`));
+    if (!fresh.length) return fresh;
+    const now = Date.now();
+    const next = Object.fromEntries(Object.entries(shown).filter(([, at]) => now - at < SHOWN_KEEP));
+    fresh.forEach(a => { next[a.key] = now; shownHere.add(`${userId}|${a.key}`); });
+    try { localStorage.setItem(store, JSON.stringify(next)); } catch { /* shownHere still covers this tab */ }
+    return fresh;
+  }
+
+  /** Alerts due now for the signed-in person: { kind: reminder | missed | overdue, key, task }. */
+  function dueAlerts(userId, now = Date.now()) {
+    const list = [];
+    TaskManager.getAll()
+      .filter(t => t.status !== 'done' && (t.scope === 'personal' ? t.createdBy === userId : (t.assigneeIds || []).includes(userId) && PermissionGuard.canViewTask(t)))
+      .forEach(task => {
+        if (TaskManager.isOverdue(task)) list.push({ kind: 'overdue', key: `overdue:${Utils.dayStr()}:${task.id}`, task });
+        const at = task.reminder ? new Date(task.reminder).getTime() : NaN;
+        const late = (now - at) / 60000;
+        if (!(late >= -1 && late <= MISSED_HOURS * 60)) return;
+        // Same id on all your devices, so the panel lists a reminder once.
+        const id = `rem_${userId}_${task.id}_${at}`;
+        const missed = late > 1;
+        // Not missed: set to a time already past, or another of your devices has reminded you.
+        if (missed && (at < Date.parse(task.createdAt) || DataStore.get('notifications', id))) return;
+        if (localStorage.getItem(`vertex_rem_${userId}_${task.id}_${task.reminder}`)) return; // shown by an earlier version
+        list.push({ kind: missed ? 'missed' : 'reminder', key: `reminder:${task.id}:${at}`, task, id });
+      });
+    return list;
+  }
+
+  function deliverAlerts() {
     const u = me();
     if (!u) return;
-    const nowTime = new Date();
-    TaskManager.getAll()
-      .filter(t => t.scope === 'personal' ? t.createdBy === u.userId : (t.assigneeIds || []).includes(u.userId) && PermissionGuard.canViewTask(t))
-      .forEach(task => {
-        if (TaskManager.isOverdue(task)) {
-          const key = `vertex_overdue_${u.userId}_${task.id}_${Utils.dayStr()}`;
-          if (!sessionStorage.getItem(key)) {
-            sessionStorage.setItem(key, '1');
-            if (!QuietHours.hold('overdue')) showToast('reminder', `"${task.title}" is overdue!`, task.id);
-          }
-        }
-        if (task.reminder && task.status !== 'done') {
-          const diff = (new Date(task.reminder) - nowTime) / 60000;
-          const key = `vertex_rem_${u.userId}_${task.id}_${task.reminder}`;
-          if (diff >= -1 && diff <= 1 && !localStorage.getItem(key)) {
-            localStorage.setItem(key, '1');
-            notifySelf({ type: 'reminder', text: 'Reminder for', taskTitle: task.title, taskId: task.id, projectId: task.projectId, orgId: task.orgId });
-            showToast('reminder', `Reminder: "${task.title}"`, task.id);
-          }
-        }
-      });
+    const fresh = claim(u.userId, dueAlerts(u.userId));
+    fresh.filter(a => a.id && !DataStore.get('notifications', a.id)).forEach(({ id, kind, task }) => notifySelf({
+      id, type: 'reminder', text: kind === 'missed' ? 'Missed reminder for' : 'Reminder for', taskTitle: task.title,
+      detail: kind === 'missed' ? `It was set for ${Utils.fmtDateTime(task.reminder)}` : '',
+      taskId: task.id, projectId: task.projectId, orgId: task.orgId
+    }));
+    fresh.filter(a => a.kind === 'reminder').forEach(a => showToast('reminder', `Reminder: "${a.task.title}"`, a.task.id));
+
+    const missed = fresh.filter(a => a.kind === 'missed');
+    const reminded = new Set(fresh.filter(a => a.kind !== 'overdue').map(a => a.task.id));
+    const overdue = fresh.filter(a => a.kind === 'overdue' && !reminded.has(a.task.id));
+    const late = [...missed, ...overdue];
+    if (late.length === 1) {
+      const { kind, task } = late[0];
+      showToast('reminder', kind === 'missed' ? `Missed reminder: "${task.title}"` : `"${task.title}" is overdue!`, task.id);
+    } else if (late.length) {
+      const count = (n, one) => (n ? [`${n} ${one}${n === 1 ? '' : 's'}`] : []);
+      const names = late.slice(0, 3).map(a => `"${a.task.title}"`).join(', ');
+      showToast('reminder', [...count(missed.length, 'missed reminder'), ...count(overdue.length, 'overdue task')].join(' and '),
+        null, late.length > 3 ? `${names} and ${late.length - 3} more` : names, '#/today');
+    }
   }
 
   return {
