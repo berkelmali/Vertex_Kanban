@@ -158,21 +158,16 @@ const DemoSeeder = (() => {
   /** Personal starter board for a fresh account (no toasts, no notifications). */
   function seedStarterBoard(userId) {
     const project = DataStore.insert('projects', {
-      scope: 'personal', orgId: null, ownerId: userId, name: 'Vertex KANBAN Project',
-      description: 'CMPE314 Software Engineering — Task Management System', color: '#1a8a7d', createdAt: new Date().toISOString()
+      scope: 'personal', orgId: null, ownerId: userId, name: 'My first board',
+      description: 'A few cards that show how Vertex works. Delete them whenever you like.', color: '#1a8a7d', createdAt: new Date().toISOString()
     });
     const items = [
-      ['Requirements Gathering', 'Collect and document system requirements from stakeholders', 'done', 'high', -10],
-      ['Use Case Analysis', 'Create UML use case diagrams for the system', 'done', 'high', -7],
-      ['System Architecture Design', 'Design the overall system architecture and tech stack', 'done', 'critical', -5],
-      ['Database Design', 'Design the schema for users, organizations, projects and tasks', 'inprogress', 'high', 2],
-      ['UI/UX Prototyping', 'Create wireframes, mockups, and premium UI designs for the Kanban interface', 'inprogress', 'medium', 3],
-      ['Frontend Architecture & Kanban Development', 'Implement the Kanban board, responsive layout, dynamic filters, and drag-and-drop functionality', 'inprogress', 'critical', 5],
-      ['Backend Integration', 'Connect the DataStore to a cloud backend (Firebase)', 'todo', 'high', 7],
-      ['Setup Dev Environment', 'Configure Git and a local web server for the project', 'done', 'medium', -8],
-      ['Unit Testing', 'Write unit tests for core task management modules', 'todo', 'medium', 10],
-      ['Bug Fixing & QA', 'Fix bugs found during integration and user testing', 'todo', 'medium', 14],
-      ['Project Documentation', 'Write final project report, user manual, and deployment guide', 'todo', 'low', 15]
+      ['Open this card', 'Click a card to see its details, write a comment or edit it.', 'inprogress', 'medium', 1],
+      ['Add your first task', 'Type under any column and press Enter. "Call the bank friday !high" also sets the date and the priority.', 'todo', 'high', 1],
+      ['Move a card', 'Drag it to another column, or reach it with Tab and press Shift + ← or →.', 'todo', 'medium', 2],
+      ['Plan your day', 'Open Today under My space and pick your Top 3. Nobody else can see your plan.', 'todo', 'medium', 3],
+      ['Share a board', 'Use Share on a board to invite people by Vertex ID or with a link.', 'todo', 'low', 7],
+      ['Create your account', 'Finished work collects in this column.', 'done', 'low', 0]
     ];
     items.forEach(([title, description, status, priority, offset]) => task({
       projectId: project.id, orgId: null, scope: 'personal', title, description, status, priority,

@@ -134,7 +134,7 @@ const QuietHours = (() => {
     const list = held(u);
     if (!Object.keys(list).length) return;
     const n = Object.values(list).filter(at => now.getTime() - at < KEEP_HELD).length;
-    if (n) NotificationManager.showToast('info', `Sessizken ${n} bildirim geldi`);
+    if (n) NotificationManager.showToast('info', `${n} notification${n === 1 ? '' : 's'} arrived during your quiet time`);
     storeHeld(u, {});
   }
 

@@ -40,6 +40,7 @@ node tests/app/usecases.test.mjs
 | UC-E2 | Editors add and assign; viewers only move their own tasks |
 | UC-E3 | Leaving returns open tasks to the owner; private again only when empty |
 | UC-E4 | Only the board owner manages people and links |
+| UC-E5 | A board made private again keeps the tasks its editors added: the owner sees, edits, plans and is reminded of them; the removed editor is not |
 | UC-F1 | Day plans are private, even from the owner |
 | UC-F2 | Notifications reach only their recipient |
 | UC-G1 | Sample company "Örnek Yazılım": invite → project → tasks → approval / revision |
@@ -99,6 +100,7 @@ node tests/app/usecases.test.mjs
 | UC-N9 | Workload charts count finished work per day and open work by due date |
 | UC-N10 | The theme follows the device until you choose; unknown themes are refused |
 | UC-N11 | Quick add's fallback date is used only when the text names none |
+| UC-N12 | A new personal account starts with a short board about Vertex itself, with nothing overdue |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -204,6 +206,7 @@ keyboard are not used, and nothing appears on screen.
 | UI-26 | The comment box counts down, refuses too much, and keeps the text until the comment is stored |
 | UI-27 | A task without a date can be edited without one; a new task still asks for it |
 | UI-28 | Several late things make one toast that leads to Today |
+| UI-29 | The task form asks before it drops what you typed (Escape, ×, a click outside); untouched it just closes, and Cancel discards at once |
 | UI-12 | Light and dark: the text of every page, the task details and the task form meets WCAG AA contrast (measured from computed colours; `VERTEX_VERBOSE=1` lists every finding) |
 | UI-13 | Quick add: a typed line and Enter adds the card, and the field is ready for the next |
 | UI-14 | Filter and sort: order, hidden cards announced, Escape, Clear |

@@ -372,7 +372,7 @@ const NotificationManager = (() => {
   function dueAlerts(userId, now = Date.now()) {
     const list = [];
     TaskManager.getAll()
-      .filter(t => t.status !== 'done' && (t.scope === 'personal' ? t.createdBy === userId : (t.assigneeIds || []).includes(userId) && PermissionGuard.canViewTask(t)))
+      .filter(t => t.status !== 'done' && (t.scope === 'personal' ? PermissionGuard.ownsPersonalTask(t, userId) : (t.assigneeIds || []).includes(userId) && PermissionGuard.canViewTask(t)))
       .forEach(task => {
         if (TaskManager.isOverdue(task)) list.push({ kind: 'overdue', key: `overdue:${Utils.dayStr()}:${task.id}`, task });
         const at = task.reminder ? new Date(task.reminder).getTime() : NaN;

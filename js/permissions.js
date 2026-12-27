@@ -91,11 +91,21 @@ const PermissionGuard = (() => {
   }
 
   /* ── Tasks ── */
+  /**
+   * A task on a personal board belongs to the board's owner, whoever added it: a board that was
+   * shared and made private again keeps the tasks its editors added.
+   */
+  function ownsPersonalTask(task, userId = me()) {
+    if (!task || task.scope === 'org' || task.scope === 'shared' || !userId) return false;
+    const project = projectOfTask(task);
+    return (project ? project.ownerId : task.createdBy) === userId;
+  }
+
   function canViewTask(task) {
     if (!task) return false;
     const u = me();
     if (task.scope === 'shared') return !!ProjectManager.roleOf(projectOfTask(task));
-    if (task.scope !== 'org') return task.createdBy === u;
+    if (task.scope !== 'org') return ownsPersonalTask(task);
     if (!roleIn(task.orgId)) return false;
     if (isOwner(task.orgId)) return true;
     if (task.createdBy === u || task.assignedBy === u || isAssignee(task)) return true;
@@ -106,7 +116,7 @@ const PermissionGuard = (() => {
   function canEditTask(task) {
     if (!task) return false;
     if (task.scope === 'shared') { const r = ProjectManager.roleOf(projectOfTask(task)); return r === 'owner' || r === 'editor'; }
-    if (task.scope !== 'org') return task.createdBy === me();
+    if (task.scope !== 'org') return ownsPersonalTask(task);
     return isOwner(task.orgId) || task.createdBy === me();
   }
 
@@ -122,7 +132,7 @@ const PermissionGuard = (() => {
   function canMoveTask(task, toStatus) {
     if (!task) return false;
     if (task.scope === 'shared') return canEditTask(task) || isAssignee(task);
-    if (task.scope !== 'org') return task.createdBy === me();
+    if (task.scope !== 'org') return ownsPersonalTask(task);
     if (!roleIn(task.orgId)) return false;
     if (canReview(task)) return true;
     if (!isAssignee(task) && task.createdBy !== me()) return false;
@@ -153,7 +163,7 @@ const PermissionGuard = (() => {
       return isLead(task.orgId) && (canEditTask(task) || isAssignee(task) || canReview(task)) && assignableUserIds(task.orgId).length > 0;
     }
     if (task.scope === 'shared') return canEditTask(task);
-    return task.createdBy === me();
+    return ownsPersonalTask(task);
   }
 
   /** Personal plans are private to their owner — no role can open someone else's. */
@@ -162,7 +172,7 @@ const PermissionGuard = (() => {
   return {
     roleIn, isOwner, isLead, isAssignee, canManageOrg, canSeeManagement, canViewWorkloadOf, visibleMemberIds,
     projectRole, canViewProject, canCreateProject, canDeleteProject, canManageProjectMembers, canCreateTaskIn,
-    assignableUserIds, canAssignTo, assignableForProject, canViewTask, canEditTask, canReview, canMoveTask,
+    assignableUserIds, canAssignTo, assignableForProject, ownsPersonalTask, canViewTask, canEditTask, canReview, canMoveTask,
     movesIntoReviewInstead, canSubmitForReview, canRequestChange, canComment, canDelegate, canViewPlan
   };
 })();

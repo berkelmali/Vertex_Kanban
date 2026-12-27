@@ -11,16 +11,18 @@ const ModalController = (() => {
   let selectedAssignees = [];
   let detailTaskId = null;
   let projectScope = 'personal';
+  let formAtOpen = '';        // what the task form held when it opened, to notice unsaved changes
+  let confirmReturn = null;   // the field to go back to when a question is answered with Cancel
 
   const $ = id => document.getElementById(id);
   const esc = Utils.esc;
   const me = () => AuthManager.getCurrentUser()?.userId;
 
   function init() {
-    $('taskModalClose').addEventListener('click', closeTaskModal);
+    $('taskModalClose').addEventListener('click', leaveTaskModal);
     $('taskModalCancel').addEventListener('click', closeTaskModal);
     $('taskModalSave').addEventListener('click', saveTask);
-    $('taskModal').addEventListener('click', e => { if (e.target.id === 'taskModal') closeTaskModal(); });
+    $('taskModal').addEventListener('click', e => { if (e.target.id === 'taskModal') leaveTaskModal(); });
     $('taskForm').addEventListener('submit', e => { e.preventDefault(); saveTask(); });
 
     $('projectModalClose').addEventListener('click', closeProjectModal);
@@ -55,7 +57,8 @@ const ModalController = (() => {
       if (e.key !== 'Escape') return;
       if ($('promptOverlay').classList.contains('active')) { closePrompt(null); return; }
       if ($('confirmOverlay').classList.contains('active')) { closeConfirm(); return; }
-      closeTaskModal(); closeProjectModal(); closeDetailModal();
+      if (!leaveTaskModal()) return;
+      closeProjectModal(); closeDetailModal();
       if (typeof ShareDialog !== 'undefined') ShareDialog.close();
       $('notifPanel').classList.remove('open');
       document.querySelectorAll('.context-menu, .popover-menu').forEach(m => m.remove());
@@ -237,8 +240,27 @@ const ModalController = (() => {
           : 'Employees can only assign tasks to themselves.';
     }
     renderTags();
+    formAtOpen = formState();
     $('taskModal').classList.add('active');
-    setTimeout(() => $('taskTitle').focus(), 200);
+    setTimeout(() => { if ($('taskModal').classList.contains('active')) $('taskTitle').focus(); }, 200); // not into a form closed meanwhile
+  }
+
+  function formState() {
+    return JSON.stringify([
+      ...['taskTitle', 'taskDesc', 'taskPriority', 'taskStatus', 'taskDue', 'taskReminder'].map(id => $(id).value),
+      $('taskRequiresApproval').checked, selectedAssignees
+    ]);
+  }
+
+  /** Escape, × or a click outside: closes the form, but asks first when something typed would be lost. Returns false while asking. */
+  function leaveTaskModal() {
+    if (!$('taskModal').classList.contains('active') || formState() === formAtOpen) { closeTaskModal(); return true; }
+    const field = document.activeElement;
+    showConfirm('Discard your changes?', 'What you typed in this task is not saved yet.', closeTaskModal, 'Discard');
+    confirmReturn = field;
+    // The keyboard goes to the safe answer: Enter keeps the text.
+    setTimeout(() => { if (confirmReturn === field) $('confirmCancel').focus(); }, 150);
+    return false;
   }
 
   function closeTaskModal() {
@@ -628,7 +650,13 @@ const ModalController = (() => {
   function deleteQuestion(task) {
     return `Delete "${task.title}"? ${task.scope === 'personal' ? 'You can undo it for a few seconds.' : 'This cannot be undone.'}`;
   }
-  function closeConfirm() { $('confirmOverlay').classList.remove('active'); confirmCb = null; }
+  function closeConfirm() {
+    $('confirmOverlay').classList.remove('active');
+    confirmCb = null;
+    const field = confirmReturn;
+    confirmReturn = null;
+    if (field) field.focus();
+  }
 
   /* ── Prompt (returns a Promise<string|null>) ── */
   let promptResolve = null;
