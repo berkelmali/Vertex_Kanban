@@ -104,6 +104,8 @@ service cloud.firestore {
             && usableInvite(request.resource.data.inviteId)
             && get(invitePath(request.resource.data.inviteId)).data.type == 'org'
             && get(invitePath(request.resource.data.inviteId)).data.orgId == request.resource.data.orgId
+            // Only the company owner's invites count, however the invite came to look like this.
+            && get(invitePath(request.resource.data.inviteId)).data.createdBy == get(orgPath(request.resource.data.orgId)).data.ownerId
             && get(invitePath(request.resource.data.inviteId)).data.role == request.resource.data.role
             && joinsUnderInvitedManager(request.resource.data))
         )
@@ -122,6 +124,33 @@ service cloud.firestore {
     }
 
     // ── Invites ──
+    // What an invite grants (type, company, board, role, manager, person, dates) never changes after
+    // it is made. The only changes are one-way: it is revoked, answered once, or counted as used.
+
+    // The person who made it, or who owns the company or board now, may close it, never reopen it.
+    function managesInvite(inv) {
+      return inv.createdBy == uid()
+        || (inv.type == 'org' && isOrgOwner(inv.orgId))
+        || (inv.type == 'project' && get(projectPath(inv.projectId)).data.ownerId == uid());
+    }
+    function revokesInvite() {
+      return changedOnly(['revoked', 'status'])
+        && request.resource.data.revoked == true
+        && request.resource.data.get('status', null) in [resource.data.get('status', null), 'cancelled'];
+    }
+    // The invited person answers a waiting, live invitation, once.
+    function answersInvite() {
+      return resource.data.targetUserId == uid()
+        && changedOnly(['status', 'respondedAt'])
+        && resource.data.get('status', null) == 'pending'
+        && resource.data.revoked == false
+        && resource.data.expiresAtMs > request.time.toMillis()
+        && request.resource.data.status in ['accepted', 'declined'];
+    }
+    function countsUse() {
+      return resource.data.targetUserId == null && changedOnly(['uses']) && request.resource.data.uses == resource.data.uses + 1;
+    }
+
     match /invites/{inviteId} {
       allow get: if true;                       // link invites are looked up by their code
       allow list: if signedIn() && (resource.data.targetUserId == uid() || resource.data.createdBy == uid());
@@ -134,15 +163,13 @@ service cloud.firestore {
         && (request.resource.data.targetUserId != null || request.resource.data.code == inviteId)
         && (
           (request.resource.data.type == 'project' && request.resource.data.role in ['editor', 'viewer']
+            // company boards are shared through the company, never with a board invite
+            && get(projectPath(request.resource.data.projectId)).data.scope != 'org'
             && get(projectPath(request.resource.data.projectId)).data.ownerId == uid())
           || (request.resource.data.type == 'org' && request.resource.data.role in ['manager', 'employee']
             && isOrgOwner(request.resource.data.orgId))
         );
-      allow update: if signedIn() && (
-        resource.data.createdBy == uid()
-        || (resource.data.targetUserId == uid() && changedOnly(['status', 'respondedAt']))
-        || (resource.data.targetUserId == null && changedOnly(['uses']) && request.resource.data.uses == resource.data.uses + 1)
-      );
+      allow update: if signedIn() && (answersInvite() || countsUse() || (revokesInvite() && managesInvite(resource.data)));
       allow delete: if signedIn() && resource.data.createdBy == uid();
     }
 
@@ -161,6 +188,24 @@ service cloud.firestore {
     function seesTask(p, t) {
       return (p.scope != 'org' && seesBoard(p))
         || (p.scope == 'org' && isMember(p.orgId) && uid() in t.get('visibleTo', []));
+    }
+
+    // A board keeps its owner and its company, and a company board never turns into a personal or
+    // shared one (or back): that would switch off the company's rules for its tasks.
+    function keepsBoardIdentity() {
+      return request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.get('orgId', null) == resource.data.get('orgId', null)
+        && request.resource.data.scope in ['personal', 'shared', 'org']
+        && (request.resource.data.scope == 'org') == (resource.data.scope == 'org');
+    }
+    // Having created a company board is not enough: its creator must still lead in the company.
+    function managesBoard(p) {
+      return (p.scope != 'org' && p.ownerId == uid())
+        || (p.scope == 'org' && (isOrgOwner(p.orgId) || (p.ownerId == uid() && isLead(p.orgId))));
+    }
+    // A board invite made by the board's owner, for this board.
+    function invitesToBoard(inv, pid) {
+      return inv.type == 'project' && inv.projectId == pid && inv.createdBy == resource.data.ownerId;
     }
 
     // Joining adds exactly yourself, with the invite's role, to members (and to editorIds for editors).
@@ -238,14 +283,14 @@ service cloud.firestore {
         && isColorOrNull(request.resource.data.get('color', null))
         && request.resource.data.scope in ['personal', 'shared', 'org']
         && (request.resource.data.scope != 'org' || isLead(request.resource.data.orgId));
-      allow update: if signedIn() && isColorOrNull(request.resource.data.get('color', null)) && (
-        resource.data.ownerId == uid()
-        || (resource.data.scope == 'org' && isOrgOwner(resource.data.orgId))
+      allow update: if signedIn() && isColorOrNull(request.resource.data.get('color', null)) && keepsBoardIdentity() && (
+        managesBoard(resource.data)
         // join a shared board with an invite: add only yourself
         || (changedOnly(['scope', 'members', 'memberIds', 'editorIds', 'joinInviteId'])
+          && resource.data.scope != 'org'
           && request.resource.data.scope == 'shared'
           && usableInvite(request.resource.data.joinInviteId)
-          && get(invitePath(request.resource.data.joinInviteId)).data.projectId == pid
+          && invitesToBoard(get(invitePath(request.resource.data.joinInviteId)).data, pid)
           && request.resource.data.memberIds.toSet().difference(resource.data.get('memberIds', []).toSet()) == [uid()].toSet()
           && resource.data.get('memberIds', []).toSet().difference(request.resource.data.memberIds.toSet()).size() == 0
           && joinsWithRole(get(invitePath(request.resource.data.joinInviteId)).data.role))
@@ -256,8 +301,7 @@ service cloud.firestore {
           && request.resource.data.memberIds.toSet().difference(resource.data.memberIds.toSet()).size() == 0
           && leavesCleanly())
       );
-      allow delete: if signedIn() && (resource.data.ownerId == uid()
-        || (resource.data.scope == 'org' && isOrgOwner(resource.data.orgId)));
+      allow delete: if signedIn() && managesBoard(resource.data);
 
       match /tasks/{tid} {
         allow read: if signedIn() && seesTask(boardOf(pid), resource.data);
