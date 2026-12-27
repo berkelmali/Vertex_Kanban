@@ -8,7 +8,7 @@
  * Another browser: VERTEX_BROWSER=<path to chrome / msedge / chromium>
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -867,6 +867,44 @@ await test('UI-22 the widget works by keyboard, keeps a failed quick add, and is
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
   await until(`typeof AuthManager !== 'undefined' && !document.getElementById('bootOverlay').classList.contains('active')`, 'the app again', 30000);
+});
+
+/* ═════════ U10. Backup ═════════ */
+group('U10. Backup');
+
+await test('UI-30 My account saves everything as JSON and the chosen board as a table; the choice survives a live update', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vertex-backup-test-'));
+  try {
+    await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
+    // A file is complete once the browser has given it its final name.
+    const saved = async pattern => {
+      for (let i = 0; i < 100; i++) {
+        const name = readdirSync(dir).find(f => pattern.test(f));
+        if (name) return readFileSync(join(dir, name));
+        await sleep(50);
+      }
+      throw new Error(`no file like ${pattern} was saved: ${readdirSync(dir)}`);
+    };
+    await freshBoard();
+    const boardId = await evaluate(`ProjectManager.getActive()`);
+    await evaluate(`document.getElementById('toastContainer').innerHTML = ''; Router.go('account')`);
+    await until(`!!document.querySelector('#viewAccount [data-acc="backup-all"]')`, 'the Backup card');
+
+    await scrollTo('#viewAccount [data-acc="backup-all"]');
+    await click(await centre('#viewAccount [data-acc="backup-all"]'));
+    const all = JSON.parse((await saved(/^vertex-backup-[\d-]+\.json$/)).toString('utf8'));
+    eq(all.boards.find(b => b.id === boardId).tasks.map(t => t.title).sort(), ['Alpha', 'Beta', 'Delta', 'Gamma']);
+    await until(`/Saved ${all.boards.length} boards/.test(document.getElementById('toastContainer').textContent)`, 'the message that says what was saved');
+
+    await evaluate(`(() => { const s = document.getElementById('accBackupBoard'); s.value = ${JSON.stringify(boardId)}; s.dispatchEvent(new Event('change', { bubbles: true })); App.renderView(); })()`);
+    eq(await evaluate(`document.getElementById('accBackupBoard').value`), boardId, 'a redraw forgot the chosen board');
+    await scrollTo('#viewAccount [data-acc="backup-board"]');
+    await click(await centre('#viewAccount [data-acc="backup-board"]'));
+    const table = (await saved(/^vertex-spotlight-check-.*\.csv$/)).toString('utf16le').slice(1).trimEnd().split('\r\n');
+    eq([table.length, table[0].split('\t')[0], table[4].split('\t').slice(0, 3)], [5, 'Title', ['Delta', 'A description long enough to need a second line on the card.', 'In Progress']]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 /* ═════════ U4. App Check under the site's CSP ═════════ */

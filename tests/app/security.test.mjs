@@ -622,4 +622,48 @@ await test('SEC-25 CSP: reCAPTCHA only under /recaptcha/ (script, frames and its
   }
 });
 
+/* ═════════ S10. Backup ═════════ */
+group('S10. Backup');
+
+await test('SEC-30 a backup holds only what you may see: no one else\'s tasks, boards, plans, emails, passwords or invite codes', async () => {
+  const w = newWorld();
+  const { orgId } = await signUp(w, 'Olga Owner', 'olga@t.io', { mode: 'create', orgName: 'Acme' });
+  const code = w.OrgManager.createInvite(orgId, { role: 'employee' }).invite.code;
+  const site = w.ProjectManager.create({ name: 'Website', scope: 'org', orgId }).project;
+  const secret = w.ProjectManager.create({ name: 'Olga private', scope: 'personal' }).project;
+  const own = w.TaskManager.create({ projectId: secret.id, title: 'Olga secret task' }).task;
+  w.PersonalPlanner.addTaskToDay(own.id, '2027-01-05', 9, { silent: true });
+  await signUp(w, 'Can Employee', 'can@t.io', { mode: 'join', inviteCode: code });
+  await as(w, 'olga@t.io');
+  const hidden = w.TaskManager.create({ projectId: site.id, title: 'Salary review', assigneeIds: [id(w, 'olga.owner')] }).task;
+  w.TaskManager.addComment(hidden.id, 'Not for Can');
+  w.TaskManager.create({ projectId: site.id, title: 'For Can', assigneeIds: [id(w, 'can.employee')] });
+  await as(w, 'can@t.io');
+  const mine = w.ProjectManager.create({ name: 'Can board', scope: 'personal' }).project;
+  w.DataStore.update('projects', mine.id, { joinInviteId: 'PJ-SECR-CODE' });
+  const r = w.Backup.everything();
+  const text = JSON.stringify(r.data);
+  eq(r.data.boards.map(b => [b.name, b.tasks.map(t => t.title)]), [['Can board', []], ['Website', ['For Can']]]);
+  eq(r.data.plans, []);
+  for (const word of ['Salary review', 'Not for Can', 'Olga private', 'Olga secret', '@t.io', 'passwordHash', 'salt', code, 'PJ-SECR-CODE', 'visibleTo', 'avatarPhoto']) {
+    ok(!text.includes(word), `the backup contains "${word}"`);
+  }
+  ok(!w.Backup.board(site.id).text.includes('Salary review'), 'the table shows a hidden task');
+  eq([w.Backup.board(secret.id).ok, w.Backup.board('nope').ok], [false, false], 'someone else\'s board was saved');
+  await w.AuthManager.logout();
+  eq([w.Backup.everything().ok, w.Backup.board(mine.id).ok], [false, false], 'signed out');
+});
+
+await test('SEC-31 text from other people cannot become a formula when the table is opened in Excel', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const board = w.ProjectManager.create({ name: 'Mine', scope: 'personal' }).project;
+  const evil = ['=HYPERLINK("http://x.test","Open")', '+1+1', '-2+3', '@SUM(A1)', '=1+1\t=2+2'];
+  evil.forEach(title => w.TaskManager.create({ projectId: board.id, title, description: title }));
+  const cells = w.Backup.rows(board.id).flat();
+  ok(cells.every(c => !/^[=+\-@\t\r]/.test(c)), 'a cell starts like a formula');
+  evil.forEach(title => eq(cells.filter(c => c === "'" + title).length, 2, title));
+  eq(w.Backup.table([["a'b", 'x"\ty\nz']]), 'a\'b\t"x""\ty\nz"', 'cells are not quoted');
+});
+
 process.exit(summary() ? 1 : 0);

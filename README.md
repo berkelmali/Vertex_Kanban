@@ -16,6 +16,7 @@ It supports solo users and whole companies: an owner can assign work down an Own
 - **📝 Richer Sign-up**: Personal, *New company* or *I'm invited* accounts; live Vertex ID availability with suggestions, password strength meter, show/hide and confirmation; recently used accounts on the device for quick sign-in.
 - **🔗 Shared Boards & Invite Links**: Share any board without a company. Invite people **by Vertex ID** (they accept or decline in the app) or with a **link** (`?invite=PJ-XXXX-XXXX`) as *Editor* or *Viewer*. Opening a link signs you up or asks you to join if you are already signed in.
 - **👤 My Account**: Profile, Vertex ID, profile photo (cropped, resized and re-encoded in the browser, then shown wherever you appear), avatar colour, password change, pending invitations, invite codes, and every company and shared board you belong to.
+- **💾 Backup**: From **My account**, save every board you are on, with its tasks and comments, and your day plans as one JSON file, or one board as a table that opens in Excel. A file holds only what you can already see; emails, passwords, photos and invite codes are left out. Vertex cannot load the file back yet.
 - **🏢 Companies, Roles & Hierarchy**: Create a company (you become the **Owner**), invite people with codes or links, and arrange them as **Owner → Manager → Employee**. Start flat and add managers later.
 - **📌 Hierarchical Assignment**: Owners assign to anyone, managers to themselves and their team, employees only to themselves. Each person sees the company tasks their position allows.
 - **✅ Approval Workflow**: Mark a task "Require approval when completed". The assignee sends it to **In Review** with a note; the owner, the assigner or the assignee's manager **approves** it or **requests a revision** with feedback.
@@ -49,6 +50,7 @@ Vanilla HTML5, CSS3 and ES6+ JavaScript with no build step. Modules follow the *
 | `NotificationManager` (`notification.js`) | Per-recipient feed, toasts, reminders |
 | `PersonalPlanner` (`planner.js`) | Today planner and week calendar |
 | `QuickAdd` (`quickadd.js`), `Palette` (`palette.js`) | One-line task entry; Ctrl+K search and keyboard shortcuts |
+| `Backup` (`backup.js`) | Your boards and plans as a JSON file, one board as a table for Excel |
 | `Theme` (`theme.js`), `SignInScene` (`scene.js`) | Light / dark theme (loaded before the stylesheet); the CSS 3D board on the sign-in page |
 | `BoardRenderer`, `ModalController`, `WorkspaceViews`, `TeamView` | Board, dialogs, Assigned / Review / Workload views, team & org chart |
 | `ShareDialog` (`share.js`), `AccountView` (`account.js`) | Sharing a board or company project; the My account page |
