@@ -666,4 +666,34 @@ await test('SEC-31 text from other people cannot become a formula when the table
   eq(w.Backup.table([["a'b", 'x"\ty\nz']]), 'a\'b\t"x""\ty\nz"', 'cells are not quoted');
 });
 
+/* ═════════ S11. Links in text ═════════ */
+group('S11. Links in text');
+
+await test('SEC-32 a text from someone else can only make plain http(s) links: no script, no markup, no disguised address', async () => {
+  const w = newWorld();
+  const hostile = [
+    'javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'vbscript:x', 'file:///C:/Windows', 'ms-settings:privacy', '//evil.test',
+    'https://google.com@evil.test/login', 'https://user:pass@evil.test', // the part before @ is not the site
+    'https://a.test/"onmouseover="alert(1)', "https://a.test/'onclick='x", 'https://a.test/<img src=x onerror=alert(1)>',
+    'https://a.test/\u202Emoc.elgoog', 'https://a.test\u200B.evil.test', 'www.a.test/"><script>x</script>', 'https://a.test/&quot;onx=1',
+    '<img src=x onerror=alert(1)> https://a.test', '<b>https://a.test</b><i>https://b.test</i>' // markup before and between links
+  ];
+  for (const text of hostile) {
+    const html = w.Utils.linkText(text);
+    const tags = html.match(/<[^>]*>/g) || [];
+    ok(tags.every(t => t === '</a>' || /^<a class="text-link" href="https?:\/\/[^"<>\s]+" target="_blank" rel="noopener noreferrer">$/.test(t)), `${text} → ${html}`);
+    eq(html.replace(/<a [^>]*>|<\/a>/g, ''), w.Utils.esc(text), 'the text itself changed');
+  }
+  for (const text of hostile.slice(0, 8)) ok(!w.Utils.linkText(text).includes('<a '), `${text} became a link`);
+  // The link goes where its text says: nothing invisible or direction-changing inside.
+  ok(!/<a [^>]*>[^<]*[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/.test(hostile.map(t => w.Utils.linkText(t)).join('')), 'an invisible character is inside a link');
+});
+
+await test('SEC-33 a text made to be slow to read is still handled at once', async () => {
+  const w = newWorld();
+  const start = Date.now();
+  for (const text of ['https://a.test/' + ')'.repeat(200000), 'www.'.repeat(50000), 'https://'.repeat(25000), 'https://a.test/' + '('.repeat(100000) + ')'.repeat(100000), 'h'.repeat(200000)]) w.Utils.linkText(text);
+  ok(Date.now() - start < 2000, `took ${Date.now() - start} ms`);
+});
+
 process.exit(summary() ? 1 : 0);

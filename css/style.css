@@ -498,6 +498,8 @@ body:not([data-view="board"]) .board-tools{display:none}
 .detail-value{font-size:14px;color:var(--text-primary);flex:1;line-height:1.5;min-width:0}
 .detail-value.overdue-text{color:var(--ink-red)}
 .detail-value.desc{color:var(--text-secondary);font-size:13px;white-space:pre-wrap}
+.text-link{color:var(--ink-accent);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+.text-link:hover{text-decoration-thickness:2px}
 .detail-value.people{display:flex;flex-wrap:wrap;gap:6px}
 .person-chip{display:inline-flex;align-items:center;gap:6px;background:var(--soft);border-radius:999px;padding:2px 10px 2px 2px;font-size:12.5px}
 .person-chip .task-avatar{width:22px;height:22px;font-size:9px}

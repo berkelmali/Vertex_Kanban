@@ -104,6 +104,7 @@ node tests/app/usecases.test.mjs
 | UC-P1…2 | The backup holds every board you are on, with tasks, comments and day plans; a task you can still undo deleting is left out |
 | UC-P3 | While a board is still loading nothing is saved, instead of a backup with holes |
 | UC-P4…5 | One board as a table: column order, names, line breaks, quotes and Turkish letters; written as UTF-16 for Excel |
+| UC-L1…3 | Addresses in a text become links and the rest stays as typed; a link ends where the address ends (sentence marks, brackets, Turkish suffixes); look-alikes stay text |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -138,6 +139,7 @@ node tests/app/security.test.mjs
 | SEC-28…29 | It is dropped when the task was edited on another device, or is already gone; a refused delete shows the task again |
 | SEC-30 | A backup never holds someone else's tasks, boards or plans, nor emails, passwords or invite codes |
 | SEC-31 | Text from other people cannot become a formula in Excel |
+| SEC-32…33 | A text from someone else can only make plain http(s) links: no script, markup, `bank.com@evil.com` or invisible characters; a text made to be slow is handled at once |
 
 To try the app with the production headers (CSP and friends) before deploying:
 
@@ -162,6 +164,7 @@ cd desktop/src-tauri && cargo test     # Rust unit tests
 | DESK-17 | Widget: Now marks this hour's open blocks, otherwise Next; only on today |
 | DESK-18 | Widget quick add: on your own board, due on the day shown unless the text names one; refused when signed out |
 | DESK-19 | The widget's actions and limits match what Rust accepts; a reply is not part of the remembered feed |
+| DESK-20 | Links open in the person's own browser: only http(s), never as a window of the app |
 | DESK-12 | Commands that create, show or move windows are async, and the tray toggles the widget off the main thread (a sync command freezes the app on Windows) |
 | DESK-13 | Pin modes change one at a time, in click order, and end with a synchronous `SetWindowPos` (tao's asynchronous one can be dropped) |
 | DESK-14 | The app window turns off Tauri's file-drop handler (`dragDropEnabled: false`), so cards can be dropped on another column and tasks on the day planner |
@@ -224,6 +227,7 @@ keyboard are not used, and nothing appears on screen.
 | UI-23 | The sign-in scene's boxes stay 3D (no opacity or filter animation on a box, which would flatten it) |
 | UI-22 | The widget page with a stand-in for Tauri: arrow keys, tabs, quick add (sent once, text kept on failure), Now mark, progress ring, focus kept across feeds, contrast in both themes |
 | UI-30 | My account saves everything as JSON and the chosen board as a table (real downloads) |
+| UI-31…32 | Links in descriptions, comments and review notes open one new tab and nothing else; readable in both themes; long addresses wrap |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in

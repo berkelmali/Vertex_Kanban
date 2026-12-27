@@ -19,6 +19,52 @@ const Utils = (() => {
     return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  /* ── Links in text ──
+     An address ends at a space, a quote (so "https://a.com'a" works), < >, a backslash, or
+     an invisible or direction-changing character that could make it look like another one. */
+  const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>"'`\\\u2018-\u201f\u00ab\u00bb\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]+/gi;
+  const BRACKETS = { ')': '(', ']': '[', '}': '{' };
+
+  /** The match without the sentence marks and unopened closing brackets at its end. */
+  function trimLink(match) {
+    const count = {};
+    for (const c of match) count[c] = (count[c] || 0) + 1;
+    let end = match.length;
+    for (; end > 0; end--) {
+      const c = match[end - 1];
+      const unopened = BRACKETS[c] && count[c] > (count[BRACKETS[c]] || 0);
+      if (!unopened && !'.,;:!?…*'.includes(c)) break;
+      count[c]--;
+    }
+    return match.slice(0, end);
+  }
+
+  /** The full http(s) address of what was typed, or null when it is not one we link. */
+  function linkAddress(typed, before) {
+    const www = /^www\./i.test(typed);
+    if (/[\p{L}\p{N}_]/u.test(before) || (www && /[@./:-]/.test(before))) return null;
+    try {
+      const url = new URL(www ? `https://${typed}` : typed);
+      if (!/^https?:$/.test(url.protocol) || url.username || url.password) return null; // https://bank.com@evil.com
+      if (www && !/^www\.[^.]+\.[^.]/.test(url.hostname)) return null;
+      return url.href;
+    } catch { return null; }
+  }
+
+  /** Text as safe HTML (like esc), with its web addresses as links that open in a new tab. */
+  function linkText(value) {
+    const text = String(value ?? '');
+    let html = '', done = 0;
+    for (const m of text.matchAll(LINK_RE)) {
+      const typed = trimLink(m[0]);
+      const address = linkAddress(typed, text[m.index - 1] || '');
+      if (!address) continue;
+      html += `${esc(text.slice(done, m.index))}<a class="text-link" href="${esc(address)}" target="_blank" rel="noopener noreferrer">${esc(typed)}</a>`;
+      done = m.index + typed.length;
+    }
+    return html + esc(text.slice(done));
+  }
+
   function pad(n) { return String(n).padStart(2, '0'); }
 
   /** Local calendar day as YYYY-MM-DD (never UTC-shifted). */
@@ -222,7 +268,7 @@ const Utils = (() => {
   }
 
   return {
-    uid, esc, pad, dayStr, parseDay, addDays, startOfWeek, fmtShort, fmtDate, fmtDateTime,
+    uid, esc, linkText, pad, dayStr, parseDay, addDays, startOfWeek, fmtShort, fmtDate, fmtDateTime,
     fmtDayLong, dayName, hourLabel, timeAgo, initials, safeColor, colorFor, avatar, debounce, slugify, copyText, inviteLink,
     isAvatarPhoto, photoOf, paintAvatar, paintAvatars, watchAvatars, AVATAR_COLORS, AVATAR_PHOTO_MAX
   };

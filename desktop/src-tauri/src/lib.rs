@@ -7,6 +7,7 @@
 
 #[cfg(windows)]
 mod desktop_layer;
+mod links;
 mod widget;
 
 use std::sync::Mutex;
@@ -15,6 +16,7 @@ use serde_json::Value;
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    webview::NewWindowResponse,
     AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
@@ -146,6 +148,19 @@ fn settle_layer(_: &WebviewWindow, _: widget::Mode) -> Result<(), String> {
 }
 
 /* ── Windows ── */
+
+/// The app window, as tauri.conf.json describes it ("create": false leaves making it to us).
+/// A link that asks for a new window goes to the person's browser instead.
+fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
+    let config = app.config().app.windows.iter().find(|w| w.label == MAIN).expect("tauri.conf.json has the main window");
+    WebviewWindowBuilder::from_config(app, config)?
+        .on_new_window(|url, _| {
+            links::open(&url);
+            NewWindowResponse::Deny
+        })
+        .build()?;
+    Ok(())
+}
 
 fn show_main_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(MAIN) {
@@ -282,6 +297,7 @@ pub fn run() {
             widget_set_mode
         ])
         .setup(|app| {
+            create_main_window(app)?;
             build_tray(app)?;
             let minimized = std::env::args().any(|a| a == MINIMIZED_ARG);
             if !minimized {

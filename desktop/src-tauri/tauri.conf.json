@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Vertex",
         "url": "index.html",
         "width": 1280,

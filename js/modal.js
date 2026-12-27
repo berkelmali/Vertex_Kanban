@@ -447,7 +447,7 @@ const ModalController = (() => {
           ${Utils.avatar(c.userId, OrgManager.userName(c.userId))}
           <div class="activity-body">
             <div class="activity-head"><strong>${esc(OrgManager.userName(c.userId))}</strong> ${c.kind === 'comment' ? '' : `<span class="activity-verb">${meta.icon} ${meta.verb}</span>`}<span class="muted"> · ${Utils.timeAgo(c.createdAt)}</span></div>
-            ${c.text ? `<div class="activity-text">${esc(c.text)}</div>` : ''}
+            ${c.text ? `<div class="activity-text">${Utils.linkText(c.text)}</div>` : ''}
           </div>
         </div>`;
     }).join('') : '<div class="muted activity-empty">No activity yet.</div>';
@@ -456,7 +456,7 @@ const ModalController = (() => {
     $('detailBody').innerHTML = `
       <div class="detail-project"><span class="project-dot" style="background:${Utils.safeColor(project?.color)}"></span>${esc(project?.name || 'Unknown project')} <span class="scope-badge ${esc(task.scope)}">${isOrg ? 'Company' : team ? 'Shared' : 'Personal 🔒'}</span></div>
       ${parentHtml}
-      ${task.description ? `<div class="detail-row"><div class="detail-label">Description</div><div class="detail-value desc">${esc(task.description)}</div></div>` : ''}
+      ${task.description ? `<div class="detail-row"><div class="detail-label">Description</div><div class="detail-value desc">${Utils.linkText(task.description)}</div></div>` : ''}
       <div class="detail-row"><div class="detail-label">Status</div><div class="detail-value"><span class="detail-status s-${esc(task.status)}">${TaskManager.STATUS_LABELS[task.status]}</span>${task.revisionCount ? ` <span class="card-flag flag-revision">↻ Revision ${task.revisionCount}</span>` : ''}</div></div>
       <div class="detail-row"><div class="detail-label">Priority</div><div class="detail-value"><span class="task-badge badge-${esc(task.priority)}">${TaskManager.PRIORITY_LABELS[task.priority]}</span></div></div>
       ${team ? `<div class="detail-row"><div class="detail-label">Assignees</div><div class="detail-value people">${people(task.assigneeIds)}</div></div>

@@ -907,6 +907,79 @@ await test('UI-30 My account saves everything as JSON and the chosen board as a 
   }
 });
 
+/* ═════════ U11. Links in text ═════════ */
+group('U11. Links in text');
+
+const linkAddress = n => `http://127.0.0.1:${port}/logokanban.png?link=${n}`;
+/** Clicks a link and checks that its page opens in a tab of its own, then closes that tab. */
+async function opensTab(selector, address) {
+  const targets = async () => (await send('Target.getTargets')).targetInfos.filter(t => t.type === 'page');
+  const [vertex] = await targets();
+  await scrollTo(selector);
+  // A link can run over two lines: aim at the first, not between them.
+  const at = await evaluate(`(r => ({ x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }))(document.querySelector(${JSON.stringify(selector)}).getClientRects()[0])`);
+  // Not click(): the new tab covers this page, which then draws no frames to settle with.
+  await mouse('mouseMoved', at);
+  await mouse('mousePressed', at, { button: 'left', buttons: 1, clickCount: 1 });
+  await mouse('mouseReleased', at, { button: 'left', buttons: 0, clickCount: 1 });
+  let tab;
+  for (let i = 0; i < 60 && !tab; i++) { tab = (await targets()).find(t => t.url === address); if (!tab) await sleep(50); }
+  const extra = (await targets()).filter(t => t.targetId !== vertex.targetId);
+  for (const t of extra) await send('Target.closeTarget', { targetId: t.targetId });
+  await send('Target.activateTarget', { targetId: vertex.targetId });
+  await settle();
+  ok(tab, `${selector} did not open ${address}`);
+  eq(extra.length, 1, 'tabs opened');
+  ok(!tab.canAccessOpener, 'the opened page can reach Vertex');
+}
+
+await test('UI-31 addresses in descriptions and comments are links: they open a new tab and nothing else', async () => {
+  const ids = await freshBoard();
+  await evaluate(`(() => {
+    TaskManager.update('${ids.Alpha}', { description: 'Plan: ${linkAddress(1)}, then <b>ask</b>' });
+    TaskManager.addComment('${ids.Alpha}', 'Done, see ${linkAddress(2)}.');
+    App.renderView();
+    ModalController.openDetailModal('${ids.Alpha}');
+  })()`);
+  await settle();
+  eq(await evaluate(`document.querySelector('#detailBody .desc').textContent`), `Plan: ${linkAddress(1)}, then <b>ask</b>`);
+  await opensTab('#detailBody .desc a.text-link', linkAddress(1));
+  await opensTab('#detailBody .activity-text a.text-link', linkAddress(2));
+  ok((await boardState()).detailOpen, 'a link closed the task');
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`Theme.set('${theme}')`);
+    await settle();
+    eq(await lowContrast('#detailBody'), [], `hard to read in ${theme}`);
+  }
+  await evaluate(`Theme.set('light')`);
+  // A long address wraps instead of widening the window.
+  await evaluate(`(() => { TaskManager.update('${ids.Alpha}', { description: 'https://a.test/' + 'x'.repeat(400) }); ModalController.openDetailModal('${ids.Alpha}'); })()`);
+  await settle();
+  ok(await evaluate(`(b => b.scrollWidth <= b.clientWidth)(document.getElementById('detailBody'))`), 'a long address runs out of the window');
+  await closeDetails();
+  // On a card the description stays plain text: a card is one thing to click or drag.
+  eq(await evaluate(`document.querySelectorAll('#board a').length`), 0);
+});
+
+await test('UI-32 a link in a review note opens only the link, not the task behind it', async () => {
+  // Stand-in data: only the click handling and the drawing are looked at here.
+  await evaluate(`(() => {
+    const task = TaskManager.getAll().find(t => t.scope === 'org');
+    if (!task) throw new Error('the demo has no company task');
+    window.realReview = [TaskManager.getAwaitingMyReview, TaskManager.getComments];
+    TaskManager.getAwaitingMyReview = () => [task];
+    TaskManager.getComments = () => [{ id: 'c', kind: 'submit', text: 'Ready: ${linkAddress(3)}', userId: task.createdBy, createdAt: task.createdAt }];
+    Router.go('review');
+  })()`);
+  try {
+    await until(`!!document.querySelector('#viewReview .ws-note a.text-link')`, 'the note with a link');
+    await opensTab('#viewReview .ws-note a.text-link', linkAddress(3));
+    ok(!(await boardState()).detailOpen, 'the task opened as well');
+  } finally {
+    await evaluate(`[TaskManager.getAwaitingMyReview, TaskManager.getComments] = window.realReview; ModalController.closeDetailModal(); Router.go('today')`);
+  }
+});
+
 /* ═════════ U4. App Check under the site's CSP ═════════ */
 group('U4. App Check');
 

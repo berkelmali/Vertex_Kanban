@@ -332,4 +332,16 @@ await test('DESK-16 while quiet, your own reminder reaches the desktop bridge an
   ok(system && /'reminder'/.test(system[1]), 'the bridge would not pass a reminder to Windows');
 });
 
+await test('DESK-20 links open in the person\'s own browser: only http(s), and never as a window of the app', async () => {
+  // Without a new-window handler, Tauri drops the click on a target="_blank" link without a word.
+  const lib = read('desktop/src-tauri/src/lib.rs');
+  const conf = JSON.parse(read('desktop/src-tauri/tauri.conf.json')).app.windows.find(w => w.label === 'main');
+  eq(conf.create, false, 'Tauri would make the window itself, without the handler');
+  const handler = lib.match(/\.on_new_window\(([\s\S]*?)\n\s*\}\)/);
+  ok(handler && /links::open\(/.test(handler[1]) && /NewWindowResponse::Deny/.test(handler[1]), 'the app window does not hand links to the browser');
+  ok(!/NewWindowResponse::(Allow|Create)/.test(lib), 'a link may open a window of the app');
+  const links = read('desktop/src-tauri/src/links.rs');
+  ok(/pub fn open[\s\S]*?if !is_web_address\(url\)[\s\S]*?return/.test(links), 'an address is opened without a check');
+});
+
 process.exit(summary() ? 1 : 0);

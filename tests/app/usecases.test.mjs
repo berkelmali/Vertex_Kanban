@@ -1667,4 +1667,39 @@ await test('UC-P5 the table is written as UTF-16 with its mark, which Excel read
   eq(bytes.subarray(2).toString('utf16le'), 'İş\tgün');
 });
 
+/* ═════════ Links in text ═════════ */
+group('Links in text');
+
+/** What linkText made of a text: [address, shown text] of every link. */
+const linksIn = (w, text) => [...w.Utils.linkText(text).matchAll(/<a [^>]*href="([^"]*)"[^>]*>([^<]*)<\/a>/g)].map(m => [m[1], m[2]]);
+
+await test('UC-L1 addresses in a text become links that open in a new tab; the rest of the text stays as typed', async () => {
+  const { Utils } = newWorld();
+  eq(Utils.linkText('See https://example.com/a?b=1&c=2 and <b>'),
+    'See <a class="text-link" href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">https://example.com/a?b=1&amp;c=2</a> and &lt;b&gt;');
+  const w = { Utils };
+  eq(linksIn(w, 'www.example.com/x'), [['https://www.example.com/x', 'www.example.com/x']]);
+  eq(linksIn(w, 'HTTP://Example.com\nhttps://b.test/#top'), [['http://example.com/', 'HTTP://Example.com'], ['https://b.test/#top', 'https://b.test/#top']]);
+  eq(linksIn(w, 'http://localhost:3000/x'), [['http://localhost:3000/x', 'http://localhost:3000/x']]);
+  for (const empty of ['', null, undefined]) eq(Utils.linkText(empty), '');
+});
+
+await test('UC-L2 a link ends where the address ends: sentence marks, brackets, quotes and Turkish suffixes stay outside', async () => {
+  const w = newWorld();
+  const only = text => linksIn(w, text).map(l => l[1]);
+  eq(only('Bak: https://a.test/x. Sonra https://b.test, https://c.test! https://d.test?'), ['https://a.test/x', 'https://b.test', 'https://c.test', 'https://d.test']);
+  eq(only('(https://a.test/x) [https://b.test/y], <https://c.test>'), ['https://a.test/x', 'https://b.test/y', 'https://c.test']);
+  eq(only('https://tr.wikipedia.org/wiki/Mars_(gezegen) (https://a.test/w_(x))'), ['https://tr.wikipedia.org/wiki/Mars_(gezegen)', 'https://a.test/w_(x)']);
+  eq(only("https://a.test'a bak, https://b.test’da, “https://c.test”"), ['https://a.test', 'https://b.test', 'https://c.test']);
+  eq(only('https://a.test/çalışma?q=ş'), ['https://a.test/çalışma?q=ş']);
+});
+
+await test('UC-L3 what only looks like an address stays text', async () => {
+  const w = newWorld();
+  for (const text of ['example.com', 'ada@www.example.com', 'http://', 'https://...', 'www.', 'www.x', 'www..com', 'xhttps://a.test', 'awww.a.test', 'v1.2.3', 'and/or', 'https:/a.test']) {
+    eq(linksIn(w, text), [], text);
+    eq(w.Utils.linkText(text), w.Utils.esc(text), text);
+  }
+});
+
 process.exit(summary() ? 1 : 0);

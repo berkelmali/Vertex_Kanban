@@ -10,9 +10,11 @@
 // the on-device demo company only, and it stops if it finds a cloud account signed in.
 // It moves the mouse for a moment to drag a card, and presses Win+D twice (your windows hide and
 // come back) to check the widget on the desktop: leave the mouse and keyboard alone while it runs.
+// It opens one tab in your browser (a page on this computer) to check links; you can close it.
 
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,7 +84,7 @@ async function connect(p) {
       if (r?.exceptionDetails) fail(new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text));
       else ok(r?.result?.value);
     });
-    ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+    ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true, userGesture: true } }));
   });
   return { evaluate, close: () => ws.close() };
 }
@@ -245,6 +247,30 @@ try {
   } else if (!QUIET) {
     check(false, 'a demo board has a card that can be dragged');
   }
+
+  // A link in a comment opens in your own browser: the page it asks for is served here.
+  let visits = 0;
+  const site = createServer((req, res) => {
+    if (req.url === '/vertex-link') visits++;
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', Connection: 'close' }).end('<title>Vertex link check</title><p>Vertex opened this link in your browser. You can close this tab.');
+  });
+  await new Promise(done => site.listen(0, '127.0.0.1', done));
+  const windows = async () => (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).filter(p => p.type === 'page').length;
+  const windowsBefore = await windows();
+  const linked = await main.evaluate(`(() => {
+    const task = TaskManager.getAll().find(t => PermissionGuard.canComment(t));
+    TaskManager.addComment(task.id, 'See http://127.0.0.1:${site.address().port}/vertex-link.');
+    ModalController.openDetailModal(task.id);
+    const link = [...document.querySelectorAll('#detailBody a.text-link')].pop();
+    if (link) link.click();
+    return !!link;
+  })()`);
+  const visited = await until(() => visits > 0, 'no visit', 20000).then(() => true, () => false);
+  check(linked && visited, 'a link in a comment opens in your browser', linked ? 'the browser did not ask for the page' : 'the comment has no link');
+  check(visits <= 1 && (await windows()) === windowsBefore, 'once, and not in a window of the app');
+  await main.evaluate('ModalController.closeDetailModal()');
+  site.closeAllConnections();
+  site.close();
 
   // A time block today, so the widget has something to tick (the demo company starts without one).
   await main.evaluate(`(() => {
