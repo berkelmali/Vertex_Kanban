@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════
-   ACCOUNT VIEW — Profile, Vertex ID, Invitations, Workspaces, Password
+   ACCOUNT VIEW — Profile, Vertex ID, Invitations, Workspaces, Backup, Password
    Vertex KANBAN System
    ═══════════════════════════════════════════ */
 
@@ -12,6 +12,7 @@ const AccountView = (() => {
   // It survives live re-renders, so a change from someone else does not throw the preview away.
   let pendingPhoto = undefined;
   let pendingFor = null;
+  let backupBoard = ''; // the board picked under Backup, kept across live re-renders
 
   function render() {
     const el = $('viewAccount');
@@ -61,6 +62,13 @@ const AccountView = (() => {
           <button class="btn btn-ghost btn-sm" data-acc="open-board" data-id="${esc(p.id)}">Open</button>
           ${role !== 'owner' ? `<button class="btn btn-danger btn-sm" data-acc="leave-board" data-id="${esc(p.id)}">Leave</button>` : ''}
         </div>`;
+    }).join('');
+
+    const boards = Backup.boards();
+    if (!boards.some(p => p.id === backupBoard)) backupBoard = boards[0]?.id || '';
+    const boardOptions = boards.map(p => {
+      const company = Backup.companyOf(p);
+      return `<option value="${esc(p.id)}"${p.id === backupBoard ? ' selected' : ''}>${esc(p.name)}${company ? ` · ${esc(company)}` : ''}</option>`;
     }).join('');
 
     el.innerHTML = `
@@ -150,6 +158,19 @@ const AccountView = (() => {
             </section>
 
             <section class="table-card account-card">
+              <div class="card-head"><h3>Backup</h3><span class="muted small">Saved to your downloads</span></div>
+              <p class="muted small pad">Saves every board you are on, with the tasks and comments you can see, and your day plans. Passwords and photos are not included. The file is a copy to keep: Vertex cannot load it back yet.</p>
+              <div class="form-actions"><button class="btn btn-primary btn-sm" data-acc="backup-all">Save everything (JSON)</button></div>
+              <div class="account-form">
+                <div class="form-group"><label for="accBackupBoard">One board, for Excel</label>
+                  <div class="backup-board">
+                    <select class="form-input" id="accBackupBoard" data-focus-key="acc-backup" ${boards.length ? '' : 'disabled'}>${boardOptions || '<option value="">No boards yet</option>'}</select>
+                    <button class="btn btn-ghost btn-sm" data-acc="backup-board" ${boards.length ? '' : 'disabled'}>Save table (CSV)</button>
+                  </div></div>
+              </div>
+            </section>
+
+            <section class="table-card account-card">
               <div class="card-head"><h3>Password</h3></div>
               <form id="passwordForm" class="account-form" autocomplete="off">
                 <div class="form-group"><label for="accPwCurrent">Current password</label><input class="form-input" id="accPwCurrent" data-focus-key="acc-pw1" type="password" autocomplete="current-password"></div>
@@ -227,6 +248,11 @@ const AccountView = (() => {
       if (r.ok) { App.goToInviteTarget(r); return; }
     }
     if (action === 'theme') { Theme.set(el.dataset.id); App.renderView(); return; }
+    if (action === 'backup-all' || action === 'backup-board') {
+      r = action === 'backup-all' ? Backup.saveEverything() : Backup.saveBoard(backupBoard);
+      NotificationManager.showToast('info', r.msg);
+      return;
+    }
     if (action === 'focus-hour') r = QuietHours.startFocus(60);
     if (action === 'focus-end') r = QuietHours.endFocus();
     if (action === 'focus-hour' || action === 'focus-end') { if (r.ok) App.renderView(); }
@@ -268,6 +294,7 @@ const AccountView = (() => {
     });
     el.addEventListener('change', e => {
       if (e.target.id === 'accPhotoFile') pickPhoto(e.target);
+      if (e.target.id === 'accBackupBoard') backupBoard = e.target.value;
     });
     el.addEventListener('keydown', e => {
       if (e.target.id === 'accCode' && e.key === 'Enter') { e.preventDefault(); act('join-code'); }

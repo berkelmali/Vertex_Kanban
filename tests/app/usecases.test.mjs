@@ -1586,4 +1586,85 @@ await test('UC-N12 a new personal account starts with a board about Vertex itsel
   ok(tasks.every(t => w.PermissionGuard.canEditTask(t) && t.description), 'a card cannot be edited or explains nothing');
 });
 
+/* ═════════ P. Backup ═════════ */
+group('P. Backup');
+
+/** Reads tab-separated text with quoted cells, as Excel does. */
+function readCells(text) {
+  const rows = [[]];
+  for (const [, quoted, plain, end] of text.matchAll(/(?:"((?:[^"]|"")*)"|([^\t\r\n]*))(\t|\r\n|$)/g)) {
+    rows.at(-1).push(quoted === undefined ? plain : quoted.replaceAll('""', '"'));
+    if (end === '\r\n') rows.push([]);
+    if (end === '') break;
+  }
+  return rows;
+}
+
+await test('UC-P1 the backup holds every board you are on with its tasks and comments, and your day plans', async () => {
+  const { w, orgId, project } = await company();
+  const mine = w.ProjectManager.create({ name: 'Mine', description: 'Only me', scope: 'personal' }).project;
+  const a = w.TaskManager.create({ projectId: mine.id, title: 'Çiçekleri sula', description: 'Balkon', priority: 'high', dueDate: '2027-01-05' }).task;
+  w.TaskManager.addComment(a.id, 'Yarın bak');
+  w.TaskManager.create({ projectId: project.id, title: 'Home page', assigneeIds: [id(w, 'can.employee')] });
+  w.PersonalPlanner.addTaskToDay(a.id, '2027-01-05', 9, { silent: true });
+  w.AuthManager.setActiveOrg(null); // boards of a company that is not open now belong in it too
+  const r = w.Backup.everything();
+  ok(r.ok, r.msg);
+  const data = JSON.parse(JSON.stringify(r.data));
+  eq([data.format, data.version, data.exportedBy.handle], ['vertex-backup', 1, 'olga.owner']);
+  ok(!Number.isNaN(Date.parse(data.exportedAt)), 'no export time');
+  eq(data.boards.map(b => [b.name, b.scope, b.company, b.tasks.length]), [['Mine', 'personal', null, 1], ['Website', 'org', 'Acme', 1]]);
+  const t = data.boards[0].tasks[0];
+  eq([t.id, t.title, t.description, t.status, t.priority, t.dueDate], [a.id, 'Çiçekleri sula', 'Balkon', 'todo', 'high', '2027-01-05']);
+  eq(t.comments.map(c => c.text), ['Yarın bak']);
+  eq(data.plans.map(p => [p.date, p.blocks.map(b => [b.hour, b.taskId])]), [['2027-01-05', [[9, a.id]]]]);
+  eq(data.people[id(w, 'can.employee')], { name: 'Can Employee', handle: 'can.employee' }, 'an assignee has no name in the file');
+  eq(r.counts, { boards: 2, tasks: 2, plans: 1 });
+  ok(orgId && r.filename.match(/^vertex-backup-\d{4}-\d{2}-\d{2}\.json$/), r.filename);
+});
+
+await test('UC-P2 a task you deleted and can still undo is left out', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const board = w.ProjectManager.create({ name: 'Mine', scope: 'personal' }).project;
+  w.TaskManager.create({ projectId: board.id, title: 'Keep' });
+  const gone = w.TaskManager.create({ projectId: board.id, title: 'Gone' }).task;
+  w.TaskManager.deleteTask(gone.id);
+  eq(w.Backup.everything().data.boards[0].tasks.map(t => t.title), ['Keep']);
+});
+
+await test('UC-P3 while a board is still loading nothing is saved, instead of a backup with holes', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const ready = w.ProjectManager.create({ name: 'Ready', scope: 'personal' }).project;
+  const late = w.ProjectManager.create({ name: 'Late', scope: 'personal' }).project;
+  w.DataStore.boardLoaded = boardId => boardId !== late.id;
+  const all = w.Backup.everything();
+  ok(!all.ok && all.msg.includes('"Late"'), all.msg);
+  ok(!w.Backup.board(late.id).ok && w.Backup.board(ready.id).ok, 'only the board that is loading should be refused');
+});
+
+await test('UC-P4 one board as a table: columns in order, people by name, line breaks, quotes and Turkish letters intact', async () => {
+  const { w, board } = await sharedBoard();
+  const people = [id(w, 'emre.editor'), id(w, 'bora.owner')];
+  const t = w.TaskManager.create({ projectId: board.id, title: 'Şu "iş"', description: 'bir\tiki\nüç; dört, beş', priority: 'critical', status: 'done', assigneeIds: people, dueDate: '2027-02-01' }).task;
+  w.TaskManager.create({ projectId: board.id, title: 'Piece', assigneeIds: people, parentTaskId: w.TaskManager.getByProject(board.id).find(x => x.title === 'Seed').id });
+  const r = w.Backup.board(board.id);
+  ok(r.ok, r.msg);
+  const [head, ...rows] = readCells(r.text);
+  eq(head, ['Title', 'Description', 'Status', 'Priority', 'Assignees', 'Due date', 'Created', 'Completed', 'Part of']);
+  eq(rows.map(x => [x[0], x[2], x[8]]), [['Seed', 'To Do', ''], ['Piece', 'To Do', 'Seed'], ['Şu "iş"', 'Done', '']], 'cards should follow the columns of the board');
+  const today = w.Utils.dayStr();
+  eq(rows[2], [t.title, t.description, 'Done', 'Critical', 'Emre Editor, Bora Owner', '2027-02-01', today, today, '']);
+  eq(r.counts, { tasks: 3 });
+  ok(/^vertex-side-project-\d{4}-\d{2}-\d{2}\.csv$/.test(r.filename), r.filename);
+});
+
+await test('UC-P5 the table is written as UTF-16 with its mark, which Excel reads the same in every region', async () => {
+  const w = newWorld();
+  const bytes = Buffer.from(w.Backup.utf16('İş\tgün'));
+  eq([...bytes.subarray(0, 2)], [0xff, 0xfe]);
+  eq(bytes.subarray(2).toString('utf16le'), 'İş\tgün');
+});
+
 process.exit(summary() ? 1 : 0);

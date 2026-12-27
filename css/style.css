@@ -1028,6 +1028,8 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
 .chart-card details td,.chart-card details th{padding:5px 8px;color:var(--text-secondary)}
 .quiet-range{display:flex;align-items:center;gap:10px}
 .quiet-range .form-input{width:auto;flex:1;min-width:0}
+.backup-board{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.backup-board .form-input{width:auto;flex:1 1 160px;min-width:0}
 
 /* ═══════════════ SIGN-IN SCENE (CSS 3D, js/scene.js) ═══════════════ */
 .auth-hero{display:none}

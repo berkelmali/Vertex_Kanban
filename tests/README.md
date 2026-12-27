@@ -101,6 +101,9 @@ node tests/app/usecases.test.mjs
 | UC-N10 | The theme follows the device until you choose; unknown themes are refused |
 | UC-N11 | Quick add's fallback date is used only when the text names none |
 | UC-N12 | A new personal account starts with a short board about Vertex itself, with nothing overdue |
+| UC-P1…2 | The backup holds every board you are on, with tasks, comments and day plans; a task you can still undo deleting is left out |
+| UC-P3 | While a board is still loading nothing is saved, instead of a backup with holes |
+| UC-P4…5 | One board as a table: column order, names, line breaks, quotes and Turkish letters; written as UTF-16 for Excel |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -133,6 +136,8 @@ node tests/app/security.test.mjs
 | SEC-26 | The comment limit matches `firestore.rules`; a cloud comment counts as saved only when the server says so, and a refused one disappears |
 | SEC-27 | A delete the server never heard of is remembered until the board's tasks have really arrived (an empty offline cache does not count) and until the server confirms it |
 | SEC-28…29 | It is dropped when the task was edited on another device, or is already gone; a refused delete shows the task again |
+| SEC-30 | A backup never holds someone else's tasks, boards or plans, nor emails, passwords or invite codes |
+| SEC-31 | Text from other people cannot become a formula in Excel |
 
 To try the app with the production headers (CSP and friends) before deploying:
 
@@ -218,6 +223,7 @@ keyboard are not used, and nothing appears on screen.
 | UI-20…21 | 3D plays only for a card that changed column, never on other redraws; with reduced motion nothing moves |
 | UI-23 | The sign-in scene's boxes stay 3D (no opacity or filter animation on a box, which would flatten it) |
 | UI-22 | The widget page with a stand-in for Tauri: arrow keys, tabs, quick add (sent once, text kept on failure), Now mark, progress ring, focus kept across feeds, contrast in both themes |
+| UI-30 | My account saves everything as JSON and the chosen board as a table (real downloads) |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in
