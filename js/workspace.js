@@ -35,7 +35,7 @@ const WorkspaceViews = (() => {
       const filter = e.target.closest('[data-assigned-filter]');
       if (filter) { assignedFilter = filter.dataset.assignedFilter; renderAssigned(); return; }
       const row = e.target.closest('[data-open-task]');
-      if (row && !e.target.closest('select, button, input')) ModalController.openDetailModal(row.dataset.openTask);
+      if (row && !e.target.closest('select, button, input, a')) ModalController.openDetailModal(row.dataset.openTask);
     });
     el.addEventListener('change', e => {
       const sel = e.target;
@@ -121,7 +121,7 @@ const WorkspaceViews = (() => {
             <div class="ws-row-title">${esc(t.title)} ${t.requiresApproval && t.status !== 'done' ? '<span class="card-flag flag-approval">🔒 Approval</span>' : ''}${pTitle ? `<span class="card-flag flag-from">↳ ${esc(pTitle)}</span>` : ''}${stats && stats.total ? `<span class="card-flag">↳ ${stats.done}/${stats.total}</span>` : ''}${PersonalPlanner.isPlanned(t.id) ? '<span class="card-flag flag-today">☀ Planned</span>' : ''}</div>
             <div class="ws-row-meta">${taskRowMeta(t)}<span class="muted">from ${esc(OrgManager.userName(t.assignedBy))}</span>
               <span class="detail-status s-${esc(t.status)}">${TaskManager.STATUS_LABELS[t.status]}</span></div>
-            ${lastRevision ? `<div class="ws-note revision">🔁 ${esc(OrgManager.userName(lastRevision.userId))}: ${esc(lastRevision.text)}</div>` : ''}
+            ${lastRevision ? `<div class="ws-note revision">🔁 ${esc(OrgManager.userName(lastRevision.userId))}: ${Utils.linkText(lastRevision.text)}</div>` : ''}
           </div>
           <div class="ws-row-actions">${actions.join('')}</div>
         </div>`;
@@ -168,7 +168,7 @@ const WorkspaceViews = (() => {
           <div class="review-card-title">${esc(t.title)}</div>
           ${chainBadge ? `<div>${chainBadge}</div>` : ''}
           <div class="ws-row-meta">${taskRowMeta(t)}</div>
-          ${submit && submit.text ? `<div class="ws-note">“${esc(submit.text)}”</div>` : ''}
+          ${submit && submit.text ? `<div class="ws-note">“${Utils.linkText(submit.text)}”</div>` : ''}
           <div class="review-card-actions">
             <button class="btn btn-ghost btn-sm" data-ws-action="open" data-task-id="${esc(t.id)}">Open</button>
             <button class="btn btn-ghost btn-sm" data-ws-action="revise" data-task-id="${esc(t.id)}">🔁 Request revision</button>
