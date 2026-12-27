@@ -187,7 +187,7 @@ const BoardRenderer = (() => {
     const statuses = TaskManager.statusesFor(project);
     const draggable = statuses.some(s => s !== task.status && (PermissionGuard.canMoveTask(task, s) || PermissionGuard.movesIntoReviewInstead(task, s)));
     const assignees = (task.assigneeIds || []).map(id => ({ id, name: OrgManager.userName(id) }));
-    const commentCount = DataStore.find('comments', c => c.taskId === task.id && c.kind === 'comment').length;
+    const commentCount = DataStore.find('comments', c => c.taskId === task.id && (c.kind === 'comment' || c.kind === 'handover')).length;
     const planned = PersonalPlanner.isPlanned(task.id);
     const mine = PermissionGuard.isAssignee(task);
     const stats = task.parentTaskId ? null : TaskManager.getChainStats(task.id);

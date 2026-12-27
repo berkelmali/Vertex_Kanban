@@ -249,6 +249,42 @@ const PersonalPlanner = (() => {
     return { ok: true, moved: { blocks: movedBlocks.length, top: movedTop.length }, kept, msg, undo };
   }
 
+  /** The open company tasks in a day's time blocks (ticked or not) and Top 3, each once: a handover note can go on them. */
+  function handoverTasks(date = Utils.dayStr()) {
+    const plan = getPlan(date);
+    const ids = [...plan.blocks].sort((a, b) => a.hour - b.hour).concat(plan.top).map(x => x && x.taskId).filter(Boolean);
+    return [...new Set(ids)].map(TaskManager.getById).filter(TaskManager.canHandOver);
+  }
+
+  /** Leaves the notes [{ taskId, text }] on their tasks. Resolves with { sent, failed }; a failed one waits in its task's comment box. */
+  async function leaveNotes(notes) {
+    const done = await Promise.all(notes.map(async n => {
+      const r = TaskManager.addHandover(n.taskId, n.text);
+      return r.ok && await r.saved;
+    }));
+    const failed = notes.filter((n, i) => !done[i]);
+    const sent = notes.length - failed.length;
+    const tasks = n => `${n} task${n === 1 ? '' : 's'}`;
+    if (sent) NotificationManager.showToast('info', `Handover note left on ${tasks(sent)}`);
+    if (failed.length) {
+      failed.forEach(n => ModalController.keepDraft(n.taskId, n.text));
+      NotificationManager.showToast('info', `The note on ${tasks(failed.length)} was not saved. The text is in the task's comment box.`);
+    }
+    return { sent, failed };
+  }
+
+  /** The button: asks for handover notes when the day had company tasks, then moves the unfinished work. */
+  async function closeDay(date) {
+    const u = me();
+    const tasks = handoverTasks(date);
+    const notes = tasks.length ? await ModalController.askHandover(tasks) : [];
+    if (!notes || me() !== u) return;
+    const r = rollOver(date);
+    if (!r.ok) NotificationManager.showToast('info', r.msg);
+    leaveNotes(notes);
+    rerenderToday();
+  }
+
   /** Personal tasks you own; shared-board and active-company tasks assigned to you. */
   function isMine(t, u, orgId) {
     if (t.scope === 'personal') return PermissionGuard.ownsPersonalTask(t, u);
@@ -485,7 +521,7 @@ const PersonalPlanner = (() => {
       if (action === 'quick-plan') { addTaskToDay(btn.dataset.taskId, currentDate); rerenderToday(); return; }
       if (action === 'unplan') { removeTaskFromPlan(btn.dataset.taskId, { date: currentDate, includeTop3: false }); rerenderToday(); return; }
       if (action === 'remove-block') { removeBlock(btn.dataset.id); return; }
-      if (action === 'close-day') { const r = rollOver(currentDate); if (!r.ok) NotificationManager.showToast('info', r.msg); rerenderToday(); return; }
+      if (action === 'close-day') { closeDay(currentDate); return; }
       if (action === 'remove-todo') { e.preventDefault(); mutate(p => { p.todos = p.todos.filter(t => t.id !== btn.dataset.id); }); return; }
       if (action === 'clear-focus') { mutate(p => { p.top[Number(btn.dataset.index)] = null; }); return; }
       if (action === 'add-block') { openInlineAdd(btn); }
@@ -688,5 +724,5 @@ const PersonalPlanner = (() => {
     });
   }
 
-  return { getPlan, addTaskToDay, removeTaskFromPlan, rollOver, setBlockDone, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
+  return { getPlan, addTaskToDay, removeTaskFromPlan, rollOver, handoverTasks, leaveNotes, setBlockDone, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
 })();
