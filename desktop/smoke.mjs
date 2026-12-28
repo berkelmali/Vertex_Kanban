@@ -130,6 +130,12 @@ public static class VertexWin {
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern void SwitchToThisWindow(IntPtr h, bool alt);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr m);
+  [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr m, uint item, uint f);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetMenuString(IntPtr m, uint item, StringBuilder s, int n, uint f);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint f, IntPtr e);
   public struct POINT { public int X, Y; }
   public struct RECT { public int L, T, R, B; }
@@ -154,16 +160,65 @@ public static class VertexWin {
       + ",\\"owner\\":\\"" + owner + "\\",\\"shown\\":" + (shown ? "true" : "false") + "}";
   }
 
-  // Walks the menu that is open for the widget with this in its title, with these keys (sent to that window only). The number of menus seen.
-  public static string Menu(uint pid, string name, int[] keys) {
-    IntPtr owner = IntPtr.Zero; int menus = 0;
-    EnumProc look = (h, l) => { if (!IsWindowVisible(h)) return true; uint p; GetWindowThreadProcessId(h, out p); if (p != pid) return true;
-      var c = new StringBuilder(64); GetClassName(h, c, 64); if (c.ToString() == "#32768") menus++;
-      var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.ToString().StartsWith("Vertex ") && s.ToString().Contains(name)) owner = h; return true; };
-    for (int i = 0; i < 40 && menus == 0; i++) { Thread.Sleep(100); EnumWindows(look, IntPtr.Zero); }
-    if (menus == 0 || owner == IntPtr.Zero) return "0";
-    foreach (var k in keys) { PostMessage(owner, 0x0100, new IntPtr(k), IntPtr.Zero); PostMessage(owner, 0x0101, new IntPtr(k), IntPtr.Zero); Thread.Sleep(150); }
-    return menus.ToString();
+  // The menus open in the app, the innermost first.
+  static System.Collections.Generic.List<IntPtr> Menus(uint pid) {
+    var found = new System.Collections.Generic.List<IntPtr>();
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p != pid || !IsWindowVisible(h)) return true;
+      var c = new StringBuilder(64); GetClassName(h, c, 64); if (c.ToString() == "#32768") found.Add(h); return true; }, IntPtr.Zero);
+    return found;
+  }
+
+  // The item that is highlighted in a menu; empty when none is.
+  static string Highlighted(IntPtr menu) {
+    var m = SendMessage(menu, 0x01E1, IntPtr.Zero, IntPtr.Zero);
+    for (uint i = 0; i < GetMenuItemCount(m); i++) {
+      var state = GetMenuState(m, i, 0x400);
+      if (state == 0xFFFFFFFF || (state & 0x80) == 0) continue;
+      var s = new StringBuilder(256); GetMenuString(m, i, s, 256, 0x400); return s.ToString();
+    }
+    return "";
+  }
+
+  static IntPtr Widget(uint pid, string name) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p != pid || !IsWindowVisible(h)) return true;
+      var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.ToString().StartsWith("Vertex ") && s.ToString().Contains(name)) found = h; return true; }, IntPtr.Zero);
+    return found;
+  }
+
+  // As a right-click leaves things: no other menu open, and the widget in front. Windows closes the menu of an app that is
+  // not in front, or leaves it open for good, and then the next choice would land in that one.
+  public static void Front(uint pid, string name) {
+    var widget = Widget(pid, name); if (widget == IntPtr.Zero) return;
+    for (int i = 0; i < 40 && Menus(pid).Count > 0; i++) { PostMessage(widget, 0x0100, new IntPtr(0x1B), IntPtr.Zero); PostMessage(widget, 0x0101, new IntPtr(0x1B), IntPtr.Zero); Thread.Sleep(100); }
+    SwitchToThisWindow(widget, true);
+    for (int i = 0; i < 20 && GetForegroundWindow() != widget; i++) Thread.Sleep(50);
+  }
+
+  // Chooses "Colour>Purple" in the menu that opens for the widget with name in its title, with keys sent to that window only.
+  // It reads which item is highlighted: a mouse that happens to be over the menu moves that too. "ok", or what went wrong.
+  public static string Menu(uint pid, string name, string path) {
+    var owner = Widget(pid, name);
+    if (owner == IntPtr.Zero) return "no widget named " + name;
+    Action<int> press = k => { PostMessage(owner, 0x0100, new IntPtr(k), IntPtr.Zero); PostMessage(owner, 0x0101, new IntPtr(k), IntPtr.Zero); };
+    for (int i = 0; i < 150 && Menus(pid).Count == 0; i++) Thread.Sleep(100);
+    if (Menus(pid).Count == 0) return "no menu opened";
+    var labels = path.Split('>');
+    for (int depth = 0; depth < labels.Length; depth++) {
+      for (int i = 0; i < 100 && Menus(pid).Count == depth; i++) Thread.Sleep(50);
+      bool there = false;
+      for (int i = 0; i < 40 && !there; i++) {
+        var open = Menus(pid);
+        if (open.Count == 0) return "the menu closed before " + labels[depth];
+        var now = Highlighted(open[0]);
+        if (open.Count > depth && now == labels[depth]) { there = true; break; }
+        press(0x28);
+        for (int j = 0; j < 40; j++) { Thread.Sleep(25); open = Menus(pid); if (open.Count == 0 || Highlighted(open[0]) != now) break; }
+      }
+      if (!there) return "no " + labels[depth] + " in the menu";
+      press(depth == labels.Length - 1 ? 0x0D : 0x27);
+    }
+    return "ok";
   }
 
   // Quit Vertex, the last item of the tray menu: a right-click as Windows reports it to the tray icon's window, then Up and Enter.
@@ -221,14 +276,22 @@ const DLL = join(TOOLS, 'win.dll');
 execFileSync('powershell', ['-NoProfile', '-Command', `& {${WIN32} -OutputAssembly '${DLL}'}`]);
 const win32Args = call => ['-NoProfile', '-Command', `Add-Type -Path '${DLL}'; ${call}`];
 const win32 = call => execFileSync('powershell', win32Args(call)).toString().trim();
-/** Starts watching for the menu, opens it once the watcher is ready, and gives the number of menus seen. */
-const walkMenu = (pid, name, keys, open) => new Promise((done, fail) => {
-  const watcher = spawn('powershell', win32Args(`[Console]::Out.WriteLine('ready'); [VertexWin]::Menu(${pid}, '${name}', @(${keys.join()}))`), { stdio: ['ignore', 'pipe', 'inherit'] });
+/** Starts watching for a widget's menu, opens it once the watcher is ready, and chooses an item by name: "ok", or what went wrong. */
+const chooseOnce = (pid, name, path, open) => new Promise((done, fail) => {
+  const watcher = spawn('powershell', win32Args(`[VertexWin]::Front(${pid}, '${name}'); [Console]::Out.WriteLine('ready'); [VertexWin]::Menu(${pid}, '${name}', '${path}')`), { stdio: ['ignore', 'pipe', 'inherit'] });
   let out = '';
   watcher.stdout.on('data', d => { if (!out) open(); out += d; });
-  watcher.on('exit', () => done(Number(out.trim().split(/\s+/)[1] || 0)));
+  watcher.on('exit', () => done(out.trim().split(/\r?\n/)[1] || 'no answer'));
   watcher.on('error', fail);
 });
+/** Another window that comes forward closes the menu, as it would for you: then it is opened again, and the output says so. */
+async function choose(...args) {
+  for (let tries = 1; ; tries++) {
+    const said = await chooseOnce(...args);
+    if (tries === 3 || !/^(no menu opened|the menu closed)/.test(said)) return said;
+    console.log(`      menu of "${args[1]}": ${said}, trying again`);
+  }
+}
 const DAY = 'Today', NEXT = 'Up next'; // in the titles of the two widgets used here
 const layer = (pid, name = DAY) => JSON.parse(win32(`[VertexWin]::Layer(${pid}, '${name}')`));
 const drag = (pid, a, b, scale) => win32(`[VertexWin]::Drag(${pid}, ${a.x}, ${a.y}, ${b.x}, ${b.y}, ${scale})`);
@@ -432,17 +495,16 @@ try {
     check(fits, `size "${size}" gives ${w}×${h} and its own layout`, JSON.stringify(await now()));
   }
 
-  // The native menu: Colour (4th) → Purple (3rd), chosen with keys sent to the widget's own window.
+  // The native menu, used with keys sent to the widget's own window.
   await configure({ colour: 'teal' });
-  const [DOWN, RIGHT, ENTER] = [0x28, 0x27, 0x0D];
   const openMenu = w => () => w.evaluate(`void window.__TAURI__.core.invoke('widget_menu', { x: 20, y: 20 })`);
-  const menus = await walkMenu(app.pid, DAY, [DOWN, DOWN, DOWN, DOWN, RIGHT, DOWN, DOWN, ENTER], openMenu(widget));
-  check(menus > 0, 'the widget has a native menu');
+  const chosen = await choose(app.pid, DAY, 'Colour>Purple', openMenu(widget));
+  check(chosen === 'ok', 'the widget has a native menu', chosen);
   check(await until(async () => (await settings()).colour === 'purple' && await widget.evaluate('document.documentElement.dataset.colour === "purple"'), 'colour', 4000).catch(() => false), 'a choice in it changes the widget', JSON.stringify(await settings()));
   const refusedSetting = await widget.evaluate(`window.__TAURI__.core.invoke('widget_configure', { change: { size: 'small' } }).then(() => false, () => true)`);
   check(refusedSetting, 'Rust refuses a setting it does not offer');
 
-  // A second widget from the same menu: Add widget (7th) → Up next (1st). Not on another build, whose widgets are yours.
+  // A second widget from the same menu. Not on another build, whose widgets are yours.
   const lookOf = w => w.evaluate('[document.documentElement.dataset.view, document.documentElement.dataset.colour, innerWidth, innerHeight].join()');
   /** To the pixel: a screen at 125% cannot show every size exactly. */
   const looks = async (w, view, colour, width, height) => {
@@ -452,7 +514,8 @@ try {
   const placeOf = w => w.evaluate('({ x: screenX, y: screenY, w: outerWidth, h: outerHeight })');
   const apart = (a, b) => a.x + a.w <= b.x + 1 || b.x + b.w <= a.x + 1 || a.y + a.h <= b.y + 1 || b.y + b.h <= a.y + 1;
   const addSecond = async () => {
-    await walkMenu(app.pid, DAY, [...Array(7).fill(DOWN), RIGHT, ENTER], openMenu(widget));
+    const said = await choose(app.pid, DAY, 'Add widget>Up next', openMenu(widget));
+    if (said !== 'ok') { console.log(`      menu: ${said}`); return null; }
     return openWidget('next').catch(() => null);
   };
   const setSecond = change => second.evaluate(`window.__TAURI__.core.invoke('widget_configure', { change: ${JSON.stringify(change)} })`);
@@ -545,11 +608,10 @@ try {
     check(await until(same, 'same', 5000).catch(() => false), 'where it was, with its own size and colour', `${await lookOf(second)} ${JSON.stringify([left, await placeOf(second)])}`);
     check(await settled('desktop', NEXT), 'and in its position', JSON.stringify(layer(app.pid, NEXT)));
 
-    // Remove this widget (7th in the menu of an Up next widget). One added later starts afresh, though it gets the same window name.
-    const remove = () => walkMenu(app.pid, NEXT, [...Array(7).fill(DOWN), ENTER], openMenu(second));
+    // One added after a removal starts afresh, though it gets the same window name.
     const only = async () => (await widgetPages()).length === 1 && layer(app.pid, NEXT).widget < 0;
-    await remove();
-    check(await until(only, 'removed', 6000).catch(() => false), '"Remove this widget" closes it and leaves the other', JSON.stringify(layer(app.pid, NEXT)));
+    const removed = await choose(app.pid, NEXT, 'Remove this widget', openMenu(second));
+    check(await until(only, 'removed', 6000).catch(() => false), '"Remove this widget" closes it and leaves the other', `menu: ${removed}, ${JSON.stringify(layer(app.pid, NEXT))}`);
     const kept = await widget.evaluate(`window.__TAURI__.core.invoke('widget_settings').then(s => s.kind + s.colour)`);
     check(kept === 'dayamber' && layer(app.pid).widget >= 0, 'the first one is as it was', kept);
     second = await addSecond();
