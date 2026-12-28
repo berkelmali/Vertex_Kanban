@@ -1172,6 +1172,126 @@ await test('UI-37 editing keeps the repetition, deleting says it ends, a missed 
   await key('Escape');
 });
 
+group('U15. Workload numbers');
+
+/* ── Workload: from a number to its tasks ── */
+const loadBtn = (show, member = '') => `#viewDashboard [data-load="${show}"][data-load-member="${member}"]`;
+/** The page as on arrival. The address is set first, so that it is drawn at once. */
+const ARRIVE = `Router.replace('dashboard'); Router.go('dashboard');`;
+const listed = () => evaluate(`[...document.querySelectorAll('#viewDashboard .ws-list .ws-row')].map(r => r.dataset.openTask)`);
+const detailsOpen = `document.getElementById('taskDetailModal').classList.contains('active')`;
+
+/** The workload page of the demo company, with a board of its own holding the given tasks. */
+async function freshLoad(tasks) {
+  await closeDetails();
+  const ids = await evaluate(`(() => {
+    const me = AuthManager.getCurrentUser().userId;
+    for (const p of DataStore.find('projects', p => p.name === 'Load check')) { TaskManager.deleteByProject(p.id); DataStore.remove('projects', p.id); }
+    const p = ProjectManager.create({ name: 'Load check', scope: 'org', orgId: AuthManager.getActiveOrgId() }).project;
+    const today = Utils.dayStr();
+    return ${JSON.stringify(tasks)}.map(t => TaskManager.create({ projectId: p.id, status: t.status || 'todo', title: t.title, priority: 'medium', assigneeIds: [me],
+      dueDate: t.days === undefined ? '' : Utils.addDays(today, t.days) }).task.id);
+  })()`);
+  await evaluate(`Router.go('dashboard')`);
+  await until(`document.body.dataset.view === 'dashboard' && !!document.querySelector('#viewDashboard .kpi')`, 'the workload page');
+  await noToasts();
+  return ids;
+}
+
+await test('UI-38 every number on the workload page opens as many tasks as it says', async () => {
+  await freshLoad([{ title: 'Late one', days: -2 }, { title: 'Late two', days: -1 }, { title: 'Due soon', days: 6 },
+    ...Array.from({ length: 42 }, (_, i) => ({ title: `Bulk ${i}` }))]);
+  const wrong = await evaluate(`(async () => {
+    const wrong = [];
+    const all = () => [...document.querySelectorAll('#viewDashboard [data-load]:not([data-load-clear])')];
+    const names = all().map(b => [b.dataset.focusKey, Number(b.dataset.count)]);
+    for (const [key, count] of names) {
+      ${ARRIVE}
+      const b = all().find(x => x.dataset.focusKey === key);
+      if (!b.textContent.includes(String(count))) wrong.push(key + ': shows ' + b.textContent.trim() + ', not ' + count);
+      const before = document.querySelectorAll('#viewDashboard .ws-list .ws-row').length;
+      b.click();
+      const open = document.getElementById('taskDetailModal').classList.contains('active');
+      const rows = document.querySelectorAll('#viewDashboard .ws-list .ws-row').length;
+      if (count === 1 ? !open || rows !== before : open || rows !== count) wrong.push(key + ': ' + count + ' tasks, but ' + rows + ' rows, details ' + (open ? 'open' : 'closed'));
+      if (open) ModalController.closeDetailModal();
+    }
+    return { wrong, seen: names.length, single: names.filter(n => n[1] === 1).length, zero: names.filter(n => !n[1]).length };
+  })()`);
+  eq(wrong.wrong, []);
+  ok(wrong.seen > 12 && wrong.single > 0, `too few numbers were tried: ${JSON.stringify(wrong)}`);
+  eq(wrong.zero, 0, 'a 0 can be clicked');
+
+  await evaluate(`${ARRIVE}`);
+  eq((await listed()).length, 40, 'the plain list');
+  ok(/first 40 of/.test(await evaluate(`document.querySelector('#viewDashboard').textContent`)), 'the page hides tasks without saying so');
+});
+
+await test('UI-39 a click on the late bar lists the late tasks, with a way back; one late task opens at once', async () => {
+  const [one, two, soon] = await freshLoad([{ title: 'Late one', days: -2 }, { title: 'Late two', days: -1 }, { title: 'Due soon', days: 6 }]);
+  const late = `#viewDashboard .bar-col.late`;
+  await evaluate(`document.querySelector('${late}').scrollIntoView({ block: 'center' })`);
+  ok(/Late|Overdue/.test(await evaluate(`document.querySelector('${late}').getAttribute('aria-label') || ''`)), 'the bar has no name');
+  await click(await centre(late));
+  let rows = await listed();
+  ok(rows.includes(one) && rows.includes(two) && !rows.includes(soon), 'the list is not the late tasks');
+  eq(await evaluate(`document.activeElement.id`), 'loadList', 'the focus did not go to the list');
+  ok(await evaluate(`(() => { const r = document.getElementById('loadList').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`), 'the list is out of sight');
+  ok(/Overdue/.test(await evaluate(`document.getElementById('loadList').textContent`)));
+  eq(await evaluate(`document.querySelector('${late}').getAttribute('aria-pressed')`), 'true');
+
+  // The choice survives a live update and a change of person, and × takes it away.
+  await evaluate(`TaskManager.update('${soon}', { title: 'Due soon, renamed' })`);
+  await sleep(300);
+  eq(await listed(), rows, 'a live update lost the choice');
+  await evaluate(`(() => { const s = document.getElementById('dashboardMember'); s.value = AuthManager.getCurrentUser().userId; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  rows = await listed();
+  ok(rows.includes(one) && !rows.includes(soon), 'choosing a person lost the choice');
+  await click(await centre('#viewDashboard [data-load-clear]'));
+  ok((await listed()).includes(soon), '× did not bring the open tasks back');
+
+  // By keyboard, from one person's row.
+  const me = await evaluate(`AuthManager.getCurrentUser().userId`);
+  await evaluate(`${ARRIVE} document.querySelector('${loadBtn('overdue', me)}').focus()`);
+  await key('Enter');
+  eq([await evaluate(`document.getElementById('dashboardMember').value`), (await listed()).includes(two)], [me, true]);
+
+  // Everyone's number shows everyone's tasks, whoever was chosen before.
+  await evaluate(`document.querySelector('${loadBtn('open')}, ${loadBtn('active')}').click()`);
+  eq(await evaluate(`document.getElementById('dashboardMember').value`), '');
+
+  // With one left, the number opens it.
+  await evaluate(`(() => {
+    for (const t of TaskManager.getAll()) if (t.scope === 'org' && t.id !== '${one}' && TaskManager.isOverdue(t)) DataStore.update('tasks', t.id, { dueDate: '' });
+    ${ARRIVE}
+  })()`);
+  await sleep(300);
+  await evaluate(`document.querySelector('${late}').scrollIntoView({ block: 'center' })`);
+  await click(await centre(late));
+  ok(await evaluate(detailsOpen), 'the only late task did not open');
+  ok(/Late one/.test(await evaluate(`document.getElementById('taskDetailModal').textContent`)));
+  await closeDetails();
+});
+
+await test('UI-40 a chosen number is readable in both themes and fits a phone', async () => {
+  await freshLoad([{ title: 'Late one', days: -2 }, { title: 'Late two', days: -1 }]);
+  await evaluate(`document.querySelector('${loadBtn('overdue')}').click()`);
+  const bad = [];
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`Theme.set('${theme}')`);
+    await point(NOWHERE);
+    await settle();
+    for (const line of await lowContrast('#viewDashboard')) bad.push(`${theme}: ${line}`);
+  }
+  await evaluate(`Theme.set('light')`);
+  eq([...new Set(bad)], []);
+  await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: false });
+  try {
+    await settle();
+    ok(await evaluate(`document.getElementById('viewDashboard').scrollWidth <= document.getElementById('viewDashboard').clientWidth`), 'the page scrolls sideways on a phone');
+  } finally { await send('Emulation.clearDeviceMetricsOverride'); }
+});
+
 /* ═════════ U4. App Check under the site's CSP ═════════ */
 group('U4. App Check');
 
