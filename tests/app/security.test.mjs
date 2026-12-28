@@ -715,4 +715,35 @@ await test('SEC-34 a handover note tells nothing about your plan, and no one wit
   ok(!w.TaskManager.addHandover(task.id, 'x').ok, 'Can wrote on a task Can cannot see');
 });
 
+await test('SEC-35 a repetition written by someone else\'s client cannot freeze the page, choose a path, or overwrite a task', async () => {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const T = w.TaskManager;
+  const project = w.ProjectManager.create({ name: 'Home' }).project;
+  const today = w.Utils.dayStr();
+  const other = T.create({ projectId: project.id, title: 'Mine', dueDate: today }).task;
+  const forged = fields => {
+    const task = T.create({ projectId: project.id, title: 'Forged', dueDate: today, repeat: 'weekly' }).task;
+    w.DataStore.update('tasks', task.id, fields);
+    const before = new Set(T.getAll().map(t => t.id));
+    ok(T.moveTask(task.id, 'done').ok, JSON.stringify(fields));
+    return T.getAll().filter(t => !before.has(t.id));
+  };
+  for (const repeat of ['constructor', '__proto__', 'toString', 7, { a: 1 }, null]) eq(forged({ repeat }).length, 0, String(repeat));
+  for (const dueDate of ['soon', 20270101, { a: 1 }, '275760-12-31']) eq(forged({ dueDate }).length, 0, String(dueDate));
+  const start = Date.now();
+  for (const repeat of ['daily', 'weekdays', 'weekly', 'monthly']) ok(forged({ repeat, dueDate: '0100-01-01' })[0].dueDate >= today, repeat);
+  ok(Date.now() - start < 1000, 'a very old date froze the page');
+  for (const repeatDay of ['x', -5, 99, 1.5, {}]) ok(/^\d{4}-\d{2}-\d{2}$/.test(forged({ repeat: 'monthly', repeatDay })[0].dueDate), String(repeatDay));
+  for (const repeatOf of ['../../users/x', 'a/b/c', 'x'.repeat(5000), {}, '']) {
+    const [next] = forged({ repeatOf });
+    ok(/^[\w-]{1,120}$/.test(next.id), next.id.slice(0, 40));
+  }
+  // An id that is already taken by another task never replaces that task.
+  const taken = `victim_${w.Utils.addDays(today, 7)}`;
+  w.DataStore.insert('tasks', { ...other, id: taken, title: 'Victim' });
+  eq(forged({ repeatOf: 'victim' }).length, 1);
+  eq(T.getById(taken).title, 'Victim');
+});
+
 process.exit(summary() ? 1 : 0);
