@@ -10,6 +10,7 @@ const WorkspaceViews = (() => {
   const bound = {};
   let assignedFilter = 'active';
   let dashboardMember = '';
+  let loadShow = null; // the workload number whose tasks are listed, e.g. 'overdue'; null: the open tasks
 
   function noOrg(el, title) {
     el.innerHTML = `
@@ -32,6 +33,9 @@ const WorkspaceViews = (() => {
       if (orgBtn) { App.orgAction(orgBtn.dataset.orgAction); return; }
       const act = e.target.closest('[data-ws-action]');
       if (act) { e.stopPropagation(); await runAction(act.dataset.wsAction, act.dataset.taskId, act); return; }
+      const number = e.target.closest('[data-load]');
+      if (number) { openLoad(number.dataset.load, number.dataset.loadMember); return; }
+      if (e.target.closest('[data-load-clear]')) { listLoad(null, dashboardMember); return; }
       const filter = e.target.closest('[data-assigned-filter]');
       if (filter) { assignedFilter = filter.dataset.assignedFilter; renderAssigned(); return; }
       const row = e.target.closest('[data-open-task]');
@@ -51,7 +55,7 @@ const WorkspaceViews = (() => {
       if (sel.id === 'dashboardMember') {
         dashboardMember = sel.value;
         Router.replace('dashboard', sel.value || null);
-        renderDashboard(sel.value);
+        renderDashboard();
       }
     });
   }
@@ -190,12 +194,81 @@ const WorkspaceViews = (() => {
   }
 
   /* ═════════ WORKLOAD DASHBOARD ═════════ */
+  const isOpen = t => t.status !== 'done';
+  const finishedAt = t => t.completedAt || t.updatedAt || '';
+
+  /** What each number on the page counts. A day follows the name where one is needed: 'due:2026-12-24'. */
+  const COUNTS = {
+    open: isOpen,
+    active: t => t.status === 'todo' || t.status === 'inprogress',
+    todo: t => t.status === 'todo',
+    inprogress: t => t.status === 'inprogress',
+    review: t => t.status === 'inreview',
+    overdue: (t, { today }) => isOpen(t) && !!t.dueDate && t.dueDate < today,
+    due: (t, { day }) => isOpen(t) && t.dueDate === day,
+    done7: (t, { weekAgo }) => !isOpen(t) && finishedAt(t) >= weekAgo,
+    finished: (t, { day }) => !isOpen(t) && Utils.dayStr(new Date(finishedAt(t))) === day
+  };
+
+  /** The tasks a number stands for. The numbers are counted with it too, so both always agree. */
+  function behind(tasks, show, today = Utils.dayStr()) {
+    const [kind, day] = show.split(':');
+    if (!Object.hasOwn(COUNTS, kind)) return [];
+    const at = { day, today, weekAgo: new Date(Date.now() - 7 * 86400000).toISOString() };
+    return tasks.filter(t => COUNTS[kind](t, at));
+  }
+
+  const taskCount = n => `${n} task${n === 1 ? '' : 's'}`;
+  const dayLabel = day => (day === Utils.dayStr() ? 'Today' : `${Utils.dayName(day)}, ${Utils.fmtShort(day)}`);
+
+  function loadLabel(show) {
+    const [kind, day] = show.split(':');
+    if (day) return `${kind === 'due' ? 'Due' : 'Finished'} ${dayLabel(day).replace('Today', 'today')}`;
+    return { open: 'Open tasks', active: 'Active tasks', todo: 'To Do', inprogress: 'In Progress', review: 'Waiting for review', overdue: 'Overdue', done7: 'Done in 7 days' }[kind];
+  }
+
+  /** The company tasks behind the page's numbers: one person's, or everyone's this user looks after. */
+  function loadTasks(orgId, memberId) {
+    const ids = memberId ? [memberId] : PermissionGuard.visibleMemberIds(orgId);
+    return TaskManager.getAll().filter(t => t.orgId === orgId && t.scope === 'org' && (t.assigneeIds || []).some(a => ids.includes(a)));
+  }
+
+  /** Attributes of a button that leads from a number to its tasks. `place` tells apart the same number shown twice. */
+  function loadAttrs(show, count, memberId, place) {
+    const name = `${loadLabel(show)}${memberId ? `, ${OrgManager.userName(memberId)}` : ''}: ${taskCount(count)}`;
+    return `type="button" data-load="${esc(show)}" data-load-member="${esc(memberId)}" data-count="${count}" data-focus-key="load-${place}-${esc(show)}-${esc(memberId)}"
+      aria-pressed="${loadShow === show && dashboardMember === memberId}" aria-label="${esc(name)}"`;
+  }
+
+  /** A number in a table: a button, or plain text when there is nothing behind it. */
+  function loadNumber(show, count, memberId, place, inner = count) {
+    return count ? `<button class="num-btn" title="${count === 1 ? 'Open this task' : 'List these tasks'}" ${loadAttrs(show, count, memberId, place)}>${inner}</button>` : '0';
+  }
+
+  /** From a number to its tasks: the only one opens at once, several are listed; again on the same number goes back. */
+  function openLoad(show, memberId) {
+    const tasks = behind(loadTasks(AuthManager.getActiveOrgId(), memberId), show);
+    if (tasks.length === 1) { ModalController.openDetailModal(tasks[0].id); return; }
+    const again = loadShow === show && dashboardMember === memberId;
+    listLoad(again ? null : show, memberId);
+  }
+
+  function listLoad(show, memberId) {
+    loadShow = show;
+    dashboardMember = memberId;
+    Router.replace('dashboard', memberId || null);
+    renderDashboard();
+    const heading = $('loadList');
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: show ? 'start' : 'nearest' });
+  }
+
   /** Tasks finished on each of the last `days` calendar days, oldest first. */
   function finishedPerDay(tasks, days = 14, today = Utils.dayStr()) {
     const list = Array.from({ length: days }, (_, i) => ({ day: Utils.addDays(today, i - days + 1), count: 0 }));
     const byDay = new Map(list.map(d => [d.day, d]));
     tasks.filter(t => t.status === 'done').forEach(t => {
-      const slot = byDay.get(Utils.dayStr(new Date(t.completedAt || t.updatedAt)));
+      const slot = byDay.get(Utils.dayStr(new Date(finishedAt(t))));
       if (slot) slot.count++;
     });
     return list;
@@ -211,24 +284,25 @@ const WorkspaceViews = (() => {
       })];
   }
 
-  function barChart(title, note, data, everyLabel) {
+  /** `kind` is what a day's bar counts: 'finished' or 'due'. */
+  function barChart(title, note, data, everyLabel, kind) {
     const max = Math.max(1, ...data.map(d => d.count));
     const today = Utils.dayStr();
-    const name = d => (d.day === null ? 'Overdue' : d.day === today ? 'Today' : `${Utils.dayName(d.day)}, ${Utils.fmtShort(d.day)}`);
-    const tasks = n => `${n} task${n === 1 ? '' : 's'}`;
+    const name = d => (d.day === null ? 'Overdue' : dayLabel(d.day));
+    const show = d => (d.day === null ? 'overdue' : `${kind}:${d.day}`);
     const bars = data.map((d, i) => `
-      <div class="bar-col${d.day === null ? ' late' : ''}" data-tip="${esc(name(d))}: ${tasks(d.count)}">
+      <${d.count ? `button ${loadAttrs(show(d), d.count, '', 'bar')}` : 'div aria-hidden="true"'} class="bar-col${d.day === null ? ' late' : ''}" data-tip="${esc(name(d))}: ${taskCount(d.count)}">
         <span class="bar-value">${d.count || ''}</span>
         <span class="bar" style="height:${d.count ? Math.max(4, (d.count / max) * 100) : 0}%"></span>
         <span class="bar-label">${d.day === null ? '⚠ Late' : d.day === today ? 'Today' : (data.length - 1 - i) % everyLabel === 0 ? Utils.dayName(d.day) : ''}</span>
-      </div>`).join('');
+      </${d.count ? 'button' : 'div'}>`).join('');
     return `
       <section class="chart-card">
         <h3>${title}</h3><p class="muted small">${note}</p>
-        <div class="bars" aria-hidden="true">${bars}</div>
+        <div class="bars">${bars}</div>
         <details><summary>Show as a table</summary>
           <table class="data-table"><thead><tr><th>Day</th><th class="num">Tasks</th></tr></thead>
-          <tbody>${data.map(d => `<tr><td>${esc(name(d))}</td><td class="num">${d.count}</td></tr>`).join('')}</tbody></table>
+          <tbody>${data.map(d => `<tr><td>${esc(name(d))}</td><td class="num">${loadNumber(show(d), d.count, '', 'day')}</td></tr>`).join('')}</tbody></table>
         </details>
       </section>`;
   }
@@ -243,53 +317,46 @@ const WorkspaceViews = (() => {
     const memberIds = PermissionGuard.visibleMemberIds(orgId);
     if (focusMemberId !== undefined) {
       dashboardMember = (focusMemberId && memberIds.includes(focusMemberId)) ? focusMemberId : '';
+      loadShow = null; // arriving here starts with the open tasks
     }
     if (dashboardMember && !memberIds.includes(dashboardMember)) dashboardMember = '';
-    const orgTasks = TaskManager.getAll().filter(t => t.orgId === orgId && t.scope === 'org');
-    const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+    const scoped = loadTasks(orgId, '');
     const statsFor = id => {
-      const mine = orgTasks.filter(t => (t.assigneeIds || []).includes(id));
-      return {
-        todo: mine.filter(t => t.status === 'todo').length,
-        inprogress: mine.filter(t => t.status === 'inprogress').length,
-        inreview: mine.filter(t => t.status === 'inreview').length,
-        overdue: mine.filter(TaskManager.isOverdue).length,
-        done7: mine.filter(t => t.status === 'done' && (t.completedAt || t.updatedAt) >= weekAgo).length,
-        open: mine.filter(t => t.status !== 'done')
-      };
+      const mine = scoped.filter(t => t.assigneeIds.includes(id));
+      return Object.fromEntries(['todo', 'inprogress', 'review', 'overdue', 'done7', 'open'].map(show => [show, behind(mine, show).length]));
     };
-    const scoped = orgTasks.filter(t => (t.assigneeIds || []).some(a => memberIds.includes(a)));
-    const kpi = {
-      active: scoped.filter(t => t.status === 'todo' || t.status === 'inprogress').length,
-      review: scoped.filter(t => t.status === 'inreview').length,
-      overdue: scoped.filter(TaskManager.isOverdue).length,
-      done7: scoped.filter(t => t.status === 'done' && (t.completedAt || t.updatedAt) >= weekAgo).length
+    const kpi = (show, label, cls = '') => {
+      const count = behind(scoped, show).length;
+      const inner = `<span class="kpi-label">${label}</span><span class="kpi-value ${cls}">${count}</span>`;
+      return count ? `<button class="kpi" title="${count === 1 ? 'Open this task' : 'List these tasks'}" ${loadAttrs(show, count, '', 'kpi')}>${inner}</button>` : `<div class="kpi">${inner}</div>`;
     };
 
     const done14 = finishedPerDay(scoped);
 
     const rowsData = memberIds.map(id => ({ id, member: OrgManager.getMember(orgId, id), s: statsFor(id) }))
       .filter(r => r.member);
-    const maxOpen = Math.max(1, ...rowsData.map(r => r.s.open.length));
+    const maxOpen = Math.max(1, ...rowsData.map(r => r.s.open));
     const rows = rowsData.map(({ id, member, s }) => {
-      const total = s.todo + s.inprogress + s.inreview;
       const seg = (n, cls) => n ? `<span class="load-seg ${cls}" style="width:${(n / maxOpen) * 100}%" title="${n}"></span>` : '';
       return `
         <tr class="${dashboardMember === id ? 'selected' : ''}">
           <td><div class="member-cell">${Utils.avatar(id, OrgManager.userName(id))}<div><div>${esc(OrgManager.userName(id))}${id === me() ? ' <span class="muted">(me)</span>' : ''}</div><small class="muted">${esc(OrgManager.ROLE_LABELS[member.role])}${member.department ? ' · ' + esc(member.department) : ''}</small></div></div></td>
-          <td class="num">${s.todo}</td><td class="num">${s.inprogress}</td>
-          <td class="num">${s.inreview ? `<span class="pill review">${s.inreview}</span>` : 0}</td>
-          <td class="num">${s.overdue ? `<span class="pill overdue">${s.overdue}</span>` : 0}</td>
-          <td class="num">${s.done7}</td>
-          <td class="load-cell"><div class="load-bar">${seg(s.todo, 'todo')}${seg(s.inprogress, 'progress')}${seg(s.inreview, 'review')}</div><small class="muted">${total} open</small></td>
+          <td class="num">${loadNumber('todo', s.todo, id, 'row')}</td><td class="num">${loadNumber('inprogress', s.inprogress, id, 'row')}</td>
+          <td class="num">${loadNumber('review', s.review, id, 'row', `<span class="pill review">${s.review}</span>`)}</td>
+          <td class="num">${loadNumber('overdue', s.overdue, id, 'row', `<span class="pill overdue">${s.overdue}</span>`)}</td>
+          <td class="num">${loadNumber('done7', s.done7, id, 'row')}</td>
+          <td class="load-cell"><div class="load-bar">${seg(s.todo, 'todo')}${seg(s.inprogress, 'progress')}${seg(s.review, 'review')}</div><small class="muted">${s.open ? loadNumber('open', s.open, id, 'row', `${s.open} open`) : '0 open'}</small></td>
         </tr>`;
     }).join('');
 
-    const focusList = dashboardMember ? statsFor(dashboardMember).open : scoped.filter(t => t.status !== 'done');
-    focusList.sort((a, b) => (TaskManager.isOverdue(b) - TaskManager.isOverdue(a)) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
+    const focusList = behind(dashboardMember ? loadTasks(orgId, dashboardMember) : scoped, loadShow || 'open');
+    // Finished work newest first; the rest late first, then by due date.
+    focusList.sort((a, b) => (isOpen(a) || isOpen(b) ? 0 : finishedAt(b).localeCompare(finishedAt(a))) || (TaskManager.isOverdue(b) - TaskManager.isOverdue(a)) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
     const assignable = PermissionGuard.assignableUserIds(orgId);
-    const taskRows = focusList.slice(0, 40).map(t => {
-      const editable = PermissionGuard.canEditTask(t);
+    // The plain list stops at 40 and says so; a chosen number shows everything it counts.
+    const listed = loadShow ? focusList : focusList.slice(0, 40);
+    const taskRows = listed.map(t => {
+      const editable = isOpen(t) && PermissionGuard.canEditTask(t);
       const ids = t.assigneeIds || [];
       // The person whose part is handed over: the member being viewed, else the first assignee.
       const from = dashboardMember && ids.includes(dashboardMember) ? dashboardMember : ids[0];
@@ -299,7 +366,7 @@ const WorkspaceViews = (() => {
         <div class="ws-row" data-open-task="${esc(t.id)}">
           <div class="ws-row-main">
             <div class="ws-row-title">${esc(t.title)}</div>
-            <div class="ws-row-meta">${taskRowMeta(t)}<span class="detail-status s-${esc(t.status)}">${TaskManager.STATUS_LABELS[t.status]}</span></div>
+            <div class="ws-row-meta">${taskRowMeta(t)}<span class="detail-status s-${esc(t.status)}">${TaskManager.STATUS_LABELS[t.status]}</span>${isOpen(t) ? '' : `<span class="muted">Finished ${Utils.fmtShort(Utils.dayStr(new Date(finishedAt(t))))}</span>`}</div>
           </div>
           <div class="ws-row-actions">
             ${editable ? `<label class="reassign"><span class="muted small">${others.length ? `Hand over ${esc(OrgManager.userName(from).split(' ')[0])}'s part to` : 'Assignee'}</span>
@@ -321,14 +388,14 @@ const WorkspaceViews = (() => {
           </div>
         </div>
         <div class="kpi-grid">
-          <div class="kpi"><div class="kpi-label">Active tasks</div><div class="kpi-value">${kpi.active}</div></div>
-          <div class="kpi"><div class="kpi-label">Waiting for review</div><div class="kpi-value review">${kpi.review}</div></div>
-          <div class="kpi"><div class="kpi-label">Overdue</div><div class="kpi-value overdue">${kpi.overdue}</div></div>
-          <div class="kpi"><div class="kpi-label">Done in 7 days</div><div class="kpi-value done">${kpi.done7}</div></div>
+          ${kpi('active', 'Active tasks')}
+          ${kpi('review', 'Waiting for review', 'review')}
+          ${kpi('overdue', 'Overdue', 'overdue')}
+          ${kpi('done7', 'Done in 7 days', 'done')}
         </div>
         <div class="chart-grid">
-          ${barChart('Finished, last 14 days', `${done14.reduce((n, d) => n + d.count, 0)} tasks moved to Done`, done14, 2)}
-          ${barChart('Due in the next 7 days', 'Open tasks by due date', comingUp(scoped), 1)}
+          ${barChart('Finished, last 14 days', `${done14.reduce((n, d) => n + d.count, 0)} tasks moved to Done`, done14, 2, 'finished')}
+          ${barChart('Due in the next 7 days', 'Open tasks by due date', comingUp(scoped), 1, 'due')}
         </div>
         <div class="table-card table-scroll">
           <table class="data-table">
@@ -337,15 +404,20 @@ const WorkspaceViews = (() => {
           </table>
         </div>
         <div class="ws-subhead">
-          <h3>Open tasks</h3>
+          <div class="load-head">
+            <h3 id="loadList" tabindex="-1" data-focus-key="load-list">${esc(loadLabel(loadShow || 'open'))} <span class="muted small">${taskCount(focusList.length)}</span></h3>
+            ${loadShow ? '<button type="button" class="btn btn-ghost btn-sm" data-load-clear aria-label="Clear: back to the open tasks">× Clear</button>' : ''}
+          </div>
           <select class="filter-select" id="dashboardMember">
             <option value="">Everyone</option>
             ${memberIds.map(id => `<option value="${esc(id)}" ${id === dashboardMember ? 'selected' : ''}>${esc(OrgManager.userName(id))}</option>`).join('')}
           </select>
         </div>
-        <div class="ws-list">${taskRows || '<div class="ws-empty">No open tasks.</div>'}</div>
+        <div class="ws-list">${taskRows || `<div class="ws-empty">${loadShow && loadShow !== 'open' ? 'Nothing here any more.' : 'No open tasks.'}</div>`}</div>
+        ${listed.length < focusList.length ? `<p class="load-more muted small">These are the first ${listed.length} of ${focusList.length}.
+          <button class="link-btn" ${loadAttrs('open', focusList.length, dashboardMember, 'more')}>Show all ${focusList.length}</button></p>` : ''}
       </div>`;
   }
 
-  return { renderAssigned, renderReview, renderDashboard, finishedPerDay, comingUp };
+  return { renderAssigned, renderReview, renderDashboard, finishedPerDay, comingUp, behind };
 })();
