@@ -1,6 +1,6 @@
 [package]
 name = "vertex-desktop"
-version = "1.2.0"
+version = "1.3.0"
 description = "Vertex Kanban for Windows, with the Today / Tomorrow desktop widget"
 authors = ["Berk Elmalı"]
 license = "MIT"
