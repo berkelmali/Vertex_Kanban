@@ -103,6 +103,7 @@ node tests/app/usecases.test.mjs
 | UC-N10 | The theme follows the device until you choose; unknown themes are refused |
 | UC-N11 | Quick add's fallback date is used only when the text names none |
 | UC-N12 | A new personal account starts with a short board about Vertex itself, with nothing overdue |
+| UC-N13 | The tasks behind each workload number are exactly as many as the number says |
 | UC-P1…2 | The backup holds every board you are on, with tasks, comments and day plans; a task you can still undo deleting is left out |
 | UC-P3 | While a board is still loading nothing is saved, instead of a backup with holes |
 | UC-P4…5 | One board as a table: column order, names, line breaks, quotes and Turkish letters; written as UTF-16 for Excel |
@@ -245,15 +246,17 @@ keyboard are not used, and nothing appears on screen.
 | UI-20…21 | 3D plays only for a card that changed column, never on other redraws; with reduced motion nothing moves |
 | UI-23 | The sign-in scene's boxes stay 3D (no opacity or filter animation on a box, which would flatten it) |
 | UI-22 | The widget page with a stand-in for Tauri: arrow keys, tabs, ticks, quick add (sent once, text kept on failure), Now mark, progress, focus kept across feeds |
-| UI-38 | The widget at seven sizes, 25 rows: whole rows only, *Now* always shown, *+N more* opens the rest |
-| UI-39 | The widget in every colour, opacity and theme, over black and white: WCAG AA contrast |
-| UI-40 | The widget's menu button and right-click, what board, parts and colour change, and an earlier version's position handed over once |
-| UI-41 | Up next, Top 3 and Due at five sizes and in both themes: nothing cut off, readable, *+N more*, adding a task for today |
-| UI-42 | A second widget: only its own events, its own tab, and not the first one's old position |
+| UI-41 | The widget at seven sizes, 25 rows: whole rows only, *Now* always shown, *+N more* opens the rest |
+| UI-42 | The widget in every colour, opacity and theme, over black and white: WCAG AA contrast |
+| UI-43 | The widget's menu button and right-click, what board, parts and colour change, and an earlier version's position handed over once |
+| UI-44 | Up next, Top 3 and Due at five sizes and in both themes: nothing cut off, readable, *+N more*, adding a task for today |
+| UI-45 | A second widget: only its own events, its own tab, and not the first one's old position |
 | UI-30 | My account saves everything as JSON and the chosen board as a table (real downloads) |
 | UI-31…32 | Links in descriptions, comments and review notes open one new tab and nothing else; readable in both themes; long addresses wrap |
 | UI-33…34 | Close the day asks for handover notes by keyboard; cancelling keeps the text and the day; a note that was not saved waits in the task's comment box |
+| UI-35 | Company badges, avatars and the task form's name tags are readable (WCAG AA) on each of the 8 avatar colours, light and dark; UI-12 sees only the colours the random ids pick |
 | UI-36…37 | A repeating task from the form to its next one and back with Undo; company tasks do not offer it; readable in both themes |
+| UI-38…40 | Workload numbers and bars open their tasks: one opens at once, more are listed; person, live update, keyboard, way back; both themes, phone width |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in
