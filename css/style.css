@@ -56,7 +56,7 @@
 }
 
 /* ═══════════════ DARK THEME (js/theme.js sets data-theme) ═══════════════ */
-:root[data-theme="dark"] {
+:root[data-theme="dark"], .tour-top, .tour-foot { /* the tour's bars are dark in both themes, like the edges of a film */
   color-scheme: dark;
   --bg-deep: #191612; --bg-primary: #1e1a16; --bg-secondary: #26211b; --bg-card: rgba(38,33,27,0.85); --bg-glass: rgba(255,255,255,0.045);
   --paper: #25201a; --paper-2: #2e2821; --line: #453c31; --line-soft: #3a3229;
@@ -227,6 +227,10 @@ select.form-input option{background:var(--raised);color:var(--text-primary)}
 .role-personal{background:rgba(255,255,255,0.12);color:#d9cfc3}
 
 /* Guide Section */
+.guide-head{display:flex;align-items:center;gap:6px}
+.guide-head .sidebar-guide-toggle{flex:1;min-width:0;white-space:nowrap}
+.tour-btn{flex-shrink:0;padding:5px 9px;border-radius:var(--radius-sm);border:1px solid rgba(143,211,199,0.35);background:rgba(26,138,125,0.2);color:#8fd3c7;font-size:11.5px;font-weight:700;white-space:nowrap;transition:var(--transition)}
+.tour-btn:hover{background:rgba(26,138,125,0.38);color:#fff}
 .sidebar-guide{padding:0 12px 6px;border-top:1px solid rgba(255,255,255,0.08);flex:none}
 .sidebar-guide-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;padding:10px 8px;font-size:12px;font-weight:600;color:#b8a99a;text-transform:uppercase;letter-spacing:0.5px;transition:var(--transition);border-radius:var(--radius-sm)}
 .sidebar-guide-toggle:hover{color:#e8dfd4;background:rgba(255,255,255,0.05)}
@@ -1056,8 +1060,9 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
   .auth-hero{display:block;position:sticky;top:0;z-index:1;flex:0 1 620px;min-width:0}
   .auth-hero-title{font-size:clamp(26px,2.7vw,38px);font-weight:800;line-height:1.18;letter-spacing:-.02em;max-width:15em;text-wrap:balance}
 }
-.auth-scene{height:440px;perspective:1300px;--front:var(--card);--side:#d9cdb9;--foot:#c5b69f}
-[data-theme="dark"] .auth-scene{--front:#4a4136;--side:#2f2921;--foot:#231e18;--soft:#2b251e;--line:#6b5f50}
+.auth-scene,.tour-3d{--front:var(--card);--side:#d9cdb9;--foot:#c5b69f}
+.auth-scene{height:440px;perspective:1300px}
+[data-theme="dark"] :is(.auth-scene,.tour-3d){--front:#4a4136;--side:#2f2921;--foot:#231e18;--soft:#2b251e;--line:#6b5f50}
 .scene-world{position:absolute;left:50%;top:58%;width:0;height:0;transform-style:preserve-3d;transform:rotateX(calc(48deg - var(--py,0)*10deg)) rotateY(0deg) rotateZ(calc(-24deg + var(--px,0)*12deg)) scale(var(--zoom,.72));transition:transform .5s var(--ease-spring)}
 .box{position:absolute;width:var(--w);height:var(--h);left:var(--x);top:var(--y);transform-style:preserve-3d;transform:translateZ(calc(var(--z) + var(--d)))}
 .face{position:absolute;display:block;font-style:normal}
@@ -1118,6 +1123,101 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
   .box.mover .front::after{display:none}
   .scene-world{transition:none}
 }
+
+/* ═══════════════ HOW TO USE TOUR (js/tour.js) ═══════════════ */
+/* Full screen over the app and its windows; messages (2500) and the boot screen (3000) stay above. */
+.auth-tour-btn{margin-top:10px}
+.tour{position:fixed;inset:0;z-index:2200;display:flex;flex-direction:column;background:#17130f;color:var(--text-primary);overflow:hidden;
+  --slab:#e4d8c4;--slab-edge:#bfae94;--lit:#fffaf0;--shade:#d3c5ae;--gloom:rgba(70,48,18,.2);--cast:rgba(40,26,8,.42);--rim:rgba(255,255,255,.7)}
+[data-theme="dark"] .tour{--slab:#4b3f31;--slab-edge:#2a221a;--lit:#6b5840;--shade:#1c1712;--gloom:rgba(0,0,0,.35);--cast:rgba(0,0,0,.75);--rim:rgba(255,226,180,.3)}
+.tour:focus{outline:none}
+html:has(.tour:not([hidden])){overflow:hidden} /* the page behind stays where it is and shows no scroll bar beside the tour */
+.tour-top,.tour-foot{position:relative;z-index:1;background:#17130f;color:var(--text-primary)} /* z-index: over what the camera brings too near */
+.tour-top{display:flex;align-items:center;gap:14px;padding:14px 24px;flex-shrink:0}
+.tour-brand{display:flex;align-items:center;gap:8px;font-size:14px;letter-spacing:.5px}
+.tour-brand img{border-radius:6px}
+.tour-count{font-size:12px;font-weight:600;color:var(--text-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tour-title{font-size:18px;font-weight:700;min-width:0}
+.tour-actions{margin-left:auto;display:flex;gap:8px}
+/* Back to front: the lit ground, the dark that covers it, the 3D board, the set the camera moves over. */
+.tour-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;perspective:1500px;background:var(--bg-deep) radial-gradient(ellipse 75% 80% at 50% 40%,var(--lit),color-mix(in srgb,var(--lit) 35%,var(--bg-deep)) 45%,var(--shade))}
+.tour-stage::after{content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 72% 75% at 50% 48%,transparent 60%,var(--gloom))}
+.tour-dark,.tour-3d{position:absolute;inset:0}
+.tour-dark{background:#17130f radial-gradient(ellipse 60% 62% at 50% 52%,#4a3a25,#2a2118 45%,#17130f 85%)}
+.tour-camera{position:relative;display:flex;justify-content:center;width:100%;max-width:1200px;height:100%;max-height:410px;opacity:0} /* no preserve-3d: with it the lower half of a card does not feel the mouse */
+/* The first close-up is not drawn afresh on the way, which could hold it up for 0.4s; the later ones are, and stay sharp. */
+.tour[data-scene="type"][data-phase="playing"] .tour-camera{will-change:transform}
+.tour-set{position:relative;display:flex;min-width:0;flex:0 1 auto;max-width:100%}
+.tour-slab{position:absolute;inset:0;border-radius:22px;background:var(--slab);box-shadow:inset 0 1px 0 var(--rim),0 12px 0 var(--slab-edge)}
+.tour-set::before{content:'';position:absolute;inset:50px -70px -80px;background:radial-gradient(closest-side,var(--cast) 40%,transparent)} /* its shadow: a gradient, for a wide blur makes the camera stutter */
+.tour .board{justify-content:safe center}
+/* Narrower than on the board, so the day plan fits beside three columns on a small laptop. */
+@media(min-width:769px){.tour .board .column{flex:0 1 300px;min-width:220px}}
+/* The 3D board of the sign-in page (js/scene.js), with one card on its way instead of many. */
+.tour-3d{opacity:0;perspective:1500px;pointer-events:none}
+.tour-3d .scene-world{top:50%;animation:none;transition:none}
+.tour-3d .box.card:not(.mover){display:none}
+.tour-3d .box.slab{--front:var(--slab)}
+[data-theme="dark"] .tour-3d{--side:#6a5843;--foot:#33291f}
+.tour-3d .box.slab .front{box-shadow:0 0 120px 30px rgba(255,205,130,.16)}
+.tour-3d .box.col{--front:var(--paper)}
+.tour-3d[data-part="open"] :is(.box.mover,.box.mover .face),.tour-3d[data-part="open"] .box.mover .front::after{animation-duration:4.6s;animation-delay:.9s;animation-iteration-count:1}
+.tour-3d[data-part="end"] :is(.box.col,.box.col .face,.box.mover,.box.mover .face),.tour-3d[data-part="end"] .box.mover .front::after{animation:none}
+.tour-3d[data-part="end"] .box.mover{--tone:var(--status-done);transform:translate3d(318px,-74px,46px)} /* it lies in Done, for good */
+/* The coin stands over the edge: it would be in the way while the 3D board turns into the flat one. */
+.tour-3d[data-part="open"] .box.token .face{animation:sceneFade .6s 4.1s reverse both}
+.tour-3d[data-part="end"] .box.token .face{animation:sceneFade .8s 3.7s both}
+.tour[data-steps="true"] .box.mover .front::after{display:none}
+.tour-foot{flex-shrink:0;padding:12px 24px 26px;text-align:center}
+.tour-caption{font-size:clamp(18px,2.4vw,26px);font-weight:700;line-height:1.3;text-wrap:balance}
+.tour-hint{font-size:13.5px;line-height:1.5;min-height:1.5em;color:var(--text-secondary);margin-top:6px} /* its line is kept, so the stage does not jump when it comes */
+.tour-controls{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:12px;min-height:40px;align-items:center}
+/* The ways on, in the place of the hint and the controls and as high as they are with a hint of one line: on a wide screen
+   the stage keeps its size. On a phone the hints of the scenes before wrap, so there it is a little taller at the end. */
+.tour[data-scene="end"] :is(.tour-hint,.tour-controls){display:none}
+.tour[data-phase="playing"] .tour-end{visibility:hidden}
+.tour-end{margin-top:12px;min-height:66px}
+.tour-ways{display:flex;justify-content:center;flex-wrap:wrap;gap:8px}
+.tour-ways .btn{min-height:40px;transition-property:transform,box-shadow,color,background-color,border-color} /* not visibility: it would come up a frame late, too late for the focus */
+.tour-keys{display:none;justify-content:center;gap:6px 18px;margin-top:5px;font-size:12.5px;line-height:20px;color:var(--text-secondary)}
+@media(hover:hover) and (pointer:fine){.tour-keys{display:flex}}
+@media(pointer:coarse){.tour-ways .btn{min-height:44px}}
+.tour-actions [data-tour="pause"]{width:36px;padding-inline:0}
+.tour-actions [aria-pressed="true"]{border-color:var(--accent-cyan);color:var(--text-primary);background:var(--tint-accent)}
+.tour .quick-add .btn{flex-shrink:0;margin:3px}
+.tour .task-card-title{min-width:0;overflow-wrap:anywhere}
+.tour .task-card:focus-within .task-card-actions{overflow:visible} /* or the button's focus ring is cut off */
+.tour-day{position:relative;width:260px;flex-shrink:0;align-self:center;margin-left:26px;padding:16px;border-radius:18px;background:var(--paper-2);box-shadow:inset 0 1px 0 var(--rim),0 8px 0 var(--slab-edge),0 40px 60px -10px var(--cast)}
+.tour-day h3{font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px}
+.tour-day .hour-row{grid-template-columns:58px minmax(0,1fr)}
+.tour-block{padding:8px 10px;border-radius:9px;background:var(--tint-accent);border:1px solid var(--line-soft);border-left:3px solid var(--accent-cyan);font-size:13px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.tour-block span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden} /* clamped inside the padding */
+/* The hint asks again: after a wrong drop, or when nothing happens. */
+.tour-hint.pulse{color:var(--text-primary);font-weight:600;animation:tourPulse .7s var(--ease-spring) 2}
+/* The film itself is played by js/tour.js; here is what else could move. */
+.tour .task-card{animation:none}
+.tour .column-body{position:relative} /* boxOf() counts how far it is scrolled */
+.tour .quick-hint{display:block;min-height:22px} /* kept free while the field types itself */
+.tour-copy{position:absolute!important;margin:0!important;z-index:20;pointer-events:none}
+.tour-shadow{background:radial-gradient(closest-side,var(--cast),transparent)}
+.tour-copy .flag-stamp{opacity:0} /* it comes down once the card lies in Done */
+/* The column the card belongs in is lit; the line that types itself looks as if you were in it. */
+.tour .column.drop-ok:not(.drag-over){border-width:2px;border-color:var(--accent-cyan);box-shadow:0 0 0 6px rgba(26,138,125,.16),0 0 60px 8px rgba(26,138,125,.28)}
+.tour .quick-add:has(input:read-only){border-color:var(--accent-cyan);box-shadow:0 0 0 3px rgba(26,138,125,.14)}
+/* So that the stamp can come down from above the card. */
+.tour[data-scene="end"] .task-card{overflow:visible}
+.tour[data-scene="end"] .task-card::before{border-radius:var(--radius-md) 0 0 var(--radius-md)}
+.tour[data-scene="end"] .task-card::after{display:none}
+.tour[data-paused="true"] *,.tour[data-paused="true"] *::before,.tour[data-paused="true"] *::after{animation-play-state:paused!important;transition:none!important}
+.tour[data-steps="true"] *,.tour[data-steps="true"] *::before,.tour[data-steps="true"] *::after{animation:none!important;transition:none!important}
+@media(min-width:769px){.tour .board.gliding{overflow:hidden}}
+@keyframes tourPulse{50%{transform:scale(1.05)}}
+@media(prefers-reduced-motion:reduce){.tour-hint.pulse{animation:none}}
+/* The card window. */
+.tour-veil{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,0.55)}
+.tour-sheet{width:100%;max-width:360px;max-height:100%;overflow-y:auto;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius-xl);box-shadow:var(--shadow-lg);padding:22px 24px}
+.tour-sheet h3{font-size:18px;font-weight:700;line-height:1.35;overflow-wrap:anywhere}
+.tour-sheet-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:20px}
 
 /* ═══════════════ 3D ON THE BOARD: only when something happens ═══════════════ */
 /* The view stays flat at rest; a card that changed column tips into place, and turns over once in Done. */
@@ -1181,4 +1281,45 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
   .ws-row-actions{justify-content:flex-start}
   .account-types{grid-template-columns:1fr}
   .form-row{grid-template-columns:1fr}
+  .tour-top{padding:10px 14px;gap:6px 10px;flex-wrap:wrap}
+  .tour-actions{width:100%;justify-content:flex-end}
+  .tour-brand strong{display:none}
+  .tour .btn,.tour .card-action{min-height:44px}
+  .tour-camera{max-height:none;align-items:stretch}
+  .tour-set{flex:1 1 0;min-height:0;flex-direction:column}
+  .tour-slab,.tour-set::before{display:none}
+  .tour-3d[data-part="end"] .box.token .face{animation-delay:2.5s} /* no camera to wait for */
+  .tour .flag-stamp{transform-origin:left}
+  .tour .column-body{min-height:104px}
+  .tour-foot{padding:10px 16px 18px}
+  .tour-controls{min-height:44px}
+  .tour-end{min-height:71px}
+  .tour-ways .btn{padding-inline:12px;font-size:13px} /* two of them beside each other on a phone */
+  .tour-camera{flex-direction:column}
+  .tour-day{width:auto;align-self:stretch;margin:0 16px 14px;padding:12px}
+  .tour-day h3{margin-bottom:6px}
+  .tour-day .hour-row{min-height:40px}
+  .tour-day .hour-label{padding-top:11px}
+  .tour-day .hour-slot{padding-block:4px}
+}
+/* A phone on its side: the bars and the columns' heads draw in, so that the card and its button stay whole. */
+@media(max-height:500px){
+  .tour-top{padding-block:6px}
+  .tour-foot{padding-block:6px 8px}
+  .tour-caption{font-size:18px}
+  .tour-hint{margin-top:2px}
+  .tour-controls{margin-top:6px}
+  .tour-end{margin-top:6px;min-height:62px} /* with its margin as high as the hint and the controls */
+  .tour-keys{margin-top:2px}
+  .tour .board{padding-block:8px}
+  .tour .column-header{padding-block:6px}
+  .tour .column-body{padding-block:8px}
+  .tour .task-card{padding-block:10px}
+  .tour .task-card-header{margin-bottom:4px}
+  .tour .task-card-flags{margin-bottom:6px}
+  .tour .task-card:focus-within .task-card-actions{margin-top:8px}
+  .tour-day{padding-block:8px}
+  .tour-day h3{margin-bottom:4px}
+  .tour-day .hour-row{min-height:40px}
+  .tour-3d .box.token{display:none} /* the low stage would show a sliver of it under the top bar */
 }

@@ -121,6 +121,7 @@
         <div class="auth-divider"><span>or</span></div>
         <button class="btn btn-ghost btn-block" id="demoBtn" type="button">✨ Explore the demo company</button>
         <p class="auth-footnote" id="authFootnote">The demo creates sample people on this device only. Switch between the owner, managers and employees from the sidebar.</p>
+        <button class="btn btn-ghost btn-block auth-tour-btn" id="authTourBtn" type="button">▶ See how it works</button>
         <button class="link-btn back-to-cloud" id="backToCloud" type="button" hidden>← Back to cloud sign-in</button>
       </div>
     </div>
@@ -153,13 +154,16 @@
 
       <!-- Info Guide Section -->
       <div class="sidebar-section sidebar-guide" id="sidebarGuide">
-        <button class="sidebar-guide-toggle" id="guideToggle">
-          <span style="display:flex;align-items:center;gap:6px">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-            How to Use
-          </span>
-          <svg class="guide-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-        </button>
+        <div class="guide-head">
+          <button class="sidebar-guide-toggle" id="guideToggle">
+            <span style="display:flex;align-items:center;gap:6px">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+              How to Use
+            </span>
+            <svg class="guide-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <button class="tour-btn" id="tourBtn" type="button" title="Watch the tour (H)">▶ Tour</button>
+        </div>
         <div class="guide-content" id="guideContent">
           <div class="guide-item"><div class="guide-icon">☀</div><div><strong>My space (private)</strong><p>Plan your day with Top 3, hourly time blocks, to-dos and notes. No one else, not even your boss, can see it.</p></div></div>
           <div class="guide-item"><div class="guide-icon">🆔</div><div><strong>Vertex ID</strong><p>Your unique @username. Sign in with it and share it so people can invite you. Click your name below to manage it.</p></div></div>
@@ -532,11 +536,15 @@
           <dt><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>On a card: move it to the next column</dd>
           <dt><kbd>E</kbd> <kbd>C</kbd> <kbd>T</kbd></dt><dd>On a card: edit, duplicate, plan for today (or take it out)</dd>
           <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>Undo, while an Undo message is showing</dd>
+          <dt><kbd>H</kbd></dt><dd>Watch the tour</dd>
           <dt><kbd>Esc</kbd></dt><dd>Close</dd>
         </dl>
       </div>
     </div>
   </div>
+
+  <!-- ═══════════ HOW TO USE TOUR ═══════════ -->
+  <div class="tour" id="tour" role="dialog" aria-label="How to use Vertex" tabindex="-1" hidden></div>
 
   <!-- ═══════════ TOAST CONTAINER ═══════════ -->
   <div class="toast-container" id="toastContainer"></div>
@@ -569,6 +577,7 @@
   <script src="js/router.js"></script>
   <script src="js/palette.js"></script>
   <script src="js/scene.js"></script>
+  <script src="js/tour.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

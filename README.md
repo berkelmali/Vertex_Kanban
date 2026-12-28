@@ -28,7 +28,8 @@ It supports solo users and whole companies: an owner can assign work down an Own
 - **👥 Live Multi-User on One Device**: In local mode, sessions are per browser tab and tabs sync instantly — sign in as the boss in one tab and as an employee in another to watch assignments and approvals arrive live.
 - **⚡ Quick Add**: Type a task under any column and press Enter. `Send the offer friday !high @elif.demir` sets the due date (`today`, `tomorrow`, a weekday, `+3d`, `2027-01-15`, at the end of the line), priority and assignee; a line under the field shows what will be created.
 - **🔁 Repeating Tasks**: On personal and shared boards a task can repeat every day, weekday, week, two weeks or month. When you finish it, the next one opens in To Do with its new due date and reminder; dates that have already passed are skipped, and Undo takes it back. Sub-tasks and comments stay with the finished one. To end a series, set **Repeat** to "Does not repeat" or delete the open task.
-- **⌨ Command Palette & Shortcuts**: `Ctrl+K` finds any task, board, page or action you can reach. `N` new task, `/` search, `B` sidebar, `G` then a letter for pages, `Q` quick add, `F` filters, arrows to walk the cards, `Shift` + `←`/`→` to move one, `E` `C` `T` to edit, duplicate or plan it. `?` lists them all.
+- **⌨ Command Palette & Shortcuts**: `Ctrl+K` finds any task, board, page or action you can reach. `N` new task, `/` search, `B` sidebar, `H` tour, `G` then a letter for pages, `Q` quick add, `F` filters, arrows to walk the cards, `Shift` + `←`/`→` to move one, `E` `C` `T` to edit, duplicate or plan it. `?` lists them all.
+- **▶ How to Use tour**: Press `H` once you are signed in, or use **▶ Tour** in the sidebar; on the sign-in page choose **See how it works**. A short film follows one task from typing to approval and lets you make the three key moves yourself; it runs on its own stage and never touches your data.
 - **🌗 Light & Dark Theme**: Follows the system until you choose, from the top bar or **My account** (kept per device). Text in both is checked for WCAG AA contrast.
 - **🔎 Filter, Sort & Board Summary**: Filter by due date, priority and member, sort by due date, priority, title or last change; the line above the board shows progress, overdue and upcoming work. **⧉ Duplicate** copies a task from its ⋯ menu.
 - **🔍 Real-Time Search**, **⏰ Reminders & Overdue Alerts**, **🔐 Salted SHA-256 passwords** (older accounts are upgraded on their next login).
@@ -52,6 +53,7 @@ Vanilla HTML5, CSS3 and ES6+ JavaScript with no build step. Modules follow the *
 | `NotificationManager` (`notification.js`) | Per-recipient feed, toasts, reminders |
 | `PersonalPlanner` (`planner.js`) | Today planner and week calendar |
 | `QuickAdd` (`quickadd.js`), `Palette` (`palette.js`) | One-line task entry; Ctrl+K search and keyboard shortcuts |
+| `Tour` (`tour.js`) | The How to Use tour: one example task on a stage of its own, with no access to your data |
 | `Backup` (`backup.js`) | Your boards and plans as a JSON file, one board as a table for Excel |
 | `Theme` (`theme.js`), `SignInScene` (`scene.js`) | Light / dark theme (loaded before the stylesheet); the CSS 3D board on the sign-in page |
 | `BoardRenderer`, `ModalController`, `WorkspaceViews`, `TeamView` | Board, dialogs, Assigned / Review / Workload views, team & org chart |
@@ -299,7 +301,7 @@ Open the app with `?emulator=1` (e.g. `http://localhost:8000/?emulator=1`).
 
 ## ✅ Tests
 
-- **Management use cases** (31 scenarios: accounts, invite codes, hierarchy, approval, shared boards, privacy, a sample company project): `node tests/app/usecases.test.mjs` — no install needed.
+- **Management use cases** (124 scenarios: accounts, invite codes, hierarchy, approval, shared boards, privacy, a sample company project, planning, quiet hours, quick add, backups, repeating tasks and the How to Use tour): `node tests/app/usecases.test.mjs` — no install needed.
 - **Security rules** (44 checks against the Firestore emulator): `cd tests/rules && npm install && npm test`.
 
 The full list of use cases is in [tests/README.md](tests/README.md).
