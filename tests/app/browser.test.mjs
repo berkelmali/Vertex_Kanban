@@ -1272,8 +1272,11 @@ await test('UI-53 the tour goes on with what you typed; an empty line says so; m
   await key('Enter'); await tourAt('move', 'waiting');
   eq(await tourCard(), [long, 'todo', 'low']);
   eq(await evaluate(`[document.querySelectorAll('#tour .task-card img').length, (() => { const t = document.querySelector('#tour .task-card-title'); return t.scrollWidth <= t.clientWidth; })()]`), [0, true]);
-  await key('Escape'); await key('h');
-  ok(!(await evaluate(`document.getElementById('tour').innerHTML`)).includes('WWW'), 'the text outlived the tour');
+  await key('Escape');
+  ok(!(await evaluate(`document.getElementById('tour').innerHTML`)).includes('WWW'), 'the closed tour still holds the text');
+  // The first scene shows no task: go on to one that does.
+  await openSteps(); await press1('forward'); await press1('forward'); await tourAt('move', 'waiting');
+  eq(await tourCard(), ['Send the offer', 'todo', 'high'], 'the text outlived the tour');
   await key('Escape');
 });
 
