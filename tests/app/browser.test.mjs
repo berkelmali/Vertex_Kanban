@@ -619,6 +619,47 @@ await test('UI-12 light and dark: text on every page is readable (WCAG AA contra
   eq([...new Set(bad)], [], 'hard to read');
 });
 
+// Company ids are random, so UI-12 sees only some of the palette. Here every element the app
+// coloured from it takes each of the 8 colours in turn, set the way the app sets them.
+await test('UI-35 initials and names are readable on all 8 avatar colours, light and dark', async () => {
+  const seeded = await evaluate(`DataStore.find('projects', p => p.name === 'Mobile App v2')[0].id`);
+  const colours = await evaluate('Utils.AVATAR_COLORS');
+  eq(colours.length, 8, 'the palette');
+  const seen = new Set();
+  const bad = [];
+  const tryColours = async where => {
+    const names = await evaluate(`(() => {
+      const probe = document.createElement('i');
+      const palette = Utils.AVATAR_COLORS.map(c => { probe.style.background = c; return probe.style.backgroundColor; });
+      window.__painted = [...document.querySelectorAll('[style*="background"]')].filter(el => palette.includes(el.style.backgroundColor) && el.textContent.trim());
+      return [...new Set(__painted.map(el => el.tagName.toLowerCase() + '.' + [...el.classList].join('.')))];
+    })()`);
+    names.forEach(n => seen.add(n));
+    for (const colour of colours) {
+      await evaluate(`__painted.forEach(el => { el.style.background = '${colour}'; })`);
+      await settle();
+      for (const line of await lowContrast('body')) if (names.some(n => line.startsWith(n + ' '))) bad.push(`${where} ${colour}: ${line}`);
+    }
+  };
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`Theme.set('${theme}')`);
+    await evaluate(`Router.go('account')`);
+    await until(`document.body.dataset.view === 'account'`, 'the account page');
+    await tryColours(`${theme} account`);
+    await evaluate(`Router.go('board', '${seeded}')`);
+    await until(`document.body.dataset.view === 'board'`, 'the board');
+    await evaluate(`ModalController.openTaskModal('todo', DataStore.find('tasks', t => t.projectId === '${seeded}' && (t.assigneeIds || []).length)[0].id)`);
+    await settle();
+    await tryColours(`${theme} board and form`);
+    await evaluate(`ModalController.closeTaskModal()`);
+    await settle();
+  }
+  await evaluate(`Theme.set('light'); delete window.__painted; Router.go('board', '${seeded}')`);
+  await settle();
+  for (const cls of ['org-mini', 'avatar', 'task-avatar', 'assignee-tag']) ok([...seen].some(n => n.split('.').includes(cls)), `no .${cls} was checked: ${[...seen]}`);
+  eq(bad, [], 'hard to read');
+});
+
 await test('UI-13 quick add: typing a line and Enter adds the card and keeps the field ready for the next', async () => {
   await freshBoard();
   await click(await centre(quick('todo')));
