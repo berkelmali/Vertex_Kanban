@@ -264,6 +264,13 @@ service cloud.firestore {
         && request.resource.data.visibleTo.hasAll(next)
         && get(orgPath(p.orgId)).data.ownerId in request.resource.data.visibleTo;
     }
+    // Leaving a shared board: a viewer comes off their open task; with nobody left on it, it goes to the board owner.
+    function viewerHandsBack(p, t) {
+      let rest = t.get('assigneeIds', []).removeAll([uid()]);
+      return p.scope == 'shared' && uid() in t.get('assigneeIds', [])
+        && changedOnly(['assigneeIds'])
+        && request.resource.data.assigneeIds == (rest.size() > 0 ? rest : [p.ownerId]);
+    }
     // Delegated pieces follow their parent's title, and are unlinked when it is deleted.
     function parentLinkUpdate() {
       return changedOnly(['parentTitle', 'parentTaskId', 'updatedAt'])
@@ -325,6 +332,7 @@ service cloud.firestore {
             || ownTaskUpdate(resource.data)
             || assigneeMovesTask(resource.data)
             || leaverHandsOver(boardOf(pid), resource.data)
+            || viewerHandsBack(boardOf(pid), resource.data)
             || parentLinkUpdate()
           );
         allow delete: if signedIn() && seesTask(boardOf(pid), resource.data)

@@ -216,4 +216,4 @@ for (const name of process.argv.length > 2 ? process.argv.slice(2) : Object.keys
 await env.clearFirestore();
 await env.cleanup();
 console.log(`\n${passed} passed, ${failures.length} failed`);
-process.exit(failures.length ? 1 : 0);
+process.exitCode = failures.length ? 1 : 0; // no process.exit: on Windows it can crash Node while connections close, and npm test stops there

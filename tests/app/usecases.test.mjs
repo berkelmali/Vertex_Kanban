@@ -418,6 +418,23 @@ await test('UC-E6 on a shared board a task is deleted only by who added it or th
   ok(!w.TaskManager.deleteTask(third.id).ok && w.TaskManager.getById(third.id), 'a viewer deleted a task');
 });
 
+await test('UC-E7 who left or was removed from a shared board hears nothing more about its tasks; those still on it do', async () => {
+  const { w, board } = await sharedBoard();
+  await as(w, 'emre@t.io');
+  const t = w.TaskManager.create({ projectId: board.id, title: 'Added by Emre', dueDate: '2026-12-20', assigneeIds: [id(w, 'vera.viewer')] }).task;
+  const heard = () => w.NotificationManager.mine().filter(n => n.taskTitle === 'Added by Emre').length;
+  await as(w, 'bora@t.io');
+  w.TaskManager.addComment(t.id, 'While Emre is here');
+  ok(w.ProjectManager.removeMember(board.id, id(w, 'emre.editor')).ok, 'remove failed');
+  w.TaskManager.addComment(t.id, 'After Emre was removed');
+  ok(w.TaskManager.moveTask(t.id, 'inprogress').ok, 'move failed');
+  ok(w.TaskManager.update(t.id, { title: 'Added by Emre', priority: 'high' }).ok, 'edit failed');
+  await as(w, 'emre@t.io');
+  eq(heard(), 1, 'Emre should only have heard the first comment');
+  await as(w, 'vera@t.io');
+  eq(heard(), 5, 'Vera should have heard all of it');
+});
+
 await test('UC-E4 only the board owner manages people', async () => {
   const { w, board } = await sharedBoard();
   await as(w, 'emre@t.io');
@@ -444,6 +461,25 @@ await test('UC-F2 notifications reach only their recipient', async () => {
   w.TaskManager.create({ projectId: project.id, title: 'For Can', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')] });
   await as(w, 'zeynep@t.io');
   ok(!w.NotificationManager.mine().some(n => n.taskTitle === 'For Can'), 'Zeynep got Can’s notification');
+});
+
+await test('UC-F3 a manager who was removed hears nothing more about the tasks they assigned; reviews and requests go to who is in charge now', async () => {
+  const { w, orgId, project } = await company();
+  await as(w, 'mert@t.io');
+  const make = title => w.TaskManager.create({ projectId: project.id, title, dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')], requiresApproval: true }).task.id;
+  const [a, b] = [make('First'), make('Second')];
+  const heard = () => w.NotificationManager.mine().filter(n => ['First', 'Second'].includes(n.taskTitle)).map(n => n.type).sort();
+  await as(w, 'olga@t.io');
+  ok(w.OrgManager.removeMember(orgId, id(w, 'mert.manager')).ok, 'remove failed');
+  await as(w, 'can@t.io');
+  w.TaskManager.addComment(a, 'Internal news');
+  ok(w.TaskManager.moveTask(a, 'inprogress').ok, 'move failed');
+  ok(w.TaskManager.submitForReview(a, 'Internal result').ok, 'submit failed');
+  ok(w.TaskManager.requestChange(b, 'Internal question').ok, 'request failed');
+  await as(w, 'olga@t.io');
+  eq(heard(), ['request', 'submitted'], 'the owner should hear what waits for an answer');
+  await as(w, 'mert@t.io');
+  eq(heard(), [], 'the removed manager still hears');
 });
 
 /* ═════════ G. Sample company project ═════════ */
