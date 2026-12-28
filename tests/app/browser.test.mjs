@@ -1085,6 +1085,19 @@ await test('UI-94 a second widget keeps to itself: its own events, its own tab, 
   await evaluate(`localStorage.removeItem('vertex_widget_tab:widget-2'); localStorage.removeItem('vertex_widget_mode')`);
 }));
 
+await test('UI-100 a block whose task is done: shown done, its box locked, and the arrow keys still pass over it', () => withWidget({}, async w => {
+  const { days } = await evaluate('Tauri.feed');
+  days[0].blocks[1] = { ...days[0].blocks[1], hour: 0, title: 'Finished', done: true, locked: true, taskId: 't8' };
+  days[0].blocks.reverse();
+  await w.feed({ days });
+  ok(await evaluate(`(() => { const b = document.querySelector('[data-block="b2"]'); return b.disabled && b.checked && b.closest('.w-item').classList.contains('done'); })()`), 'the box is not locked');
+  eq(await evaluate(`document.querySelector('.is-now .w-title').textContent`), 'Write');
+  await key('ArrowDown'); await key('ArrowDown');
+  eq(await evaluate(`document.activeElement.textContent`), 'Finished', 'the row was skipped or stopped the keys');
+  await key('ArrowDown');
+  eq(await evaluate('document.activeElement.dataset.block'), 'b1');
+}));
+
 /* ═════════ U10. Backup ═════════ */
 group('U10. Backup');
 

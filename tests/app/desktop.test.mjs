@@ -148,6 +148,28 @@ await test('DESK-22 the feed names your boards, and says which board each item i
   ok(!JSON.stringify(feed()).includes(board.id), 'another person\'s board is in the feed');
 });
 
+await test('DESK-30 a finished task is done in the widget too: not "Now", not "Up next", and its box is locked', async () => {
+  const { w, today, task, feed } = await person();
+  const [a, b] = [task('Finished work', today), task('Open work', today)];
+  w.PersonalPlanner.addTaskToDay(a.id, today, 9, { silent: true });
+  w.PersonalPlanner.addTaskToDay(b.id, today, 10, { silent: true });
+  w.DataStore.put('plans', { ...w.PersonalPlanner.getPlan(today), top: [{ taskId: a.id, text: '', done: false }, { taskId: b.id, text: '', done: false }, null] });
+  w.TaskManager.moveTask(a.id, 'done');
+  const f = feed();
+  eq(f.days[0].blocks.map(x => [x.title, x.done]), [['Finished work', true], ['Open work', false]]);
+  eq(f.days[0].focus.map(x => [x.title, x.done]), [['Finished work', true], ['Open work', false]]);
+  eq(f.days[0].counts, { blocks: 2, done: 1, due: 0 });
+  const view = (call, hour) => w.run(`WidgetView.${call.replace('NOW', `{ date: '${today}', hour: ${hour}, minute: 0 }`)}`);
+  const up = view('upNext(WidgetFeed.build(), NOW)', 9);
+  eq([up.label, up.item.title], ['Up next', 'Open work']);
+  const boxes = view(`body(WidgetFeed.build(), 'today', NOW)`, 9).match(/<input type="checkbox"[^>]*>/g);
+  eq(boxes.map(x => [/ checked/.test(x), / disabled/.test(x)]), [[true, true], [false, false], [true, true], [false, false]]);
+  // One ticked by hand can still be unticked.
+  w.PersonalPlanner.setBlockDone(today, f.days[0].blocks[1].id, true);
+  ok(!/ disabled/.test(view(`body(WidgetFeed.build(), 'today', NOW)`, 9).match(/<input type="checkbox" data-block[^>]*>/g)[1]), 'a ticked block is locked');
+  eq(w.PersonalPlanner.getPlan(today).blocks[0].done, false, 'the plan itself was changed');
+});
+
 /* ═════════ W2. Widget view ═════════ */
 group('W2. Widget view');
 

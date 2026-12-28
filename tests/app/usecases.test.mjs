@@ -1166,6 +1166,23 @@ await test('UC-L11 a note the server refuses leaves no trace and nobody hears of
   eq(T.getComments(design.id).filter(c => c.kind === 'handover').map(c => c.text), ['Kept']);
 });
 
+await test('UC-L12 a finished task is not unfinished work: its unticked block and Top 3 slot stay on their day', async () => {
+  const { w, P, a, b, today, tomorrow, putPlan } = await planner();
+  putPlan(today, { top: [{ text: '', taskId: a.id, done: false }, { text: '', taskId: b.id, done: false }, null], blocks: [block('b1', 9, 'Write report', a.id), block('b3', 14, 'Call bank', b.id)] });
+  w.TaskManager.moveTask(a.id, 'done');
+  const r = P.rollOver(today);
+  eq([r.moved.blocks, r.moved.top, r.kept], [1, 1, 0]);
+  eq([P.getPlan(today).blocks.map(x => x.id), P.getPlan(tomorrow).blocks.map(x => x.id)], [['b1'], ['b3']]);
+  eq([P.getPlan(today).top.map(s => s && s.taskId), P.getPlan(tomorrow).top.map(s => s && s.taskId)], [[a.id, null, null], [b.id, null, null]]);
+  ok(r.undo().ok && P.getPlan(today).blocks.length === 2, 'undo');
+  w.TaskManager.moveTask(b.id, 'done');
+  const again = P.rollOver(today);
+  ok(!again.ok && /nothing unfinished/i.test(again.msg), JSON.stringify(again));
+  // A task that was deleted is not finished: its block still moves, as before.
+  putPlan(today, { top: [null, null, null], blocks: [block('b9', 9, 'Old name', 'gone')] });
+  ok(P.rollOver(today).ok, 'a block without its task no longer moves');
+});
+
 /* ═════════ M. Quiet hours ═════════ */
 group('M. Quiet hours: your working window and focus');
 
