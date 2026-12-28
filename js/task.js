@@ -19,6 +19,8 @@ const TaskManager = (() => {
   const fail = msg => ({ ok: false, msg });
 
   const COMMENT_MAX = 2000; // firestore.rules refuses longer ones
+  const HANDOVER_MAX = 200;
+  const REPEATS = { daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week', biweekly: 'Every 2 weeks', monthly: 'Every month' };
 
   /* ── Deleted, but can still be undone (personal boards) ──
      The task is hidden at once and really deleted, with its comments, when the Undo toast
@@ -216,6 +218,87 @@ const TaskManager = (() => {
     return ids.filter(id => existing.includes(id) || allowed.includes(id)).filter(stillMember);
   }
 
+  /* ── Repeating tasks (personal and shared boards) ──
+     When one is finished, the next opens in To Do with the next due date and takes the repetition
+     over; the finished one stays as history. Fields: repeat (a key of REPEATS), repeatDay (the day
+     of the month, so the 31st survives February) and repeatOf (the first task of the series).
+     On a shared board other people's clients write these too, so they are checked when used. */
+  const cleanRepeat = value => (typeof value === 'string' && Object.hasOwn(REPEATS, value) ? value : '');
+  const mayRepeat = (project, parentTaskId) => !!project && project.scope !== 'org' && !parentTaskId;
+  const isDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const daysBetween = (from, to) => Math.round((Utils.parseDay(to) - Utils.parseDay(from)) / 86400000);
+
+  function repeatDayOf(task) {
+    const day = task.repeatDay;
+    return Number.isInteger(day) && day >= 1 && day <= 31 ? day : Number(task.dueDate.slice(8));
+  }
+
+  /** The first date of the series after the task's due date that has not passed yet, or null. */
+  function nextDue(task, today = Utils.dayStr()) {
+    const repeat = cleanRepeat(task.repeat);
+    if (!repeat || !isDay(task.dueDate) || !Utils.parseDay(task.dueDate)) return null;
+    let next;
+    if (repeat === 'monthly') {
+      const due = Utils.parseDay(task.dueDate);
+      const now = Utils.parseDay(today);
+      const inMonths = n => {
+        const last = new Date(due.getFullYear(), due.getMonth() + n + 1, 0);
+        return Utils.dayStr(new Date(last.getFullYear(), last.getMonth(), Math.min(repeatDayOf(task), last.getDate())));
+      };
+      const n = Math.max(1, (now.getFullYear() - due.getFullYear()) * 12 + now.getMonth() - due.getMonth());
+      next = inMonths(n) < today ? inMonths(n + 1) : inMonths(n);
+    } else if (repeat === 'weekdays') {
+      next = Utils.addDays(task.dueDate, Math.max(1, daysBetween(task.dueDate, today)));
+      while ([0, 6].includes(Utils.parseDay(next).getDay())) next = Utils.addDays(next, 1);
+    } else {
+      const step = { daily: 1, weekly: 7, biweekly: 14 }[repeat];
+      next = Utils.addDays(task.dueDate, step * Math.max(1, Math.ceil(daysBetween(task.dueDate, today) / step)));
+    }
+    return isDay(next) ? next : null;
+  }
+
+  /** Opens the task that follows a repeating one, unless it is already there. Returns it, or null when none can come. */
+  function openNext(task) {
+    const project = ProjectManager.getById(task.projectId);
+    const dueDate = mayRepeat(project, task.parentTaskId) && PermissionGuard.canCreateTaskIn(project) ? nextDue(task) : null;
+    if (!dueDate) return null;
+    const repeatOf = typeof task.repeatOf === 'string' && /^[\w-]{1,64}$/.test(task.repeatOf) ? task.repeatOf : task.id;
+    // The same id on every device: two people finishing it at once still get one next task.
+    let id = `${repeatOf}_${dueDate}`;
+    const there = getById(id);
+    if (there && id !== task.id && there.projectId === task.projectId && there.status !== 'done' && cleanRepeat(there.repeat)) return there;
+    if (DataStore.get('tasks', id)) id = Utils.uid();
+    const u = me();
+    const assigneeIds = cleanAssignees(project, task.assigneeIds, task.assigneeIds || []);
+    const at = now();
+    const reminder = typeof task.reminder === 'string' && isDay(task.reminder.slice(0, 10))
+      ? Utils.addDays(task.reminder.slice(0, 10), daysBetween(task.dueDate, dueDate)) + task.reminder.slice(10) : '';
+    return DataStore.insert('tasks', {
+      ...task, id, status: 'todo', dueDate, reminder, repeatOf, repeatDay: repeatDayOf(task),
+      assigneeIds: assigneeIds.length ? assigneeIds : [u],
+      createdBy: u, assignedBy: task.assignedBy && ProjectManager.roleOf(project, task.assignedBy) ? task.assignedBy : u,
+      approvedBy: null, approvedAt: null, submittedAt: null, completedAt: null, revisionCount: 0,
+      createdAt: at, updatedAt: at
+    });
+  }
+
+  /** A finished task whose next one is still missing: someone who may not add tasks (an assigned viewer) finished it. */
+  function canRepeatNow(task) {
+    return !!task && task.status === 'done' && PermissionGuard.canEditTask(task)
+      && PermissionGuard.canCreateTaskIn(ProjectManager.getById(task.projectId))
+      && mayRepeat(ProjectManager.getById(task.projectId), task.parentTaskId) && !!nextDue(task);
+  }
+
+  function repeatNow(id) {
+    const task = getById(id);
+    const next = canRepeatNow(task) ? openNext(task) : null;
+    if (!next) return fail('There is no next task to open');
+    DataStore.update('tasks', id, { repeat: '', updatedAt: now() });
+    return { ok: true, task: next, msg: nextText(next).trim() };
+  }
+
+  const nextText = next => (next ? ` The next one is due ${Utils.fmtShort(next.dueDate)}.` : '');
+
   /* ── Create / Update ── */
   function create(data) {
     const project = ProjectManager.getById(data.projectId);
@@ -229,6 +312,8 @@ const TaskManager = (() => {
       if (parent.parentTaskId) return fail('Tasks can only be split one level deep');
       if (!PermissionGuard.canDelegate(parent)) return fail('You cannot delegate from this task');
     }
+    const repeat = mayRepeat(project, data.parentTaskId) ? cleanRepeat(data.repeat) : '';
+    if (repeat && !data.dueDate) return fail('A repeating task needs a due date');
     const assigneeIds = cleanAssignees(project, data.assigneeIds);
     if (!assigneeIds.length) return fail('Pick at least one person you are allowed to assign');
 
@@ -257,9 +342,11 @@ const TaskManager = (() => {
       revisionCount: 0,
       dueDate: data.dueDate || '',
       reminder: data.reminder || '',
+      repeat,
       createdAt: now(),
       updatedAt: now()
     };
+    if (repeat) task.repeatDay = repeatDayOf({ dueDate: task.dueDate });
     // Someone who cannot approve their own task starts it no further than review.
     if (task.status === 'done' && task.requiresApproval && !PermissionGuard.canReview(task)) task.status = 'inreview';
     if (task.status === 'done') task.completedAt = now();
@@ -275,11 +362,12 @@ const TaskManager = (() => {
       addActivity(saved.parentTaskId, 'delegate', saved.title + (team ? ' → ' + assigneeIds.map(OrgManager.userName).join(', ') : ''));
       if (saved.status === 'done') checkParentReady(saved);
     }
-    NotificationManager.showToast('created', `Task "${saved.title}" created`);
-    return { ok: true, task: saved };
+    const next = canRepeatNow(saved) ? repeatNow(saved.id).task : null;
+    NotificationManager.showToast('created', `Task "${saved.title}" created${next ? '.' + nextText(next) : ''}`);
+    return { ok: true, task: getById(saved.id) };
   }
 
-  /** A copy in To Do on the same board. Comments, approval history and the reminder are not copied. */
+  /** A copy in To Do on the same board. Comments, approval history, the reminder and the repetition are not copied. */
   function duplicate(id) {
     const task = getById(id);
     if (!task || !PermissionGuard.canViewTask(task)) return fail('Task not found');
@@ -318,6 +406,13 @@ const TaskManager = (() => {
     if (data.reminder !== undefined) patch.reminder = data.reminder;
     if (data.requiresApproval !== undefined && task.scope === 'org') patch.requiresApproval = !!data.requiresApproval;
 
+    const repeats = mayRepeat(project, task.parentTaskId);
+    const repeat = repeats ? cleanRepeat(data.repeat !== undefined ? data.repeat : task.repeat) : '';
+    const due = data.dueDate !== undefined ? data.dueDate : task.dueDate;
+    if (repeat && !due) return fail('A repeating task needs a due date');
+    if (repeats && data.repeat !== undefined) patch.repeat = repeat;
+    if (repeat && (repeat !== task.repeat || due !== task.dueDate)) patch.repeatDay = repeatDayOf({ dueDate: due });
+
     let added = [];
     if (data.assigneeIds) {
       const next = cleanAssignees(project, data.assigneeIds, task.assigneeIds || []);
@@ -337,11 +432,14 @@ const TaskManager = (() => {
       notify(watchers(updated).filter(w => !added.includes(w)), 'updated', updated, 'updated');
     }
 
+    let next = null;
     if (data.status && data.status !== task.status) {
       const moved = moveTask(id, data.status, { silent: true });
       if (!moved.ok) return { ok: true, task: getById(id), warning: moved.msg };
+      next = moved.next;
     }
-    NotificationManager.showToast('updated', `Task "${updated.title}" updated`);
+    if (canRepeatNow(getById(id))) next = repeatNow(id).task;
+    NotificationManager.showToast('updated', `Task "${updated.title}" updated${next ? '.' + nextText(next) : ''}`);
     return { ok: true, task: getById(id) };
   }
 
@@ -390,6 +488,8 @@ const TaskManager = (() => {
       patch.completedAt = now();
       if (approving) { patch.approvedBy = u; patch.approvedAt = now(); }
     }
+    const next = toStatus === 'done' ? openNext(task) : null;
+    if (next) patch.repeat = '';
     if (task.status === 'done' && toStatus !== 'done') {
       patch.completedAt = null; patch.approvedBy = null; patch.approvedAt = null;
     }
@@ -408,8 +508,9 @@ const TaskManager = (() => {
       }
     }
     if (toStatus === 'done') checkParentReady(updated);
-    if (opts.silent) return { ok: true, task: updated };
-    const message = `"${updated.title}" moved to ${STATUS_LABELS[toStatus]}`;
+    if (opts.silent) return { ok: true, task: updated, next };
+    const waiting = toStatus === 'done' && !next && mayRepeat(project, task.parentTaskId) && nextDue(task);
+    const message = `"${updated.title}" moved to ${STATUS_LABELS[toStatus]}${next ? '.' + nextText(next) : waiting ? '. An editor of this board can open the next one.' : ''}`;
     if (task.scope !== 'personal') {
       NotificationManager.showToast('moved', message);
       return { ok: true, task: updated };
@@ -417,7 +518,15 @@ const TaskManager = (() => {
     const undo = () => {
       const current = getById(id);
       if (me() !== u || !current || current.status !== toStatus) return fail('Nothing to undo: the task has changed since');
-      DataStore.update('tasks', id, { status: task.status, completedAt: task.completedAt || null, updatedAt: now() });
+      const patch = { status: task.status, completedAt: task.completedAt || null, updatedAt: now() };
+      if (next) {
+        // The next one goes too, unless it is already in use: then the series goes on there.
+        const opened = getById(next.id);
+        const unused = opened && opened.updatedAt === next.updatedAt && !getComments(next.id).length;
+        if (unused) DataStore.remove('tasks', next.id);
+        if (unused || !opened) patch.repeat = task.repeat;
+      }
+      DataStore.update('tasks', id, patch);
       return { ok: true, msg: `"${current.title}" is back in ${STATUS_LABELS[task.status]}` };
     };
     NotificationManager.showUndo('moved', message, undo);
@@ -479,12 +588,31 @@ const TaskManager = (() => {
     const body = String(text || '').trim();
     if (!body) return fail('Write a comment first');
     if (body.length > COMMENT_MAX) return fail(`A comment can have up to ${COMMENT_MAX} characters`);
+    return say(task, 'comment', body, 'commented on');
+  }
+
+  /** One line on a company task about where the work stands, left when closing the day. Returns what addComment does. */
+  function addHandover(id, text) {
+    const task = getById(id);
+    if (!canHandOver(task)) return fail('You cannot leave a handover note on this task');
+    const body = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!body) return fail('Write a note first');
+    if (body.length > HANDOVER_MAX) return fail(`A handover note can have up to ${HANDOVER_MAX} characters`);
+    return say(task, 'handover', body, 'left a handover note on');
+  }
+
+  /** An open company task you can see. */
+  function canHandOver(task) {
+    return !!task && task.scope === 'org' && task.status !== 'done' && PermissionGuard.canComment(task);
+  }
+
+  function say(task, kind, body, told) {
     const u = me();
-    const comment = addActivity(id, 'comment', body);
+    const comment = addActivity(task.id, kind, body);
     // People hear about it only once it is really stored; one that was refused leaves no trace.
     const settled = stored => {
       if (!stored) DataStore.discard('comments', comment.id);
-      else if (task.scope !== 'personal' && me() === u) notify(watchers(task), 'comment', task, 'commented on', body.slice(0, 140));
+      else if (task.scope !== 'personal' && me() === u) notify(watchers(task), 'comment', task, told, body.slice(0, 200));
       return stored;
     };
     const stored = DataStore.saved('comments', comment.id);
@@ -593,11 +721,12 @@ const TaskManager = (() => {
   }
 
   return {
-    STATUS_LABELS, PRIORITY_LABELS, STATUSES, COMMENT_MAX, statusesFor,
+    STATUS_LABELS, PRIORITY_LABELS, STATUSES, REPEATS, COMMENT_MAX, HANDOVER_MAX, statusesFor,
     getAll, getById, getVisible, getByProject, getAssignedTo, getAwaitingMyReview,
     getChildren, getChainStats, getFamilyIds,
+    nextDue, repeatOf: task => cleanRepeat(task && task.repeat), canRepeatNow, repeatNow,
     create, duplicate, update, moveTask, submitForReview, approve, requestRevision, requestChange,
-    addComment, getComments, deleteTask, finishDeletes, settleDeletes, deleteByProject, isOverdue, isDueSoon, watchers,
+    addComment, addHandover, canHandOver, getComments, deleteTask, finishDeletes, settleDeletes, deleteByProject, isOverdue, isDueSoon, watchers,
     computeVisibleTo, refreshOrgVisibility, setAssignees
   };
 })();

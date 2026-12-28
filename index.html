@@ -347,6 +347,18 @@
               <input type="datetime-local" class="form-input" id="taskReminder">
             </div>
           </div>
+          <div class="form-group" id="repeatGroup">
+            <label for="taskRepeat">Repeat</label>
+            <select class="form-input" id="taskRepeat" aria-describedby="repeatHint">
+              <option value="">Does not repeat</option>
+              <option value="daily">Every day</option>
+              <option value="weekdays">Every weekday (Mon–Fri)</option>
+              <option value="weekly">Every week</option>
+              <option value="biweekly">Every 2 weeks</option>
+              <option value="monthly">Every month</option>
+            </select>
+            <div class="field-hint" id="repeatHint">When you finish it, the next one opens with its new due date.</div>
+          </div>
           <label class="check-row" id="approvalGroup">
             <input type="checkbox" id="taskRequiresApproval">
             <span><strong>Require approval when completed</strong>
@@ -443,6 +455,19 @@
       <div class="confirm-actions">
         <button class="btn btn-ghost" id="promptCancel">Cancel</button>
         <button class="btn btn-primary" id="promptOk">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════ CLOSE THE DAY: HANDOVER NOTES ═══════════ -->
+  <div class="confirm-overlay" id="handoverOverlay">
+    <div class="confirm-dialog prompt-dialog handover-dialog" role="dialog" aria-modal="true" aria-labelledby="handoverTitle" aria-describedby="handoverMsg">
+      <h4 id="handoverTitle">🌙 Close the day</h4>
+      <p id="handoverMsg">Where does the work stand? Leave a line on today's company tasks if you like; empty ones are skipped. Everyone who can see the task can read its note. Your plan stays private.</p>
+      <div class="handover-list" id="handoverList"></div>
+      <div class="confirm-actions">
+        <button class="btn btn-ghost" id="handoverCancel">Cancel</button>
+        <button class="btn btn-primary" id="handoverOk">Close the day</button>
       </div>
     </div>
   </div>

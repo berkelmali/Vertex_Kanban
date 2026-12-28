@@ -1155,6 +1155,157 @@ await test('UI-32 a link in a review note opens only the link, not the task behi
   }
 });
 
+/* ═════════ U12. Handover note ═════════ */
+group('U12. Handover note');
+
+await test('UI-33 Close the day asks for handover notes on company tasks: keyboard, cancel keeps the text, notes land on the tasks', async () => {
+  const { today, tomorrow } = await freshDay();
+  const ids = await evaluate(`(() => {
+    const me = AuthManager.getCurrentUser().userId;
+    const orgId = AuthManager.getActiveOrgId();
+    const project = ProjectManager.create({ name: 'Handover check', scope: 'org', orgId }).project;
+    const made = ['First', 'Second'].map(title => TaskManager.create({ projectId: project.id, title: title + ' <b>task</b>', assigneeIds: [me] }).task.id);
+    made.forEach((t, i) => PersonalPlanner.addTaskToDay(t, '${today}', 16 + i, { silent: true }));
+    document.getElementById('toastContainer').innerHTML = '';
+    App.renderView();
+    return made;
+  })()`);
+  const open = () => evaluate(`document.getElementById('handoverOverlay').classList.contains('active')`);
+  const field = i => `#handoverList .form-input[data-task-id="${ids[i]}"]`;
+  const notes = i => evaluate(`TaskManager.getComments('${ids[i]}').filter(c => c.kind === 'handover').map(c => c.text)`);
+  await scrollTo(CLOSE_DAY);
+  await click(await centre(CLOSE_DAY));
+  ok(await open(), 'the notes were not asked for');
+  eq(await evaluate(`[...document.querySelectorAll('#handoverList label strong')].map(l => l.textContent)`), ['First <b>task</b>', 'Second <b>task</b>']);
+  await until(`document.activeElement === document.querySelector(${JSON.stringify(field(0))})`, 'the first field to be ready');
+  await type('Half done');
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`Theme.set('${theme}')`);
+    await settle();
+    eq(await lowContrast('#handoverOverlay'), [], `hard to read in ${theme}`);
+  }
+  await evaluate(`Theme.set('light')`);
+  await key('Escape');
+  ok(!(await open()), 'Escape did not close it');
+  eq([await blockIds(tomorrow), await notes(0)], ['', []], 'cancelling closed the day');
+  await click(await centre(CLOSE_DAY));
+  eq(await evaluate(`document.querySelector(${JSON.stringify(field(0))}).value`), 'Half done', 'cancelling lost the text');
+  await until(`document.activeElement === document.querySelector(${JSON.stringify(field(0))})`, 'the first field again');
+  await key('Enter');
+  ok(await open() && await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(field(1))})`), 'Enter should go to the next task');
+  await key('Enter');
+  ok(!(await open()), 'Enter in the last field should close the day');
+  await until(`/Handover note left on 1 task/.test(document.getElementById('toastContainer').textContent)`, 'the message about the note');
+  ok(!/New Comment/.test(await evaluate(`document.getElementById('toastContainer').textContent`)), 'your own note is announced as someone\'s comment');
+  eq([await notes(0), await notes(1)], [['Half done'], []], 'an empty field should leave nothing');
+  ok((await evaluate(`PersonalPlanner.getPlan('${tomorrow}').blocks.length`)) === 4, 'the open work did not move');
+
+  await evaluate(`ModalController.openDetailModal('${ids[0]}')`);
+  await settle();
+  ok(/left a handover note/.test(await evaluate(`document.querySelector('#detailBody .kind-handover').textContent`)), 'the activity does not say what it is');
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`Theme.set('${theme}')`);
+    await settle();
+    eq(await lowContrast('#detailBody'), [], `the task is hard to read in ${theme}`);
+  }
+  await evaluate(`Theme.set('light')`);
+  await closeDetails();
+});
+
+await test('UI-34 a note that could not be saved waits in the task\'s comment box, after what was already there', async () => {
+  const task = await evaluate(`TaskManager.getAll().find(t => t.title.startsWith('First <b>')).id`);
+  await evaluate(`(() => {
+    ModalController.openDetailModal('${task}');
+    const i = document.getElementById('commentInput'); i.value = 'My draft'; i.dispatchEvent(new Event('input', { bubbles: true }));
+    ModalController.closeDetailModal();
+    window.realSaved = DataStore.saved; DataStore.saved = () => Promise.resolve(false);
+    document.getElementById('toastContainer').innerHTML = '';
+    return PersonalPlanner.leaveNotes([{ taskId: '${task}', text: 'Call them' }]).then(() => { DataStore.saved = window.realSaved; });
+  })()`);
+  ok(/comment box/.test(await evaluate(`document.getElementById('toastContainer').textContent`)), 'nothing says where the text is');
+  await evaluate(`ModalController.openDetailModal('${task}')`);
+  eq(await evaluate(`document.getElementById('commentInput').value`), 'My draft\nCall them');
+  await evaluate(`(() => { const i = document.getElementById('commentInput'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await closeDetails();
+});
+
+/* ═════════ U14. Repeating tasks ═════════ */
+group('U14. Repeating tasks');
+
+const titled = title => evaluate(`TaskManager.getAll().filter(t => t.title === ${JSON.stringify(title)}).map(t => ({ id: t.id, status: t.status, dueDate: t.dueDate, repeat: t.repeat }))`);
+const cardOf = id => `#board .task-card[data-task-id="${id}"]`;
+
+await test('UI-36 a repeating task from the form: its card says so, Complete opens the next one, Undo takes it back', async () => {
+  await freshBoard();
+  await noToasts();
+  await evaluate(`ModalController.openTaskModal('todo')`);
+  await until(`document.activeElement === document.getElementById('taskTitle')`, 'the form');
+  await type('Water plants');
+  await scrollTo('#taskRepeat');
+  await evaluate(`(() => { const s = document.getElementById('taskRepeat'); s.value = 'weekly'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`Theme.set('${theme}')`);
+    await settle();
+    eq(await lowContrast('#repeatGroup'), [], `hard to read in ${theme}`);
+  }
+  await click(await centre('#taskModalSave'));
+  ok(await evaluate(`document.getElementById('taskModal').classList.contains('active') && document.getElementById('dueDateError').classList.contains('show')`), 'saved without a due date');
+  const today = await evaluate(`(() => { const d = Utils.dayStr(); document.getElementById('taskDue').value = d; return d; })()`);
+  await click(await centre('#taskModalSave'));
+  const [first] = await titled('Water plants');
+  eq([first.repeat, first.dueDate], ['weekly', today]);
+  await settle();
+  ok(/Every week/.test(await evaluate(`document.querySelector('${cardOf(first.id)} .flag-repeat').textContent`)), 'the card does not say it repeats');
+  for (const theme of ['dark', 'light']) {
+    await evaluate(`Theme.set('${theme}')`);
+    await settle();
+    eq(await lowContrast(`${cardOf(first.id)} .task-card-flags`), [], `the card is hard to read in ${theme}`);
+  }
+
+  await noToasts();
+  await evaluate(`TaskManager.moveTask('${first.id}', 'done')`);
+  await settle();
+  const after = await titled('Water plants');
+  const next = after.find(t => t.id !== first.id);
+  eq([after.length, next.status, next.repeat, next.dueDate], [2, 'todo', 'weekly', await evaluate(`Utils.addDays('${today}', 7)`)]);
+  ok(await onPage(cardOf(next.id)), 'the next one is not on the board');
+  ok(!(await onPage(`${cardOf(first.id)} .flag-repeat`)), 'the finished one still says it repeats');
+  ok((await toasts()).some(m => /The next one is due/.test(m)), 'nothing says when the next one is due');
+  await evaluate(`document.activeElement.blur()`);
+  await press('z', 'KeyZ', 90, 2);
+  await settle();
+  eq((await titled('Water plants')).map(t => [t.id, t.status, t.repeat]), [[first.id, 'todo', 'weekly']]);
+});
+
+await test('UI-37 editing keeps the repetition, deleting says it ends, a missed next one is opened from the details; company tasks do not offer it', async () => {
+  const [task] = await titled('Water plants');
+  await evaluate(`ModalController.openTaskModal(null, '${task.id}')`);
+  eq(await evaluate(`document.getElementById('taskRepeat').value`), 'weekly');
+  await key('Escape');
+  ok(!(await evaluate(`document.getElementById('taskModal').classList.contains('active')`)), 'an unchanged form asked before closing');
+  ok(/will not repeat any more/.test(await evaluate(`ModalController.deleteQuestion(TaskManager.getById('${task.id}'))`)), 'deleting does not say the series ends');
+
+  // As after an assigned viewer finished it: done, and still waiting for its next one.
+  await evaluate(`DataStore.update('tasks', '${task.id}', { status: 'done' })`);
+  await evaluate(`ModalController.openDetailModal('${task.id}')`);
+  await settle();
+  const button = `[...document.querySelectorAll('#detailFooter button')].find(b => /Open the next one/.test(b.textContent))`;
+  ok(/Every week/.test(await evaluate(`document.getElementById('detailBody').textContent`)), 'the details do not say it repeats');
+  await evaluate(`${button}.click()`);
+  await settle();
+  ok(!(await evaluate(`!!${button}`)), 'the button is still there');
+  eq((await titled('Water plants')).map(t => t.status).sort(), ['done', 'todo']);
+  await closeDetails();
+
+  await evaluate(`(() => {
+    const p = ProjectManager.create({ name: 'Repeat check', scope: 'org', orgId: AuthManager.getActiveOrgId() }).project;
+    ProjectManager.setActive(p.id);
+    ModalController.openTaskModal('todo');
+  })()`);
+  eq(await evaluate(`document.getElementById('repeatGroup').offsetHeight`), 0, 'a company task offers to repeat');
+  await key('Escape');
+});
+
 /* ═════════ U4. App Check under the site's CSP ═════════ */
 group('U4. App Check');
 

@@ -1002,6 +1002,66 @@ await test('UC-L7 closing the day changes only your own plan', async () => {
   eq(w.DataStore.get('plans', `${pia}_${tomorrow}`).blocks.map(x => x.id), ['b1']);
 });
 
+/** Can (employee) signed in, with a company task from Olga, one for Ece only, a personal task, and a plan for today. */
+async function handover() {
+  const { w, orgId, project } = await company();
+  const task = (title, people, more = {}) => w.TaskManager.create({ projectId: project.id, title, assigneeIds: people, ...more }).task;
+  const can = id(w, 'can.employee');
+  const api = task('API', [can]);
+  const design = task('Design', [can, id(w, 'zeynep.employee')]);
+  const ece = task('Only for Ece', [id(w, 'ece.employee')]);
+  const finished = task('Finished', [can]);
+  w.DataStore.update('tasks', finished.id, { status: 'done' });
+  await as(w, 'can@t.io');
+  const mine = w.ProjectManager.create({ name: 'Mine', scope: 'personal' }).project;
+  const own = w.TaskManager.create({ projectId: mine.id, title: 'Own' }).task;
+  const today = w.Utils.dayStr();
+  w.DataStore.put('plans', { id: `${can}_${today}`, userId: can, date: today, todos: [], notes: '',
+    top: [{ text: '', taskId: design.id, done: false }, slot('Free text'), null],
+    blocks: [block('b1', 9, 'API', api.id, true), block('b2', 10, 'API again', api.id), block('b3', 11, 'Own', own.id),
+      block('b4', 12, 'Finished', finished.id), block('b5', 13, 'Ece', ece.id), block('b6', 14, 'Gone', 'no-such-task'), block('b7', 15, 'Lunch')] });
+  return { w, P: w.PersonalPlanner, T: w.TaskManager, can, api, design, ece, own, finished, today };
+}
+const inbox = (w, taskId) => w.DataStore.find('notifications', n => n.taskId === taskId && n.type === 'comment');
+
+await test('UC-L8 a handover note can be left on each open company task of the day, ticked or not, and on nothing else', async () => {
+  const { P, today } = await handover();
+  eq(P.handoverTasks(today).map(t => t.title), ['API', 'Design']);
+  eq(P.handoverTasks('2020-01-01'), []);
+});
+
+await test('UC-L9 the note is one line in the task\'s activity, for the people who see the task; the others on it hear about it', async () => {
+  const { w, T, P, can, design, today } = await handover();
+  const before = JSON.stringify(P.getPlan(today));
+  const r = T.addHandover(design.id, '  API is done,\n\ttest it at 11:00  ');
+  ok(r.ok, r.msg);
+  ok(await r.saved, 'not saved');
+  const [note] = T.getComments(design.id).filter(c => c.kind === 'handover');
+  eq([note.text, note.userId], ['API is done, test it at 11:00', can]);
+  eq(note.visibleTo, w.DataStore.get('tasks', design.id).visibleTo);
+  eq(inbox(w, design.id).map(n => n.recipientId).sort(), [id(w, 'olga.owner'), id(w, 'zeynep.employee')].sort());
+  ok(inbox(w, design.id).every(n => /handover/.test(n.text) && n.detail === note.text), 'the notification does not say what it is');
+  eq(JSON.stringify(P.getPlan(today)), before, 'the plan changed');
+});
+
+await test('UC-L10 an empty or too long note, or one on a personal, hidden or finished task, is refused', async () => {
+  const { w, T, api, own, ece, finished } = await handover();
+  const count = () => w.DataStore.find('comments', c => c.kind === 'handover').length;
+  for (const [taskId, text] of [[api.id, ' \n '], [api.id, 'x'.repeat(T.HANDOVER_MAX + 1)], [own.id, 'Hi'], [ece.id, 'Hi'], [finished.id, 'Hi'], ['nope', 'Hi']]) ok(!T.addHandover(taskId, text).ok, `${taskId}: ${text.slice(0, 5)}`);
+  eq(count(), 0);
+  ok(T.addHandover(api.id, 'x'.repeat(T.HANDOVER_MAX)).ok, 'the longest allowed note was refused');
+});
+
+await test('UC-L11 a note the server refuses leaves no trace and nobody hears of it; the caller learns which one', async () => {
+  const { w, P, T, api, design } = await handover();
+  const real = w.DataStore.saved;
+  w.DataStore.saved = (name, docId) => (w.DataStore.get(name, docId).taskId === api.id ? Promise.resolve(false) : real(name, docId));
+  const r = await P.leaveNotes([{ taskId: api.id, text: 'Lost?' }, { taskId: design.id, text: 'Kept' }]);
+  eq([r.sent, r.failed], [1, [{ taskId: api.id, text: 'Lost?' }]]);
+  eq([T.getComments(api.id).filter(c => c.kind === 'handover').length, inbox(w, api.id).length], [0, 0]);
+  eq(T.getComments(design.id).filter(c => c.kind === 'handover').map(c => c.text), ['Kept']);
+});
+
 /* ═════════ M. Quiet hours ═════════ */
 group('M. Quiet hours: your working window and focus');
 
@@ -1673,7 +1733,7 @@ group('Links in text');
 /** What linkText made of a text: [address, shown text] of every link. */
 const linksIn = (w, text) => [...w.Utils.linkText(text).matchAll(/<a [^>]*href="([^"]*)"[^>]*>([^<]*)<\/a>/g)].map(m => [m[1], m[2]]);
 
-await test('UC-L1 addresses in a text become links that open in a new tab; the rest of the text stays as typed', async () => {
+await test('UC-Q1 addresses in a text become links that open in a new tab; the rest of the text stays as typed', async () => {
   const { Utils } = newWorld();
   eq(Utils.linkText('See https://example.com/a?b=1&c=2 and <b>'),
     'See <a class="text-link" href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">https://example.com/a?b=1&amp;c=2</a> and &lt;b&gt;');
@@ -1684,7 +1744,7 @@ await test('UC-L1 addresses in a text become links that open in a new tab; the r
   for (const empty of ['', null, undefined]) eq(Utils.linkText(empty), '');
 });
 
-await test('UC-L2 a link ends where the address ends: sentence marks, brackets, quotes and Turkish suffixes stay outside', async () => {
+await test('UC-Q2 a link ends where the address ends: sentence marks, brackets, quotes and Turkish suffixes stay outside', async () => {
   const w = newWorld();
   const only = text => linksIn(w, text).map(l => l[1]);
   eq(only('Bak: https://a.test/x. Sonra https://b.test, https://c.test! https://d.test?'), ['https://a.test/x', 'https://b.test', 'https://c.test', 'https://d.test']);
@@ -1694,12 +1754,182 @@ await test('UC-L2 a link ends where the address ends: sentence marks, brackets, 
   eq(only('https://a.test/çalışma?q=ş'), ['https://a.test/çalışma?q=ş']);
 });
 
-await test('UC-L3 what only looks like an address stays text', async () => {
+await test('UC-Q3 what only looks like an address stays text', async () => {
   const w = newWorld();
   for (const text of ['example.com', 'ada@www.example.com', 'http://', 'https://...', 'www.', 'www.x', 'www..com', 'xhttps://a.test', 'awww.a.test', 'v1.2.3', 'and/or', 'https:/a.test']) {
     eq(linksIn(w, text), [], text);
     eq(w.Utils.linkText(text), w.Utils.esc(text), text);
   }
+});
+
+/* ═════════ R. Repeating tasks ═════════ */
+group('R. Repeating tasks');
+
+const openOnes = (w, title) => w.TaskManager.getAll().filter(t => t.title === title && t.status !== 'done');
+/** A person with a private board; add() makes a task there. */
+async function alone() {
+  const w = newWorld();
+  await signUp(w, 'Ada Lovelace', 'ada@t.io');
+  const project = w.ProjectManager.create({ name: 'Home' }).project;
+  const today = w.Utils.dayStr();
+  const add = data => w.TaskManager.create({ projectId: project.id, title: 'Report', dueDate: today, repeat: 'weekly', ...data });
+  return { w, T: w.TaskManager, project, today, add };
+}
+
+await test('UC-R1 the next date: every day, weekday, week, two weeks and month; dates that have passed are skipped', async () => {
+  const { nextDue } = newWorld().TaskManager;
+  const next = (repeat, dueDate, today, more = {}) => nextDue({ repeat, dueDate, ...more }, today);
+  eq([next('daily', '2026-12-31', '2026-12-31'), next('daily', '2026-12-28', '2026-12-31'), next('daily', '2027-01-05', '2026-12-31')], ['2027-01-01', '2026-12-31', '2027-01-06']);
+  // 2027-01-01 is a Friday.
+  eq([next('weekdays', '2027-01-01', '2027-01-01'), next('weekdays', '2026-12-28', '2027-01-02'), next('weekdays', '2027-01-04', '2027-01-04')], ['2027-01-04', '2027-01-04', '2027-01-05']);
+  eq([next('weekly', '2026-12-28', '2026-12-24'), next('weekly', '2026-12-28', '2026-12-29'), next('weekly', '2026-12-07', '2026-12-28'), next('weekly', '2026-12-07', '2026-12-29')], ['2027-01-04', '2027-01-04', '2026-12-28', '2027-01-04']);
+  eq([next('biweekly', '2026-12-28', '2026-12-28'), next('biweekly', '2026-12-01', '2026-12-28')], ['2027-01-11', '2026-12-29']);
+  eq([next('monthly', '2026-12-15', '2026-12-15'), next('monthly', '2026-09-15', '2026-12-16'), next('monthly', '2026-09-15', '2026-12-15')], ['2027-01-15', '2027-01-15', '2026-12-15']);
+  // Daylight saving changes (Mar 28 and Oct 31, 2027 in most of Europe) must not shift a day.
+  eq([next('weekly', '2027-03-22', '2027-04-05'), next('weekly', '2027-10-25', '2027-11-08')], ['2027-04-05', '2027-11-08']);
+  eq([next('weekly', '1990-01-01', '2026-12-28'), next('', '2026-12-28', '2026-12-28'), next('weekly', '', '2026-12-28')], ['2026-12-28', null, null]);
+});
+
+await test('UC-R2 a task on the 31st falls on the last day of short months and returns to the 31st', async () => {
+  const { w, T, add } = await alone();
+  let task = add({ repeat: 'monthly', dueDate: '2098-12-31' }).task;
+  const dates = [];
+  for (let i = 0; i < 4; i++) {
+    T.moveTask(task.id, 'done', { silent: true });
+    task = openOnes(w, 'Report')[0];
+    T.update(task.id, { title: 'Report', dueDate: task.dueDate, repeat: 'monthly' }); // saving the form unchanged keeps the 31st
+    dates.push(task.dueDate);
+  }
+  eq(dates, ['2099-01-31', '2099-02-28', '2099-03-31', '2099-04-30']);
+  T.update(task.id, { dueDate: '2099-04-10' });
+  eq(T.nextDue(T.getById(task.id), '2099-04-01'), '2099-05-10', 'a new date did not become the day of the month');
+});
+
+await test('UC-R3 finishing a repeating task opens the next one; the finished one stays as history and no longer repeats', async () => {
+  const { w, T, today, add } = await alone();
+  const first = add({ description: 'Numbers', priority: 'high', reminder: `${w.Utils.addDays(today, -1)}T09:30` }).task;
+  T.addComment(first.id, 'About this week');
+  T.moveTask(first.id, 'inprogress');
+  eq(T.getAll().filter(t => t.title === 'Report').length, 1, 'the next one came too early');
+  ok(T.moveTask(first.id, 'done').ok);
+  const [next, ...others] = openOnes(w, 'Report');
+  ok(next && !others.length, 'not exactly one next task');
+  eq([next.status, next.dueDate, next.repeat, next.description, next.priority, next.reminder, next.completedAt || null],
+    ['todo', w.Utils.addDays(today, 7), 'weekly', 'Numbers', 'high', `${w.Utils.addDays(today, 6)}T09:30`, null]);
+  eq([T.getById(first.id).status, T.getById(first.id).repeat, T.getComments(next.id).length], ['done', '', 0]);
+  T.moveTask(next.id, 'done');
+  eq(openOnes(w, 'Report').map(t => t.dueDate), [w.Utils.addDays(today, 14)], 'the series stopped');
+  eq(T.getAll().filter(t => t.title === 'Report').length, 3);
+});
+
+await test('UC-R4 Undo takes the next one back too, unless it was already used', async () => {
+  const { w, T, add } = await alone();
+  const first = add().task;
+  ok(T.moveTask(first.id, 'done').undo().ok);
+  eq(openOnes(w, 'Report').map(t => [t.id, t.repeat]), [[first.id, 'weekly']]);
+  for (const use of [n => T.update(n.id, { title: 'Report', priority: 'low' }), n => T.addComment(n.id, 'Started'), n => T.moveTask(n.id, 'inprogress')]) {
+    const task = add({ title: 'Report' }).task;
+    const before = new Set(T.getAll().map(t => t.id));
+    const moved = T.moveTask(task.id, 'done');
+    const next = T.getAll().find(t => !before.has(t.id));
+    await new Promise(r => setTimeout(r, 3)); // a later change has a later time
+    use(next);
+    ok(moved.undo().ok);
+    ok(T.getById(next.id), 'a task in use was removed');
+    eq([T.getById(task.id).status, T.getById(task.id).repeat], ['todo', ''], 'two tasks of one series repeat');
+  }
+});
+
+await test('UC-R5 a finished task that is opened and finished again does not make a second one', async () => {
+  const { w, T, today, add } = await alone();
+  const first = add().task;
+  T.moveTask(first.id, 'done');
+  T.moveTask(first.id, 'todo');
+  T.moveTask(first.id, 'done');
+  eq(openOnes(w, 'Report').length, 1);
+  // The date of the next one was moved back by hand: its own follower must still come.
+  const next = openOnes(w, 'Report')[0];
+  T.update(next.id, { dueDate: today });
+  T.moveTask(next.id, 'done');
+  eq(openOnes(w, 'Report').map(t => [t.dueDate, t.repeat]), [[w.Utils.addDays(today, 7), 'weekly']]);
+  // A next one that was deleted, and can still be undone, does not end a series that goes on without it.
+  const third = openOnes(w, 'Report')[0];
+  const moved = T.moveTask(third.id, 'done');
+  const fourth = openOnes(w, 'Report')[0];
+  T.deleteTask(fourth.id);
+  ok(moved.undo().ok);
+  T.update(third.id, { repeat: 'weekly' });
+  T.moveTask(third.id, 'done');
+  eq(openOnes(w, 'Report').length, 1, 'the series is lost');
+});
+
+await test('UC-R6 repeating needs a due date; company tasks, sub-tasks and duplicates do not repeat', async () => {
+  const { T, today, add } = await alone();
+  ok(!add({ dueDate: '' }).ok, 'created without a date');
+  const task = add().task;
+  ok(!T.update(task.id, { dueDate: '' }).ok, 'the date was taken away');
+  eq(T.getById(task.id).dueDate, today);
+  ok(T.update(task.id, { dueDate: '', repeat: '' }).ok, 'cannot stop repeating');
+  eq(add({ repeat: 'hourly' }).task.repeat, '');
+  const parent = add().task;
+  eq(add({ parentTaskId: parent.id }).task.repeat, '', 'a sub-task repeats');
+  eq(T.duplicate(parent.id).task.repeat, '', 'a copy repeats');
+  const c = await company();
+  const work = c.w.TaskManager.create({ projectId: c.project.id, title: 'Payroll', dueDate: today, repeat: 'weekly', assigneeIds: [id(c.w, 'olga.owner')] }).task;
+  c.w.TaskManager.update(work.id, { repeat: 'weekly' });
+  c.w.TaskManager.moveTask(work.id, 'done');
+  eq([c.w.TaskManager.getById(work.id).repeat, openOnes(c.w, 'Payroll').length], ['', 0]);
+});
+
+await test('UC-R7 it also goes on when the task is finished in the form, or was already done when it began to repeat', async () => {
+  const { w, T, today, add } = await alone();
+  const weekLater = [w.Utils.addDays(today, 7)];
+  T.update(add({ title: 'A' }).task.id, { status: 'done' });
+  add({ title: 'B', status: 'done' });
+  const c = add({ title: 'C', status: 'done', repeat: '' }).task;
+  T.update(c.id, { repeat: 'weekly' });
+  for (const title of ['A', 'B', 'C']) eq(openOnes(w, title).map(t => t.dueDate), weekLater, title);
+  eq(T.getAll().filter(t => t.status === 'done' && t.repeat).length, 0);
+});
+
+await test('UC-R8 shared board: the same people get the next one; after a viewer finishes, an editor opens it', async () => {
+  const w = newWorld();
+  await signUp(w, 'Olga Owner', 'olga@t.io');
+  await signUp(w, 'Can Editor', 'can@t.io');
+  await signUp(w, 'Vera Viewer', 'vera@t.io');
+  const [olga, can, vera] = ['olga.owner', 'can.editor', 'vera.viewer'].map(h => id(w, h));
+  await as(w, 'olga@t.io');
+  const board = w.ProjectManager.create({ name: 'Flat' }).project.id;
+  for (const [who, role] of [['can', 'editor'], ['vera', 'viewer']]) {
+    await as(w, 'olga@t.io');
+    const { code } = w.InviteManager.createProjectLink(board, role).invite;
+    await as(w, `${who}@t.io`);
+    ok((await w.InviteManager.acceptCode(code)).ok);
+  }
+  await as(w, 'olga@t.io');
+  const T = w.TaskManager;
+  const today = w.Utils.dayStr();
+  const first = T.create({ projectId: board, title: 'Bins', dueDate: today, repeat: 'weekly', assigneeIds: [can, vera] }).task;
+  await as(w, 'can@t.io');
+  T.moveTask(first.id, 'done');
+  const next = openOnes(w, 'Bins')[0];
+  eq([[...next.assigneeIds].sort(), next.createdBy, next.assignedBy, next.scope], [[can, vera].sort(), can, olga, 'shared']);
+  ok(!T.canRepeatNow(T.getById(first.id)));
+
+  await as(w, 'vera@t.io');
+  ok(T.moveTask(next.id, 'done').ok, 'an assigned viewer could not finish it');
+  eq([openOnes(w, 'Bins').length, T.getById(next.id).repeat, T.canRepeatNow(T.getById(next.id)), T.repeatNow(next.id).ok], [0, 'weekly', false, false]);
+  await as(w, 'can@t.io');
+  ok(T.canRepeatNow(T.getById(next.id)));
+  ok(T.repeatNow(next.id).ok);
+  eq(openOnes(w, 'Bins').map(t => t.dueDate), [w.Utils.addDays(today, 14)]);
+  ok(!T.repeatNow(next.id).ok, 'opened twice');
+
+  // Someone who left the board is not on the next one.
+  await as(w, 'olga@t.io');
+  w.ProjectManager.removeMember(board, vera);
+  T.moveTask(openOnes(w, 'Bins')[0].id, 'done');
+  eq(openOnes(w, 'Bins')[0].assigneeIds, [can]);
 });
 
 process.exit(summary() ? 1 : 0);

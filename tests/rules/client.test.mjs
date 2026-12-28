@@ -136,6 +136,25 @@ await check('C4 a manager makes a company board and deletes it; the owner delete
   ok(!(await stored('projects', a)) && !(await stored('projects', b)) && !(await stored('members', `${org}_mert`)), 'something is left');
 });
 
+await check('C6 closing the day with a handover note on a company task; the owner reads it', async () => {
+  const board = worked(olga.ProjectManager.create({ name: 'Website', scope: 'org', orgId: org }), 'board').project.id;
+  const task = worked(olga.TaskManager.create({ projectId: board, title: 'API', assigneeIds: ['can'] }), 'task').task.id;
+  await olga.saved();
+  can.AuthManager.setActiveOrg(org);
+  await until(() => can.TaskManager.getById(task) && can.DataStore.boardLoaded(board), 'the task');
+  const today = can.Utils.dayStr();
+  worked(can.PersonalPlanner.addTaskToDay(task, today, 9, { silent: true }), 'plan');
+  await can.saved();
+  ok(can.PersonalPlanner.handoverTasks(today).length === 1, 'the task is not offered');
+  worked(can.PersonalPlanner.rollOver(today, { silent: true }), 'close');
+  const r = await can.PersonalPlanner.leaveNotes([{ taskId: task, text: 'API done, test at 11:00' }]);
+  ok(r.sent === 1 && !r.failed.length, 'the note was not saved');
+  await can.saved();
+  const note = () => olga.TaskManager.getComments(task).find(c => c.kind === 'handover');
+  await until(note, 'the note at the owner');
+  ok(note().text === 'API done, test at 11:00' && note().userId === 'can', 'a different note');
+});
+
 console.log('Shared board');
 await check('C5 share a personal board: one joins by link, one by Vertex ID; roles change, both leave, it is private again', async () => {
   const board = worked(olga.ProjectManager.create({ name: 'Weekend' }), 'board').project.id;
@@ -162,6 +181,48 @@ await check('C5 share a personal board: one joins by link, one by Vertex ID; rol
   ok((await stored('projects', board)).scope === 'personal' && (await stored('invites', link)).revoked && (await stored('invites', direct)).revoked, 'still shared');
   worked(olga.ProjectManager.deleteProject(board), 'delete');
   await olga.saved();
+});
+
+await check('C7 a repeating task on a shared board: editor, assigned viewer and owner finish it; the next one comes each time', async () => {
+  const board = worked(olga.ProjectManager.create({ name: 'Flat' }), 'board').project.id;
+  const codes = ['editor', 'viewer'].map(role => worked(olga.InviteManager.createProjectLink(board, role), 'link').invite.code);
+  await olga.saved();
+  worked(await can.InviteManager.acceptCode(codes[0]), 'join');
+  worked(await vera.InviteManager.acceptCode(codes[1]), 'join');
+  await Promise.all([can.saved(), vera.saved()]);
+  await until(() => olga.ProjectManager.getById(board).members.length === 2, 'both members');
+  const today = olga.Utils.dayStr();
+  const first = worked(olga.TaskManager.create({ projectId: board, title: 'Bins', dueDate: today, repeat: 'weekly', assigneeIds: ['can', 'vera'] }), 'task').task.id;
+  await olga.saved();
+  const open = w => w.TaskManager.getByProject(board).filter(t => t.status !== 'done');
+  const due = weeks => olga.Utils.addDays(today, 7 * weeks);
+
+  await until(() => can.TaskManager.getById(first), 'the task');
+  worked(can.TaskManager.moveTask(first, 'done'), 'the editor finishes');
+  await can.saved();
+  await until(() => open(vera).length === 1 && open(vera)[0].dueDate === due(1), 'the second one');
+  const second = open(vera)[0].id;
+  worked(vera.TaskManager.moveTask(second, 'done'), 'the viewer finishes');
+  await vera.saved();
+  await until(() => olga.TaskManager.canRepeatNow(olga.TaskManager.getById(second)), 'the finished one at the owner');
+  worked(olga.TaskManager.repeatNow(second), 'the owner opens the next');
+  await olga.saved();
+  await until(() => open(can).length === 1 && open(can)[0].dueDate === due(2), 'the third one');
+  ok((await stored('projects', board, 'tasks', open(can)[0].id)).createdBy === 'olga', 'not stored');
+  ok((await stored('projects', board, 'tasks', second)).repeat === '', 'the finished one still repeats');
+});
+
+await check('C8 two people finish a repeating task at the same moment: one next task, not two', async () => {
+  const board = olga.ProjectManager.getAll().find(p => p.name === 'Flat').id;
+  const open = w => w.TaskManager.getByProject(board).filter(t => t.status !== 'done');
+  await until(() => open(olga).length === 1 && open(can).length === 1, 'the open task');
+  const last = open(olga)[0].id;
+  olga.TaskManager.moveTask(last, 'done');
+  can.TaskManager.moveTask(last, 'done');
+  const answers = await Promise.allSettled([olga.saved(), can.saved()]);
+  ok(answers.filter(a => a.status === 'rejected').length <= 1, 'both were refused');
+  await until(() => open(olga).length === 1 && open(can).length === 1 && open(can)[0].createdBy === open(olga)[0].createdBy, 'the same next task for both');
+  ok(open(olga)[0].id === open(can)[0].id && open(olga)[0].id !== last && open(olga)[0].repeat === 'weekly', 'the series stopped or split');
 });
 
 [olga, mert, can, vera].forEach(w => w.run('CloudBackend').adapter.disconnect());
