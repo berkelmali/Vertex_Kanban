@@ -36,6 +36,7 @@ const App = (() => {
     bindAuth();
     bindShell();
     Palette.init();
+    Tour.init();
     SignInScene.init($('authScene'));
     Router.init(renderView);
 
@@ -492,6 +493,7 @@ const App = (() => {
 
   /* ═════════ VIEWS ═════════ */
   function showAuthView() {
+    Tour.close({ restore: false });
     document.title = 'Vertex KANBAN System';
     // Signed out: the next person does not start on this one's page. A link opened before signing in stays.
     if ($('appView').classList.contains('active')) history.replaceState(null, '', location.pathname + location.search);
@@ -510,6 +512,7 @@ const App = (() => {
   }
 
   function showAppView() {
+    Tour.close({ restore: false });
     $('authView').classList.remove('active');
     $('appView').classList.add('active');
     NotificationManager.primeSeen();
@@ -982,6 +985,7 @@ const App = (() => {
       NotificationManager.showToast('info', 'This task is no longer available.');
       return;
     }
+    Tour.close({ restore: false }); // the desktop widget opens tasks too, and on this board the address stays the same
     if (task.scope === 'org' && task.orgId !== AuthManager.getActiveOrgId()) AuthManager.setActiveOrg(task.orgId);
     Router.go('board', task.projectId);
     ModalController.openDetailModal(taskId);
