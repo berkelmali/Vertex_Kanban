@@ -1805,6 +1805,56 @@ await test('UI-79 the ways on fit under the picture on every screen, big enough 
   eq(bad, []);
 });
 
+await test('UI-80 the page behind the tour neither scrolls nor shows a scroll bar, and is where you left it afterwards', async () => {
+  await signOut();
+  const wheel = async () => { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 200, y: 400, deltaX: 0, deltaY: 200 }); await sleep(400); };
+  const page = () => evaluate(`[scrollY, innerWidth - document.documentElement.clientWidth > 0]`);
+  try {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`scrollTo({ top: 40, behavior: 'instant' })`); await settle();
+    eq(await page(), [40, true], 'the sign-in page no longer scrolls here: the test shows nothing');
+    await evaluate(`Tour.start()`); await settle();
+    await wheel();
+    eq(await page(), [40, false], 'with the tour open');
+    await key('Escape');
+    eq(await page(), [40, true], 'after closing');
+  } finally { await evaluate(`Tour.close(); scrollTo({ top: 0, behavior: 'instant' })`); await send('Emulation.clearDeviceMetricsOverride'); await signInDemo(); }
+});
+
+await test('UI-81 the second half of a double-click on Watch again does not skip the opening scene', async () => {
+  await toEnd();
+  await press1('again');
+  const at = await centre(T('next'));
+  for (const type of ['mousePressed', 'mouseReleased']) await mouse(type, at, { button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 2 });
+  await settle();
+  eq((await tour()).scene, 'open', 'skipped');
+  await press1('next'); await tourAt('type', 'waiting');
+  await key('Escape');
+});
+
+await test('UI-82 on a touch screen a quick second tap presses none of the ways on; a later one does', async () => {
+  const quickTap = async selector => {
+    const at = await centre(selector);
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await settle();
+  };
+  await openTour();
+  try {
+    await phone();
+    for (let i = 0; i < 4; i++) await evaluate(`document.querySelector('${T('forward')}').click()`);
+    await tourAt('team', 'waiting');
+    await tap(await centre('#tour .task-card'));
+    // Elsewhere than Approve, so the browser does not count the two taps as a double one.
+    await quickTap('#tour .tour-sheet [data-tour="approve"]');
+    await quickTap(T('board'));
+    eq([(await tour()).open, (await tour()).scene], [true, 'end'], 'the quick tap pressed it');
+    await sleep(500);
+    await quickTap(T('board'));
+    eq((await tour()).open, false, 'a deliberate tap did nothing');
+  } finally { await evaluate(`Tour.close()`); await phoneOff(); }
+});
+
 /* ═════════ U4. App Check under the site's CSP ═════════ */
 group('U4. App Check');
 

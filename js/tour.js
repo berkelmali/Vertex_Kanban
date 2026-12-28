@@ -118,7 +118,8 @@ const Tour = (() => {
   let run = 0; // which playing of a scene this is: whatever belongs to an earlier one is over
   const moving = new Set(); // the film's animations in this scene
   let dragging = null; // the card being dragged
-  let shownAt = 0; // when the card window or the end's buttons came up
+  let shownAt = 0; // when the card window or the scene's buttons came up
+  let restarted = false; // by Watch again: the opening scene's Next may then get the rest of that double-click
   let draggedUntil = 0; // the click that may follow a drag is not a click
   let idleTimer = 0;
   let pulseTimer = 0;
@@ -868,7 +869,8 @@ const Tour = (() => {
     $('tour').querySelector('.task-card').focus({ preventScroll: true });
   }
 
-  /** The second half of a double-click or double-tap falls on what the first one brought up: the card window or the end's buttons. */
+  /** The second half of a double-click or double-tap falls on what the first one brought up: the card window, the end's buttons
+      or, after Watch again, the opening's Next. */
   function strayClick(e) {
     // A finger's second tap does not always say that it is one. Keys (detail 0) are never stray.
     return e.detail > 1 || (e.detail === 1 && e.pointerType !== 'mouse' && performance.now() - shownAt < 400);
@@ -958,6 +960,7 @@ const Tour = (() => {
   function watchAgain() {
     task = null;
     onStage('.tour-3d').style.opacity = 0; // the opening's 3D board comes out of the dark, not out of this one
+    restarted = true;
     goTo(0);
   }
 
@@ -998,7 +1001,8 @@ const Tour = (() => {
 
   function onClick(e) {
     const button = e.target.closest('[data-tour]');
-    if (e.target.closest('.tour-veil, .tour-end') && strayClick(e)) return;
+    const broughtUp = e.target.closest('.tour-veil, .tour-end') || (restarted && at === 0 && button?.dataset.tour === 'next');
+    if (broughtUp && strayClick(e)) return;
     if (button) ACTIONS[button.dataset.tour]?.(button);
     else if (e.target.matches('.tour-veil')) closeSheet();
     else if (e.target.closest('.task-card') && cardMove() && performance.now() >= draggedUntil) openSheet();
@@ -1012,6 +1016,7 @@ const Tour = (() => {
     root.innerHTML = FRAME;
     root.hidden = false;
     BEHIND.forEach(id => { $(id).inert = true; });
+    restarted = false;
     steps = matchMedia('(prefers-reduced-motion: reduce)').matches;
     goTo(0);
   }

@@ -1121,6 +1121,7 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
   --slab:#e4d8c4;--slab-edge:#bfae94;--lit:#fffaf0;--shade:#d3c5ae;--gloom:rgba(70,48,18,.2);--cast:rgba(40,26,8,.42);--rim:rgba(255,255,255,.7)}
 [data-theme="dark"] .tour{--slab:#4b3f31;--slab-edge:#2a221a;--lit:#6b5840;--shade:#1c1712;--gloom:rgba(0,0,0,.35);--cast:rgba(0,0,0,.75);--rim:rgba(255,226,180,.3)}
 .tour:focus{outline:none}
+html:has(.tour:not([hidden])){overflow:hidden} /* the page behind stays where it is and shows no scroll bar beside the tour */
 .tour-top,.tour-foot{position:relative;z-index:1;background:#17130f;color:var(--text-primary)} /* z-index: over what the camera brings too near */
 .tour-top{display:flex;align-items:center;gap:14px;padding:14px 24px;flex-shrink:0}
 .tour-brand{display:flex;align-items:center;gap:8px;font-size:14px;letter-spacing:.5px}
@@ -1161,7 +1162,8 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
 .tour-caption{font-size:clamp(18px,2.4vw,26px);font-weight:700;line-height:1.3;text-wrap:balance}
 .tour-hint{font-size:13.5px;line-height:1.5;min-height:1.5em;color:var(--text-secondary);margin-top:6px} /* its line is kept, so the stage does not jump when it comes */
 .tour-controls{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:12px;min-height:40px;align-items:center}
-/* The ways on, in the place of the hint and the controls and as high as they are, so the stage keeps its size. */
+/* The ways on, in the place of the hint and the controls and as high as they are with a hint of one line: on a wide screen
+   the stage keeps its size. On a phone the hints of the scenes before wrap, so there it is a little taller at the end. */
 .tour[data-scene="end"] :is(.tour-hint,.tour-controls){display:none}
 .tour[data-phase="playing"] .tour-end{visibility:hidden}
 .tour-end{margin-top:12px;min-height:66px}
@@ -1289,4 +1291,25 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
   .tour-day .hour-row{min-height:40px}
   .tour-day .hour-label{padding-top:11px}
   .tour-day .hour-slot{padding-block:4px}
+}
+/* A phone on its side: the bars and the columns' heads draw in, so that the card and its button stay whole. */
+@media(max-height:500px){
+  .tour-top{padding-block:6px}
+  .tour-foot{padding-block:6px 8px}
+  .tour-caption{font-size:18px}
+  .tour-hint{margin-top:2px}
+  .tour-controls{margin-top:6px}
+  .tour-end{margin-top:6px;min-height:62px} /* with its margin as high as the hint and the controls */
+  .tour-keys{margin-top:2px}
+  .tour .board{padding-block:8px}
+  .tour .column-header{padding-block:6px}
+  .tour .column-body{padding-block:8px}
+  .tour .task-card{padding-block:10px}
+  .tour .task-card-header{margin-bottom:4px}
+  .tour .task-card-flags{margin-bottom:6px}
+  .tour .task-card:focus-within .task-card-actions{margin-top:8px}
+  .tour-day{padding-block:8px}
+  .tour-day h3{margin-bottom:4px}
+  .tour-day .hour-row{min-height:40px}
+  .tour-3d .box.token{display:none} /* the low stage would show a sliver of it under the top bar */
 }
