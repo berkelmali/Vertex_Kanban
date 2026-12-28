@@ -1674,6 +1674,137 @@ await test('UI-76 at the end the 3D board\'s card lies in Done and stays there; 
   } finally { await evaluate(`Tour.close()`); }
 });
 
+const toEnd = async () => { await openTour(); for (let i = 0; i < 5; i++) await press1('forward'); await tourAt('end', 'rest'); };
+const endButtons = () => evaluate(`[...document.querySelectorAll('#tour .tour-end [data-tour]')].map(b => b.textContent.trim())`);
+
+await test('UI-61 the end offers what fits: your board when signed in, an account or the demo when not', async () => {
+  await toEnd();
+  eq(await endButtons(), ['Go to my board', 'Watch again']);
+  await press1('again'); eq((await tour()).scene, 'open'); await key('Escape');
+  await evaluate(`Router.go('today')`); await until(`document.body.dataset.view === 'today'`, 'Today');
+  await key('h'); for (let i = 0; i < 5; i++) await press1('forward'); await tourAt('end', 'rest');
+  await press1('board'); await until(`document.body.dataset.view === 'board'`, 'the board');
+  eq((await tour()).open, false);
+  await signOut();
+  const fromSignIn = async () => { await scrollTo('#authTourBtn'); await click(await centre('#authTourBtn')); for (let i = 0; i < 5; i++) await press1('forward'); await tourAt('end', 'rest'); };
+  await fromSignIn();
+  eq(await endButtons(), ['Create an account', 'Try the demo company', 'Watch again']);
+  await press1('signup');
+  eq(await evaluate(`[document.getElementById('tour').hidden, document.getElementById('registerForm').classList.contains('hidden')]`), [true, false]);
+  await evaluate(`document.getElementById('loginTab').click()`);
+  await fromSignIn(); await press1('demo');
+  await until(`document.getElementById('appView').classList.contains('active')`, 'the demo');
+  eq((await tour()).open, false);
+});
+
+await test('UI-62 a toast shows above the tour and leads out of it; page change and sign-out close it; live updates do not', async () => {
+  const ids = await freshBoard();
+  await evaluate(`document.querySelector('${card('Alpha')}').focus()`);
+  await key('h');
+  await evaluate(`DataStore.put('tasks', { ...TaskManager.getById('${ids.Alpha}'), title: 'Renamed elsewhere' })`); await settle();
+  eq([(await tour()).open, await evaluate(`document.getElementById('tour').contains(document.activeElement)`)], [true, true], 'a live update took the focus');
+  await key('Escape');
+  eq(await focused(), 'tourBtn', 'the redrawn card is gone, so focus belongs on the button');
+  await noToasts(); await key('h');
+  await evaluate(`NotificationManager.showToast('info', 'Look at this', '${ids.Beta}')`); await settle();
+  const at = await centre('#toastContainer .toast');
+  ok(await evaluate(`!!document.elementFromPoint(${at.x}, ${at.y}).closest('.toast')`), 'the toast is under the tour');
+  await click(at);
+  eq([(await tour()).open, (await boardState()).detailOpen], [false, true], 'same board, so the address did not change');
+  await closeDetails(); await key('h');
+  await evaluate(`location.hash = '#/today'`); await until(`document.body.dataset.view === 'today'`, 'Today');
+  eq((await tour()).open, false, 'page change');
+  await key('h'); await signOut();
+  eq((await tour()).open, false, 'sign-out');
+  await signInDemo();
+});
+
+await test('UI-77 the ways on wait for the scene to rest, take the focus unless you are using something else, and a held key presses none', async () => {
+  const ways = () => evaluate(`document.querySelector('#tour .tour-end').checkVisibility({ visibilityProperty: true })`);
+  const stage = () => evaluate(`document.querySelector('#tour .tour-stage').offsetHeight`);
+  const scene = async () => { const s = await tour(); return [s.open, s.scene, s.phase]; };
+  try {
+    // Step by step: Enter on Approve brings them, and holding it down does not press the first one.
+    await openTour(); for (let i = 0; i < 4; i++) await press1('forward');
+    await tourAt('team', 'waiting'); eq([await focused(), await ways()], ['approve', false]);
+    const height = await stage();
+    const enter = autoRepeat => send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', autoRepeat });
+    await enter(false); await enter(true); await enter(true); await settle();
+    eq([await scene(), await ways(), await focused()], [[true, 'end', 'rest'], true, 'board'], 'step by step');
+    eq(await stage(), height, 'the picture changed its size');
+    await evaluate(`document.querySelector('${T('board')}').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }))`); eq((await tour()).open, true, 'a double-click on what was there before pressed it');
+    // Watch again keeps the version and forgets what you typed.
+    await press1('back'); await press1('back'); await press1('back'); await press1('back');
+    await tourAt('type', 'waiting'); await type(' for Mia'); await key('Enter');
+    eq((await tourCard())[0], 'Send the offer for Mia');
+    for (let i = 0; i < 3; i++) await press1('forward');
+    await press1('again');
+    eq([await scene(), await ways(), await evaluate(`document.querySelector('${T('steps')}').getAttribute('aria-pressed')`)], [[true, 'open', 'rest'], false, 'true']);
+    await press1('forward'); await press1('forward'); eq((await tourCard())[0], 'Send the offer');
+    await key('Escape');
+    // The film: nothing to press while it plays; a button of the top bar keeps the focus.
+    await openFilm(); for (let i = 0; i < 5; i++) await clickNow('forward');
+    eq([await scene(), await ways()], [[true, 'end', 'playing'], false], 'the film');
+    await tourAt('end', 'rest'); eq([await ways(), await focused()], [true, 'board']);
+    await clickNow('back'); await evaluate(`document.querySelector('${T('forward')}').click(); document.querySelector('${T('back')}').focus()`);
+    await tourAt('end', 'rest'); eq([await ways(), await focused()], [true, 'back'], 'the focus was taken away');
+    // Already on the board: the tour goes, the board stays as it is and has the focus.
+    const hash = await evaluate(`location.hash`);
+    await press1('board');
+    eq([(await tour()).open, await evaluate(`location.hash`), await focused()], [false, hash, 'board']);
+    await key('Tab');
+    ok(await evaluate(`!!document.activeElement.closest('#board') && !document.getElementById('board').hasAttribute('tabindex')`), 'Tab does not go on in the board');
+  } finally { await evaluate(`Tour.close()`); }
+});
+
+await test('UI-78 a message\'s Undo leaves the tour open; buttons the sign-in page does not offer are not offered', async () => {
+  const ids = await freshBoard(); await noToasts();
+  try {
+    await evaluate(`TaskManager.moveTask('${ids.Alpha}', 'inprogress')`);
+    await until(`!!document.querySelector('#toastContainer .toast-action')`, 'the Undo button');
+    await openSteps();
+    await click(await centre('#toastContainer .toast-msg')); eq((await tour()).open, true, 'a message that leads nowhere closed the tour');
+    await click(await centre('#toastContainer .toast-action'));
+    eq([(await tour()).open, await evaluate(`TaskManager.getById('${ids.Alpha}').status`)], [true, 'todo']);
+    await key('Escape'); await noToasts();
+    await signOut();
+    await evaluate(`document.getElementById('demoBtn').hidden = true; Tour.start()`);
+    for (let i = 0; i < 5; i++) await clickNow('forward');
+    await tourAt('end', 'rest'); eq(await endButtons(), ['Create an account', 'Watch again']);
+  } finally { await evaluate(`Tour.close(); document.getElementById('demoBtn').hidden = false`); if (await evaluate(`!AuthManager.getCurrentUser()`)) await signInDemo(); await noToasts(); }
+});
+
+await test('UI-79 the ways on fit under the picture on every screen, big enough to tap, with the keys only beside a mouse', async () => {
+  const bad = [];
+  const look = async (where, touch) => {
+    const r = await evaluate(`(() => {
+      const box = e => e.getBoundingClientRect();
+      const all = [...document.querySelectorAll('#tour .tour-end button')];
+      const caption = box(document.querySelector('#tour .tour-caption')).bottom;
+      return { cut: all.filter(b => { const r = box(b); return r.left < 0 || r.right > innerWidth || r.top < caption || r.bottom > innerHeight || !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }).map(b => b.textContent),
+        low: all.filter(b => b.offsetHeight < 44).length, keys: document.querySelector('#tour .tour-keys').checkVisibility(), stage: document.querySelector('#tour .tour-stage').offsetHeight };
+    })()`);
+    if (r.cut.length || (touch && r.low) || r.keys === touch || r.stage < 150) bad.push([where, r]);
+  };
+  const everywhere = async who => {
+    for (const [width, height, touch] of [[1440, 900, false], [1024, 768, false], [812, 375, true], [375, 812, true]]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: touch });
+      await send('Emulation.setTouchEmulationEnabled', { enabled: touch });
+      await evaluate(`Tour.start()`);
+      for (let i = 0; i < 5; i++) await clickNow('forward');
+      await tourAt('end', 'rest'); await look(`${who} ${width} film`, touch);
+      await clickNow('steps'); await tourAt('end', 'rest'); await look(`${who} ${width} steps`, touch);
+      if (width === 1440) for (const theme of ['light', 'dark']) { await evaluate(`Theme.set('${theme}')`); await settle(); bad.push(...(await lowContrast('#tour .tour-foot')).map(l => `${who} ${theme}: ${l}`)); }
+      await evaluate(`Tour.close()`);
+    }
+  };
+  try {
+    await freshBoard(); await noToasts(); await everywhere('signed in');
+    await phoneOff(); await signOut(); await everywhere('signed out');
+  } finally { await evaluate(`Tour.close(); Theme.set('light')`); await phoneOff(); if (await evaluate(`!AuthManager.getCurrentUser()`)) await signInDemo(); await noToasts(); }
+  eq(bad, []);
+});
+
 /* ═════════ U4. App Check under the site's CSP ═════════ */
 group('U4. App Check');
 

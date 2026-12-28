@@ -118,7 +118,7 @@ const Tour = (() => {
   let run = 0; // which playing of a scene this is: whatever belongs to an earlier one is over
   const moving = new Set(); // the film's animations in this scene
   let dragging = null; // the card being dragged
-  let sheetAt = 0; // when the card window opened
+  let shownAt = 0; // when the card window or the end's buttons came up
   let draggedUntil = 0; // the click that may follow a drag is not a click
   let idleTimer = 0;
   let pulseTimer = 0;
@@ -161,6 +161,7 @@ const Tour = (() => {
         <button type="button" class="btn btn-ghost btn-sm" data-tour="do">Do it for me</button>
         <button type="button" class="btn btn-primary" data-tour="next">Next</button>
       </div>
+      <div class="tour-end" role="group" aria-label="What next" hidden></div>
     </footer>`;
 
   // Only To Do, and only while you are asked to type.
@@ -194,6 +195,17 @@ const Tour = (() => {
       </div>`).join('')}</div>`;
   }
 
+  /** The ways on from the end. Without an account they are the sign-in page's own buttons, if it offers them now. */
+  function endHtml() {
+    const offered = id => $(id)?.checkVisibility() && !$(id).disabled;
+    const ways = AuthManager.getCurrentUser() ? [['board', 'Go to my board']]
+      : [...(offered('registerTab') ? [['signup', 'Create an account']] : []), ...(offered('demoBtn') ? [['demo', 'Try the demo company']] : [])];
+    return `
+      <div class="tour-ways">${[...ways, ['again', 'Watch again']].map(([action, label], i) =>
+        `<button type="button" class="btn ${i ? 'btn-ghost' : 'btn-primary'}" data-tour="${action}">${label}</button>`).join('')}</div>
+      <p class="tour-keys"><span><kbd>Ctrl</kbd> <kbd>K</kbd> find anything</span><span><kbd>?</kbd> all keys</span><span><kbd>H</kbd> this tour</span></p>`;
+  }
+
   /** Puts one scene on the stage as it stands, without motion. */
   function draw(index, phase) {
     const root = $('tour');
@@ -207,6 +219,9 @@ const Tour = (() => {
     q('.tour-title').textContent = scene.title;
     // Only when it is another one: a live region would say the same words again.
     if (q('.tour-caption').textContent !== scene.caption) q('.tour-caption').textContent = scene.caption;
+    // There from the start of the last scene, though not to be seen (style.css): the stage keeps its size when they come up.
+    q('.tour-end').hidden = scene.id !== 'end';
+    q('.tour-end').innerHTML = scene.id === 'end' ? endHtml() : '';
     // A move is made on the scene's outcome so far: only a playing film starts from the beginning.
     setStage(stateAt(index, phase === 'playing' ? 'start' : 'rest'));
     if (phase !== 'playing') standStill();
@@ -258,6 +273,7 @@ const Tour = (() => {
     const waiting = phase === 'waiting';
     const typing = waiting && move === 'type';
     root.dataset.phase = phase;
+    shownAt = performance.now();
     root.querySelector('.tour-hint').textContent = waiting ? HINTS[move][hasMouse() ? 0 : 1] : '';
     root.querySelectorAll('[data-tour="word"]').forEach(b => { b.hidden = !typing; });
     root.querySelector('[data-tour="do"]').hidden = !waiting;
@@ -276,7 +292,12 @@ const Tour = (() => {
   function takeFocus(move, waiting) {
     const root = $('tour');
     root.removeAttribute('aria-describedby');
-    if (!waiting) { keepFocus(); return; }
+    if (!waiting) {
+      keepFocus();
+      // At the end, unless you are using something else, it goes to the first way on.
+      if (root.dataset.phase === 'rest' && document.activeElement === root) root.querySelector('.tour-end button')?.focus({ preventScroll: true });
+      return;
+    }
     // On a touch screen a focused field would open the keyboard over the tour, unless you tapped it.
     const field = hasMouse() || document.activeElement === typedField() ? '.quick-add-input' : null;
     const selector = { type: field, move: '.task-card', approve: '[data-tour="approve"]' }[move];
@@ -363,7 +384,11 @@ const Tour = (() => {
       throw e;
     }
     if (move) setPhase('waiting');
-    else if (at === SCENES.length - 1) { setPhase('rest'); reframe(); } // the window may have changed on the way
+    else if (at === SCENES.length - 1) {
+      setPhase('rest');
+      play(onStage('.tour-end'), APPEAR, { duration: T.glide, easing: EASE });
+      reframe(); // the window may have changed on the way
+    }
     else goTo(at + 1);
   }
 
@@ -818,7 +843,7 @@ const Tour = (() => {
   /** The card window: the same move as dragging, for every way of pressing a card. */
   function openSheet() {
     takeOver();
-    sheetAt = performance.now();
+    shownAt = performance.now();
     const [action, label] = cardMove() === 'move' ? ['start', '▶ Start'] : ['approve', '✅ Approve'];
     covered().forEach(el => { el.inert = true; });
     $('tour').insertAdjacentHTML('beforeend', `
@@ -843,10 +868,10 @@ const Tour = (() => {
     $('tour').querySelector('.task-card').focus({ preventScroll: true });
   }
 
-  /** The second half of a double-click or double-tap on the card falls on the window it opened. */
+  /** The second half of a double-click or double-tap falls on what the first one brought up: the card window or the end's buttons. */
   function strayClick(e) {
     // A finger's second tap does not always say that it is one. Keys (detail 0) are never stray.
-    return e.detail > 1 || (e.detail === 1 && e.pointerType !== 'mouse' && performance.now() - sheetAt < 400);
+    return e.detail > 1 || (e.detail === 1 && e.pointerType !== 'mouse' && performance.now() - shownAt < 400);
   }
 
   /** Tab goes round the window's buttons. */
@@ -929,6 +954,30 @@ const Tour = (() => {
     $('tour').querySelector('.tour-hint').classList.remove('pulse');
   }
 
+  /* ── Ways on ── */
+  function watchAgain() {
+    task = null;
+    onStage('.tour-3d').style.opacity = 0; // the opening's 3D board comes out of the dark, not out of this one
+    goTo(0);
+  }
+
+  /** If your board is behind the tour already, only the tour goes. */
+  function toBoard() {
+    close({ restore: false });
+    if (document.body.dataset.view !== 'board') { Router.go('board'); return; }
+    // The board as a whole takes the focus: a focused card would stand out from the others.
+    const board = $('board');
+    board.tabIndex = -1;
+    board.addEventListener('blur', () => board.removeAttribute('tabindex'), { once: true });
+    board.focus({ preventScroll: true });
+  }
+
+  /** Leaves by a button of the sign-in page. */
+  function leaveBy(id) {
+    close({ restore: false });
+    $(id).click();
+  }
+
   const ACTIONS = {
     skip: () => close(),
     back: () => goTo(at - 1),
@@ -940,12 +989,16 @@ const Tour = (() => {
     word: button => addWord(button.dataset.word),
     start: finishMove,
     approve: finishMove,
-    close: closeSheet
+    close: closeSheet,
+    again: watchAgain,
+    board: toBoard,
+    signup: () => { leaveBy('registerTab'); $('regName').focus(); },
+    demo: () => leaveBy('demoBtn')
   };
 
   function onClick(e) {
     const button = e.target.closest('[data-tour]');
-    if (e.target.closest('.tour-veil') && strayClick(e)) return;
+    if (e.target.closest('.tour-veil, .tour-end') && strayClick(e)) return;
     if (button) ACTIONS[button.dataset.tour]?.(button);
     else if (e.target.matches('.tour-veil')) closeSheet();
     else if (e.target.closest('.task-card') && cardMove() && performance.now() >= draggedUntil) openSheet();
@@ -979,6 +1032,11 @@ const Tour = (() => {
     (visible ? from : $('tourBtn')).focus({ preventScroll: true });
   }
 
+  /** A message that leads somewhere leads out of the tour, even when the address stays the same. */
+  function onMessageClick(e) {
+    if (!e.target.closest('.toast-action') && e.target.closest('.toast')?.querySelector('.toast-link')) close({ restore: false });
+  }
+
   /* While the tour is open no key reaches the app: this listens first (capture) and stops
      every one, which covers each shortcut and each window's Escape in one place. */
   function onKey(e) {
@@ -993,8 +1051,8 @@ const Tour = (() => {
       e.preventDefault();
       if (!e.repeat) sheet() ? closeSheet() : close(); // held, it would close the window and then the tour
     }
-    // A held key must not open the card window and then press what is in it.
-    else if (press && e.repeat && (card || sheet())) e.preventDefault();
+    // A held key must not open the card window and then press what is in it, nor what comes up at the end.
+    else if (press && e.repeat && (card || sheet() || e.target.closest?.('.tour-end'))) e.preventDefault();
     else if (sheet()) { if (e.key === 'Tab') tabInSheet(e); } // nothing behind the window reacts
     else if (card && e.key === 'ArrowRight' && e.shiftKey && !modified && cardMove() === 'move') { e.preventDefault(); finishMove(); }
     // Only the card itself: a button inside it is pressed as usual.
@@ -1023,6 +1081,8 @@ const Tour = (() => {
     root.addEventListener('transitionend', e => { if (e.target.matches('.task-card-actions')) showButton(); }); // the card has grown by its button
     document.addEventListener('visibilitychange', () => { if (isOpen()) syncPause(); });
     window.addEventListener('resize', () => { if (isOpen()) reframe(); });
+    window.addEventListener('hashchange', () => close({ restore: false })); // another page: its own focus counts
+    $('toastContainer').addEventListener('click', onMessageClick, true); // before the message opens what it is about
     root.addEventListener('dragstart', onDragStart);
     root.addEventListener('dragover', onDragOver);
     root.addEventListener('dragleave', onDragLeave);

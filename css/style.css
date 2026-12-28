@@ -1161,6 +1161,15 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
 .tour-caption{font-size:clamp(18px,2.4vw,26px);font-weight:700;line-height:1.3;text-wrap:balance}
 .tour-hint{font-size:13.5px;line-height:1.5;min-height:1.5em;color:var(--text-secondary);margin-top:6px} /* its line is kept, so the stage does not jump when it comes */
 .tour-controls{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:12px;min-height:40px;align-items:center}
+/* The ways on, in the place of the hint and the controls and as high as they are, so the stage keeps its size. */
+.tour[data-scene="end"] :is(.tour-hint,.tour-controls){display:none}
+.tour[data-phase="playing"] .tour-end{visibility:hidden}
+.tour-end{margin-top:12px;min-height:66px}
+.tour-ways{display:flex;justify-content:center;flex-wrap:wrap;gap:8px}
+.tour-ways .btn{min-height:40px;transition-property:transform,box-shadow,color,background-color,border-color} /* not visibility: it would come up a frame late, too late for the focus */
+.tour-keys{display:none;justify-content:center;gap:6px 18px;margin-top:5px;font-size:12.5px;line-height:20px;color:var(--text-secondary)}
+@media(hover:hover) and (pointer:fine){.tour-keys{display:flex}}
+@media(pointer:coarse){.tour-ways .btn{min-height:44px}}
 .tour-actions [data-tour="pause"]{width:36px;padding-inline:0}
 .tour-actions [aria-pressed="true"]{border-color:var(--accent-cyan);color:var(--text-primary);background:var(--tint-accent)}
 .tour .quick-add .btn{flex-shrink:0;margin:3px}
@@ -1272,6 +1281,8 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
   .tour .column-body{min-height:104px}
   .tour-foot{padding:10px 16px 18px}
   .tour-controls{min-height:44px}
+  .tour-end{min-height:71px}
+  .tour-ways .btn{padding-inline:12px;font-size:13px} /* two of them beside each other on a phone */
   .tour-camera{flex-direction:column}
   .tour-day{width:auto;align-self:stretch;margin:0 16px 14px;padding:12px}
   .tour-day h3{margin-bottom:6px}
