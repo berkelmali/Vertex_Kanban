@@ -16,7 +16,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -62,7 +62,7 @@ async function page(match, timeout = 20000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
     try {
-      const pages = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
+      const pages = await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(3000) })).json();
       const p = pages.find(x => x.type === 'page' && match(x.url));
       if (p) return p;
     } catch { /* not up yet */ }
@@ -121,6 +121,7 @@ public static class VertexWin {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint f, IntPtr e);
   public struct POINT { public int X, Y; }
   public struct RECT { public int L, T, R, B; }
@@ -143,6 +144,18 @@ public static class VertexWin {
     }
     return "{\\"topmost\\":" + (top ? "true" : "false") + ",\\"widget\\":" + widget + ",\\"main\\":" + main
       + ",\\"owner\\":\\"" + owner + "\\",\\"shown\\":" + (shown ? "true" : "false") + "}";
+  }
+
+  // Walks the menu that is open in the app with these keys (sent to the app's window only). The number of menus seen.
+  public static string Menu(uint pid, string title, int[] keys) {
+    IntPtr owner = IntPtr.Zero; int menus = 0;
+    EnumProc look = (h, l) => { if (!IsWindowVisible(h)) return true; uint p; GetWindowThreadProcessId(h, out p); if (p != pid) return true;
+      var c = new StringBuilder(64); GetClassName(h, c, 64); if (c.ToString() == "#32768") menus++;
+      var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.ToString().StartsWith(title)) owner = h; return true; };
+    for (int i = 0; i < 40 && menus == 0; i++) { Thread.Sleep(100); EnumWindows(look, IntPtr.Zero); }
+    if (menus == 0 || owner == IntPtr.Zero) return "0";
+    foreach (var k in keys) { PostMessage(owner, 0x0100, new IntPtr(k), IntPtr.Zero); PostMessage(owner, 0x0101, new IntPtr(k), IntPtr.Zero); Thread.Sleep(150); }
+    return menus.ToString();
   }
 
   // Win+D: Show desktop, or back to the windows.
@@ -182,7 +195,20 @@ public static class VertexWin {
   }
 }
 '@`;
-const win32 = call => execFileSync('powershell', ['-NoProfile', '-Command', `& {${WIN32}\n${call}}`]).toString().trim();
+// Compiled once: PowerShell takes seconds to compile it, and it is asked dozens of times.
+const TOOLS = mkdtempSync(join(tmpdir(), 'vertex-smoke-tools-'));
+const DLL = join(TOOLS, 'win.dll');
+execFileSync('powershell', ['-NoProfile', '-Command', `& {${WIN32} -OutputAssembly '${DLL}'}`]);
+const win32Args = call => ['-NoProfile', '-Command', `Add-Type -Path '${DLL}'; ${call}`];
+const win32 = call => execFileSync('powershell', win32Args(call)).toString().trim();
+/** Starts watching for the menu, opens it once the watcher is ready, and gives the number of menus seen. */
+const walkMenu = (pid, keys, open) => new Promise((done, fail) => {
+  const watcher = spawn('powershell', win32Args(`[Console]::Out.WriteLine('ready'); [VertexWin]::Menu(${pid}, 'Vertex ', @(${keys.join()}))`), { stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = '';
+  watcher.stdout.on('data', d => { if (!out) open(); out += d; });
+  watcher.on('exit', () => done(Number(out.trim().split(/\s+/)[1] || 0)));
+  watcher.on('error', fail);
+});
 const layer = pid => JSON.parse(win32(`[VertexWin]::Layer(${pid})`));
 const drag = (pid, a, b, scale) => win32(`[VertexWin]::Drag(${pid}, ${a.x}, ${a.y}, ${b.x}, ${b.y}, ${scale})`);
 let desktopShown = false;
@@ -195,14 +221,29 @@ const LAYER_OK = {
 
 /* ── Run ── */
 const PROFILE = mkdtempSync(join(tmpdir(), 'vertex-smoke-'));
+// The test identity starts every run without widget settings. Another build keeps yours: they are put back at the end.
+if (OWN_BUILD) rmSync(join(process.env.APPDATA, TEST_IDENTITY, 'widgets.json'), { force: true });
 const ENV = { ...process.env, WEBVIEW2_USER_DATA_FOLDER: PROFILE };
-const app = spawn(EXE, [], { env: { ...ENV, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: 'ignore' });
-const stop = () => { try { execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* gone */ } };
+const launch = () => spawn(EXE, [], { env: { ...ENV, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: 'ignore' });
+let app = launch();
+/** Ends the app, and the WebView2 processes of this run's profile: one that lingers keeps the profile busy, and the next start fails. */
+async function stop() {
+  try { execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* gone */ }
+  for (let i = 0; i < 10; i++) {
+    const left = execFileSync('powershell', ['-NoProfile', '-Command',
+      `Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*${basename(PROFILE)}*' } | ForEach-Object { $_.ProcessId }`]).toString().split(/\s+/).filter(Boolean);
+    if (!left.length) return;
+    left.forEach(pid => { try { execFileSync('taskkill', ['/PID', pid, '/F'], { stdio: 'ignore' }); } catch { /* gone */ } });
+    await sleep(500);
+  }
+}
 
 try {
   console.log(`Vertex desktop smoke test (${OWN_BUILD ? TEST_IDENTITY : EXE})`);
   // The first start after a build is slow (Windows scans the new exe).
-  const main = await connect(await page(u => /^http:\/\/tauri\.localhost\/(#.*)?$/.test(u), 90000));
+  const isMain = u => /^http:\/\/tauri\.localhost\/(#.*)?$/.test(u);
+  const isWidget = u => u.endsWith('/desktop/widget.html');
+  let main = await connect(await page(isMain, 90000));
   check(await until(() => main.evaluate('!!window.__TAURI__ && !!document.getElementById("widgetBtn")'), 'bridge'), 'app window has the desktop bridge');
   check(readdirSync(PROFILE).length > 0, 'runs in a fresh WebView2 profile of its own');
 
@@ -272,9 +313,11 @@ try {
   site.closeAllConnections();
   site.close();
 
-  // A time block today, so the widget has something to tick (the demo company starts without one).
+  // A time block and a Top 3 item today, so the widget has something to tick (the demo company starts without).
   await main.evaluate(`(() => {
     const today = Utils.dayStr();
+    const plan = PersonalPlanner.getPlan(today);
+    if (!plan.top.some(Boolean)) DataStore.put('plans', { ...plan, top: [null, { text: 'Smoke: "Top" & 3', taskId: null, done: false }, null] });
     if (PersonalPlanner.getPlan(today).blocks.length) return;
     const task = TaskManager.getAll().find(t => t.status !== 'done');
     if (task) PersonalPlanner.addTaskToDay(task.id, today, 9, { silent: true });
@@ -283,12 +326,20 @@ try {
   if (!(await main.evaluate('document.getElementById("widgetBtn").getAttribute("aria-pressed") === "true"'))) {
     await main.evaluate('document.getElementById("widgetBtn").click()');
   }
-  const widget = await connect(await page(u => u.endsWith('/desktop/widget.html')));
-  // Ready once its script has shown the feed (the tabs are in the HTML before the script runs).
-  const name = await main.evaluate('AuthManager.getCurrentUser().name');
-  const heading = () => widget.evaluate('document.querySelector(".w-heading").innerText');
-  const shown = await until(async () => (await heading()).includes(name), 'widget did not show the day', 15000).then(() => true, () => false);
-  check(shown, `widget shows ${name}'s day`, await heading());
+  // The window is there before its page is: wait until the page's script has run.
+  const openWidget = async () => {
+    const w = await connect(await page(isWidget));
+    await until(() => w.evaluate('!!window.__TAURI__ && !!document.documentElement.dataset.layout'), 'the widget page did not start', 15000);
+    return w;
+  };
+  let widget = await openWidget();
+  const settings = () => widget.evaluate(`window.__TAURI__.core.invoke('widget_settings')`);
+  const configure = change => widget.evaluate(`window.__TAURI__.core.invoke('widget_configure', { change: ${JSON.stringify(change)} })`);
+  const before = await settings();
+  await configure({ size: 'large', board: '', show: { focus: true, schedule: true, due: true } });
+  // Ready once its script has shown the feed.
+  const shown = await until(() => widget.evaluate('document.getElementById("wTitle").textContent.startsWith("Today · ") && !!document.querySelector("#wBody .w-item")'), 'widget did not show the day', 15000).then(() => true, () => false);
+  check(shown, 'the widget shows today', await widget.evaluate('document.getElementById("widget").innerText'));
 
   // Tick a block in the widget: the plan in the app window follows, then the widget confirms.
   const box = await until(() => widget.evaluate('(() => { const b = document.querySelector("input[data-block]"); return b && { id: b.dataset.block, date: b.dataset.date, done: b.checked }; })()'), 'no block', 5000).catch(() => null);
@@ -302,6 +353,11 @@ try {
     check(await until(async () => (await main.evaluate(`!!${doneInApp}`)) === box.done, 'tick not undone').catch(() => false), 'unticking puts it back');
   }
 
+  // The same for the Top 3; its title travels along and has to match.
+  const star = await widget.evaluate('(() => { const b = document.querySelector("input[data-focus]"); if (!b) return null; b.click(); return { slot: Number(b.dataset.focus), date: b.dataset.date, done: b.checked }; })()');
+  const starInApp = star && `!!PersonalPlanner.getPlan(${JSON.stringify(star.date)}).top[${star.slot}].done`;
+  check(star && await until(async () => (await main.evaluate(starInApp)) === star.done, 'Top 3 not ticked').catch(() => false), 'ticking a Top 3 item in the widget updates the day plan');
+
   // Quick add: widget → Rust → app → the reply back in the widget; then a refusal by Rust.
   const title = `Smoke ${Date.now()}`;
   const add = text => widget.evaluate(`(() => { const t = document.getElementById('wText'); t.value = ${JSON.stringify(text)}; t.form.requestSubmit(); })()`);
@@ -312,7 +368,7 @@ try {
   const made = await main.evaluate(`(() => { const t = TaskManager.getAll().filter(t => t.title === ${JSON.stringify(title)});
     return t.length === 1 && t[0].priority === 'high' && t[0].dueDate === Utils.dayStr() && ProjectManager.getPersonal().some(p => p.id === t[0].projectId); })()`);
   check(made, 'the task is once on your own board, due today');
-  check(await until(() => widget.evaluate(`document.getElementById('wBody').innerText.includes(${JSON.stringify(title)})`), 'not listed').catch(() => false), 'and the widget lists it');
+  check(await until(() => widget.evaluate(`document.getElementById('wBody').textContent.includes(${JSON.stringify(title)})`), 'not listed').catch(() => false), 'and the widget lists it');
   const refused = await widget.evaluate(`window.__TAURI__.core.invoke('widget_action', { action: { kind: 'quick-add', requestId: 'x', day: Utils_day(), text: 'a'.repeat(241) } }).then(() => false, () => true)`.replace('Utils_day()', JSON.stringify(await main.evaluate('Utils.dayStr()'))));
   check(refused, 'Rust refuses a task text over the limit');
 
@@ -330,22 +386,43 @@ try {
   await pressW();
   check(hidden && await until(isOpen, 'show', 4000).catch(() => false), 'W hides the widget and shows it again');
 
-  // Pin modes, read back from Windows.
-  const startMode = await widget.evaluate('localStorage.getItem("vertex_widget_mode") || "top"');
-  const clickMode = () => widget.evaluate('(document.getElementById("wMode").click(), localStorage.getItem("vertex_widget_mode"))');
-  const settled = async mode => until(() => LAYER_OK[mode](layer(app.pid)), `${mode} layer`, 4000).then(() => true, () => false);
-  for (let i = 0; i < 6; i++) {
-    const mode = await clickMode();
-    check(await settled(mode), `pin mode "${mode}" is applied by Windows`, JSON.stringify(layer(app.pid)));
+  // Sizes from the menu, and the layout that goes with each; the widget stays on its screen.
+  for (const [size, w, h, look] of [['small', 170, 170, 'small'], ['medium', 356, 170, 'medium'], ['large', 356, 372, 'large']]) {
+    await configure({ size });
+    const now = () => widget.evaluate('({ w: innerWidth, h: innerHeight, look: document.documentElement.dataset.layout, inside: screenX >= screen.availLeft && screenX + outerWidth <= screen.availLeft + screen.availWidth + 1 })');
+    const fits = await until(async () => { const n = await now(); return Math.abs(n.w - w) <= 1 && Math.abs(n.h - h) <= 1 && n.look === look && n.inside; }, 'size', 4000).then(() => true, () => false);
+    check(fits, `size "${size}" gives ${w}×${h} and its own layout`, JSON.stringify(await now()));
   }
-  // Rapid clicks: the last one wins.
-  let last;
-  for (let i = 0; i < 5; i++) last = await clickMode();
-  check(await settled(last), `five quick clicks end in "${last}"`, JSON.stringify(layer(app.pid)));
+
+  // The native menu: Colour (4th) → Purple (3rd), chosen with keys sent to the widget's own window.
+  await configure({ colour: 'teal' });
+  const [DOWN, RIGHT, ENTER] = [0x28, 0x27, 0x0D];
+  const menus = await walkMenu(app.pid, [DOWN, DOWN, DOWN, DOWN, RIGHT, DOWN, DOWN, ENTER],
+    () => widget.evaluate(`void window.__TAURI__.core.invoke('widget_menu', { x: 20, y: 20 })`));
+  check(menus > 0, 'the widget has a native menu');
+  check(await until(async () => (await settings()).colour === 'purple' && await widget.evaluate('document.documentElement.dataset.colour === "purple"'), 'colour', 4000).catch(() => false), 'a choice in it changes the widget', JSON.stringify(await settings()));
+  const refusedSetting = await widget.evaluate(`window.__TAURI__.core.invoke('widget_configure', { change: { opacity: 5 } }).then(() => false, () => true)`);
+  check(refusedSetting, 'Rust refuses a setting it does not offer');
+
+  // Positions (P), read back from Windows.
+  const MODES = ['top', 'desktop', 'normal'];
+  const after = (mode, n = 1) => MODES[(MODES.indexOf(mode) + n) % 3];
+  const pressP = () => widget.evaluate('document.activeElement.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "p", bubbles: true }))');
+  const settled = async mode => until(() => LAYER_OK[mode](layer(app.pid)), `${mode} layer`, 4000).then(() => true, () => false);
+  const isMode = mode => until(async () => (await settings()).mode === mode, mode, 4000).then(() => true, () => false);
+  for (let i = 0; i < 6; i++) {
+    const mode = after((await settings()).mode);
+    await pressP();
+    check(await isMode(mode) && await settled(mode), `position "${mode}" is applied by Windows`, JSON.stringify(layer(app.pid)));
+  }
+  // Rapid presses: the last one wins.
+  const last = after((await settings()).mode, 5);
+  for (let i = 0; i < 5; i++) await pressP();
+  check(await isMode(last) && await settled(last), `five quick presses end in "${last}"`, JSON.stringify(layer(app.pid)));
 
   // On the desktop, the widget stays when Win+D shows the desktop, and goes back behind the windows after.
   if (!QUIET) {
-    while ((await widget.evaluate('localStorage.getItem("vertex_widget_mode")')) !== 'desktop') await clickMode();
+    await configure({ mode: 'desktop' });
     await settled('desktop');
     showDesktop();
     const onDesktop = layer(app.pid);
@@ -354,8 +431,6 @@ try {
     const back = await until(() => { const z = layer(app.pid); return LAYER_OK.desktop(z) && z; }, 'behind', 4000).catch(() => layer(app.pid));
     check(LAYER_OK.desktop(back), 'and goes back behind the windows when they return', JSON.stringify(back));
   }
-  while ((await widget.evaluate('localStorage.getItem("vertex_widget_mode")')) !== startMode) await clickMode();
-  await settled(startMode);
 
   // Opening Vertex again hands over to the running app and exits.
   const second = spawn(EXE, [], { env: ENV, stdio: 'ignore' });
@@ -364,14 +439,29 @@ try {
   check(exited, 'a second launch exits and leaves one Vertex running');
   check(app.exitCode === null, 'the first Vertex is still running');
 
+  // After a restart the widget is set up as you left it, in its place among the windows.
+  await configure({ mode: 'desktop', colour: 'amber', opacity: 85 });
+  widget.close();
+  main.close();
+  await stop();
+  app = launch();
+  main = await connect(await page(isMain, 30000));
+  await until(() => main.evaluate(`!!document.getElementById("widgetBtn") && ${ready}`), 'the app did not start again', 20000);
+  if (!(await main.evaluate('document.getElementById("widgetBtn").getAttribute("aria-pressed") === "true"'))) await main.evaluate('document.getElementById("widgetBtn").click()');
+  widget = await openWidget();
+  const look = () => widget.evaluate('[document.documentElement.dataset.colour, document.documentElement.dataset.opacity].join()');
+  check(await until(async () => (await look()) === 'amber,85', 'look', 8000).catch(() => false), 'colour and opacity are kept after a restart', await look());
+  check(await settled('desktop'), 'and so is the position', JSON.stringify(layer(app.pid)));
+
+  await configure({ mode: before.mode, colour: before.colour, opacity: before.opacity, board: before.board || '', show: before.show });
   widget.close();
   main.close();
 } catch (e) {
   check(false, 'smoke test ran to the end', e.message);
 } finally {
   if (desktopShown) showDesktop(); // never leave your windows hidden
-  stop();
-  await sleep(1500); // WebView2 lets go of the profile
+  await stop();
+  try { rmSync(TOOLS, { recursive: true, force: true }); } catch { /* left in %TEMP% */ }
   try { rmSync(PROFILE, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* left in %TEMP% */ }
 }
 
