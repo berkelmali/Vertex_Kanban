@@ -403,7 +403,7 @@ const App = (() => {
         const result = await AuthManager.login($('loginEmail').value, $('loginPassword').value, $('loginKeep').checked);
         if (!result.ok) { $('loginError').textContent = result.msg; return; }
         if (Backend.isCloud()) await connected;
-        showAppView(true);
+        showAppView();
       } finally {
         authFlowActive = false;
       }
@@ -493,6 +493,8 @@ const App = (() => {
   /* ═════════ VIEWS ═════════ */
   function showAuthView() {
     document.title = 'Vertex KANBAN System';
+    // Signed out: the next person does not start on this one's page. A link opened before signing in stays.
+    if ($('appView').classList.contains('active')) history.replaceState(null, '', location.pathname + location.search);
     $('authView').classList.add('active');
     $('appView').classList.remove('active');
     $('loginForm').reset();
@@ -507,10 +509,9 @@ const App = (() => {
     renderInviteBanner();
   }
 
-  function showAppView(fromLogin) {
+  function showAppView() {
     $('authView').classList.remove('active');
     $('appView').classList.add('active');
-    if (fromLogin) history.replaceState(null, '', location.pathname + location.search);
     NotificationManager.primeSeen();
     NotificationManager.updateBadge();
     NotificationManager.startReminderChecker();
@@ -948,7 +949,7 @@ const App = (() => {
       ${PermissionGuard.canCreateTaskIn(ProjectManager.getById(task.projectId)) ? '<button data-menu="duplicate">⧉ Duplicate</button>' : ''}
       ${canPlan ? '<button data-menu="plan">☀ Add to today</button>' : ''}
       ${planned ? '<button data-menu="unplan">☀ Remove from my plan</button>' : ''}
-      ${PermissionGuard.canEditTask(task) ? '<button class="danger" data-menu="delete">🗑️ Delete</button>' : ''}`;
+      ${PermissionGuard.canDeleteTask(task) ? '<button class="danger" data-menu="delete">🗑️ Delete</button>' : ''}`;
     document.body.appendChild(menu);
     const rect = (e.target.closest('button') || e.target).getBoundingClientRect();
     const width = menu.offsetWidth;

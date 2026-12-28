@@ -92,6 +92,7 @@ ul,ol{list-style:none}
 img{max-width:100%;display:block}
 [hidden]{display:none!important}
 .hidden{display:none!important}
+body[data-backend="cloud"] .local-only{display:none}
 .muted{color:var(--text-muted)}
 .small{font-size:12px}
 .overdue-text{color:var(--ink-red);font-weight:600}
@@ -596,7 +597,7 @@ body:not([data-view="board"]) .board-tools{display:none}
 
 /* ═══════════════ CONFIRM / PROMPT ═══════════════ */
 .confirm-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:2000;display:flex;align-items:center;justify-content:center;opacity:0;visibility:hidden;transition:var(--transition)}
-.confirm-overlay.active{opacity:1;visibility:visible}
+.confirm-overlay.active{opacity:1;visibility:visible;transition:opacity .2s}
 .confirm-dialog{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius-lg);padding:28px;max-width:400px;width:90%;text-align:center;box-shadow:0 12px 40px rgba(0,0,0,0.12)}
 .confirm-dialog h4{font-size:16px;font-weight:700;margin-bottom:8px}
 .confirm-dialog p{font-size:14px;color:var(--text-secondary);margin-bottom:20px}

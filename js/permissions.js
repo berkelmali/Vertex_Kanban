@@ -112,12 +112,18 @@ const PermissionGuard = (() => {
     return (task.assigneeIds || []).some(a => OrgManager.isAncestor(task.orgId, u, a));
   }
 
-  /** Change title / due date / priority / assignees, or delete. Owner, or whoever assigned it. */
+  /** Change title / due date / priority / assignees. Owner, or whoever assigned it. */
   function canEditTask(task) {
     if (!task) return false;
     if (task.scope === 'shared') { const r = ProjectManager.roleOf(projectOfTask(task)); return r === 'owner' || r === 'editor'; }
     if (task.scope !== 'org') return ownsPersonalTask(task);
     return isOwner(task.orgId) || task.createdBy === me();
+  }
+
+  /** On a shared board: only who added the task, or the board's owner (firestore.rules says the same). Elsewhere: whoever may edit it. */
+  function canDeleteTask(task) {
+    if (!canEditTask(task)) return false;
+    return task.scope !== 'shared' || task.createdBy === me() || ProjectManager.roleOf(projectOfTask(task)) === 'owner';
   }
 
   /** Approve a task or ask for a revision: owner, the assigner, or a manager above an assignee. */
@@ -172,7 +178,7 @@ const PermissionGuard = (() => {
   return {
     roleIn, isOwner, isLead, isAssignee, canManageOrg, canSeeManagement, canViewWorkloadOf, visibleMemberIds,
     projectRole, canViewProject, canCreateProject, canDeleteProject, canManageProjectMembers, canCreateTaskIn,
-    assignableUserIds, canAssignTo, assignableForProject, ownsPersonalTask, canViewTask, canEditTask, canReview, canMoveTask,
+    assignableUserIds, canAssignTo, assignableForProject, ownsPersonalTask, canViewTask, canEditTask, canDeleteTask, canReview, canMoveTask,
     movesIntoReviewInstead, canSubmitForReview, canRequestChange, canComment, canDelegate, canViewPlan
   };
 })();

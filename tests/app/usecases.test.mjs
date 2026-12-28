@@ -387,6 +387,37 @@ await test('UC-E5 private again: what an editor added stays with the board owner
   ok(w.TaskManager.deleteTask(t.id).ok, 'the owner could not delete it');
 });
 
+await test('UC-E6 on a shared board a task is deleted only by who added it or the board owner; a refused delete touches nothing', async () => {
+  const { w, board, seed } = await sharedBoard();
+  const [bora, emre] = [id(w, 'bora.owner'), id(w, 'emre.editor')];
+  const add = title => w.TaskManager.create({ projectId: board.id, title, dueDate: '2026-12-20', assigneeIds: [bora] }).task;
+  const piece = w.TaskManager.create({ projectId: board.id, title: 'Piece', dueDate: '2026-12-20', parentTaskId: seed.id, assigneeIds: [bora] }).task;
+  const extra = add('Added by Bora');
+  await as(w, 'emre@t.io');
+  const mine = add('Added by Emre');
+  const second = add('Emre again');
+  const third = add('Emre once more');
+  ok(w.TaskManager.addComment(seed.id, 'My own comment').ok, 'an editor could not comment');
+  const told = () => w.DataStore.find('notifications', n => n.type === 'deleted').length;
+
+  const seedTask = w.TaskManager.getById(seed.id);
+  ok(w.PermissionGuard.canEditTask(seedTask) && !w.PermissionGuard.canDeleteTask(seedTask), 'an editor should edit it but not delete it');
+  const refused = w.TaskManager.deleteTask(seed.id);
+  ok(!refused.ok && /added this task or the board owner/.test(refused.msg), refused.msg);
+  ok(w.TaskManager.getById(seed.id), 'the task is gone');
+  eq(w.TaskManager.getComments(seed.id).filter(c => c.text === 'My own comment').length, 1, 'the refused delete took a comment');
+  eq(w.TaskManager.getById(piece.id).parentTaskId, seed.id, 'the refused delete unlinked a sub-task');
+  eq(told(), 0, 'people were told about a delete that did not happen');
+
+  ok(w.TaskManager.deleteTask(mine.id).ok && !w.TaskManager.getById(mine.id), 'an editor could not delete their own task');
+  await as(w, 'bora@t.io');
+  ok(w.TaskManager.deleteTask(second.id).ok && !w.TaskManager.getById(second.id), 'the board owner could not delete an editor\'s task');
+  ok(w.TaskManager.deleteTask(extra.id).ok, 'the board owner could not delete their own task');
+  ok(w.ProjectManager.setMemberRole(board.id, emre, 'viewer').ok);
+  await as(w, 'emre@t.io');
+  ok(!w.TaskManager.deleteTask(third.id).ok && w.TaskManager.getById(third.id), 'a viewer deleted a task');
+});
+
 await test('UC-E4 only the board owner manages people', async () => {
   const { w, board } = await sharedBoard();
   await as(w, 'emre@t.io');

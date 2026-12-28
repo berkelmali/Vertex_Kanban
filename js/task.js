@@ -627,7 +627,9 @@ const TaskManager = (() => {
   function deleteTask(id) {
     const task = getById(id);
     if (!task) return fail('Task not found');
-    if (!PermissionGuard.canEditTask(task)) return fail('Only the person who assigned this task can delete it');
+    if (!PermissionGuard.canDeleteTask(task)) {
+      return fail(`Only the person who ${task.scope === 'shared' ? 'added this task or the board owner' : 'assigned this task'} can delete it`);
+    }
     const message = `Task "${task.title}" deleted`;
     const u = me();
     if (task.scope === 'personal' && saveTrash(u, {

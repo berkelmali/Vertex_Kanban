@@ -73,7 +73,7 @@ Vanilla HTML5, CSS3 and ES6+ JavaScript with no build step. Modules follow the *
 | See workload | Everyone | Own team | Self | — |
 | See someone else's personal plan | ❌ | ❌ | ❌ | Owner only |
 
-**Shared boards** (no company needed): the board owner invites and removes people and sets roles. **Editors** add, edit, assign, move and delete tasks; **Viewers** read and comment, and can move tasks assigned to them. Anyone on the board can be assigned. Approval and hierarchy rules apply only to company projects.
+**Shared boards** (no company needed): the board owner invites and removes people and sets roles. **Editors** add, edit, assign and move tasks, and delete the ones they added (the board owner can delete any); **Viewers** read and comment, and can move tasks assigned to them. Anyone on the board can be assigned. Approval and hierarchy rules apply only to company projects.
 
 ---
 
