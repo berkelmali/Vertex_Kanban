@@ -13,6 +13,7 @@
 // It opens one tab in your browser (a page on this computer) to check links; you can close it.
 
 import { spawn, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -20,13 +21,20 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
-const TEST_IDENTITY = 'io.github.berkelmali.vertex.smoke';
+// One identity per checkout: with a shared one, a test running in another checkout would be handed this one's app.
+const TEST_IDENTITY = `io.github.berkelmali.vertex.smoke-${createHash('sha256').update(HERE.toLowerCase()).digest('hex').slice(0, 8)}`;
 const ARGS = process.argv.slice(2);
 const QUIET = ARGS.includes('--quiet');
 const GIVEN = ARGS.find(a => !a.startsWith('--'));
 const OWN_BUILD = !GIVEN;
 const EXE = resolve(GIVEN || join(HERE, 'src-tauri/target/debug/vertex-desktop.exe'));
-const PORT = 9333;
+// Any free port, for the same reason.
+const PORT = await new Promise((done, fail) => {
+  const probe = createServer().on('error', fail).listen(0, '127.0.0.1', () => {
+    const { port } = probe.address();
+    probe.close(() => done(port));
+  });
+});
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let failures = 0;
 const check = (cond, label, detail = '') => {
@@ -158,6 +166,18 @@ public static class VertexWin {
     return menus.ToString();
   }
 
+  // Quit Vertex, the last item of the tray menu: a right-click as Windows reports it to the tray icon's window, then Up and Enter.
+  public static string Quit(uint pid) {
+    IntPtr tray = IntPtr.Zero;
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p != pid) return true;
+      var c = new StringBuilder(64); GetClassName(h, c, 64); if (c.ToString() == "tray_icon_app") { tray = h; return false; } return true; }, IntPtr.Zero);
+    if (tray == IntPtr.Zero) return "no tray icon";
+    PostMessage(tray, 6002, IntPtr.Zero, new IntPtr(0x0205));
+    Thread.Sleep(700);
+    foreach (var k in new[] { 0x26, 0x0D }) { PostMessage(tray, 0x0100, new IntPtr(k), IntPtr.Zero); PostMessage(tray, 0x0101, new IntPtr(k), IntPtr.Zero); Thread.Sleep(150); }
+    return "ok";
+  }
+
   // Win+D: Show desktop, or back to the windows.
   public static string ShowDesktop() {
     keybd_event(0x5B, 0, 0, IntPtr.Zero); keybd_event(0x44, 0, 0, IntPtr.Zero);
@@ -222,16 +242,28 @@ const LAYER_OK = {
 /* ── Run ── */
 const PROFILE = mkdtempSync(join(tmpdir(), 'vertex-smoke-'));
 // The test identity starts every run without widget settings. Another build keeps yours: they are put back at the end.
-if (OWN_BUILD) rmSync(join(process.env.APPDATA, TEST_IDENTITY, 'widgets.json'), { force: true });
+const forget = () => {
+  if (OWN_BUILD) for (const home of [process.env.APPDATA, process.env.LOCALAPPDATA]) rmSync(join(home, TEST_IDENTITY), { recursive: true, force: true });
+};
+forget();
 const ENV = { ...process.env, WEBVIEW2_USER_DATA_FOLDER: PROFILE };
 const launch = () => spawn(EXE, [], { env: { ...ENV, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: 'ignore' });
 let app = launch();
-/** Ends the app, and the WebView2 processes of this run's profile: one that lingers keeps the profile busy, and the next start fails. */
+/** The WebView2 processes of this run's profile. They outlive the app by some seconds and keep the profile busy: a start before they end fails. */
+const webviews = () => execFileSync('powershell', ['-NoProfile', '-Command',
+  `Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*${basename(PROFILE)}*' } | ForEach-Object { $_.ProcessId }`]).toString().split(/\s+/).filter(Boolean);
+/** Quits as you would, from the tray menu, and waits until the profile is free. */
+async function quit() {
+  const said = win32(`[VertexWin]::Quit(${app.pid})`);
+  const ended = await until(() => app.exitCode !== null, 'quit', 15000).then(() => true, () => false);
+  check(ended && app.exitCode === 0, '"Quit Vertex" in the tray menu ends the app', `${said}, exit code ${app.exitCode}`);
+  await until(() => !webviews().length, 'WebView2 did not let go of the profile within 90 seconds', 90000);
+}
+/** Ends everything, whatever state it is in. */
 async function stop() {
   try { execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* gone */ }
   for (let i = 0; i < 10; i++) {
-    const left = execFileSync('powershell', ['-NoProfile', '-Command',
-      `Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*${basename(PROFILE)}*' } | ForEach-Object { $_.ProcessId }`]).toString().split(/\s+/).filter(Boolean);
+    const left = webviews();
     if (!left.length) return;
     left.forEach(pid => { try { execFileSync('taskkill', ['/PID', pid, '/F'], { stdio: 'ignore' }); } catch { /* gone */ } });
     await sleep(500);
@@ -443,9 +475,9 @@ try {
   await configure({ mode: 'desktop', colour: 'amber', opacity: 85 });
   widget.close();
   main.close();
-  await stop();
+  await quit();
   app = launch();
-  main = await connect(await page(isMain, 30000));
+  main = await connect(await page(isMain, 60000));
   await until(() => main.evaluate(`!!document.getElementById("widgetBtn") && ${ready}`), 'the app did not start again', 20000);
   if (!(await main.evaluate('document.getElementById("widgetBtn").getAttribute("aria-pressed") === "true"'))) await main.evaluate('document.getElementById("widgetBtn").click()');
   widget = await openWidget();
@@ -461,6 +493,7 @@ try {
 } finally {
   if (desktopShown) showDesktop(); // never leave your windows hidden
   await stop();
+  try { forget(); } catch { /* removed by the next run */ }
   try { rmSync(TOOLS, { recursive: true, force: true }); } catch { /* left in %TEMP% */ }
   try { rmSync(PROFILE, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* left in %TEMP% */ }
 }

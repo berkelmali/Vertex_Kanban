@@ -178,7 +178,7 @@ cd desktop/src-tauri && cargo test     # Rust unit tests
 | DESK-16 | While quiet, your own reminder reaches the desktop bridge (and Windows) and the overdue reminder does not |
 
 The smoke test starts the built app and checks it against Windows itself. It builds the
-debug app under a test identity (`io.github.berkelmali.vertex.smoke`) and gives every run a fresh
+debug app under a test identity (`io.github.berkelmali.vertex.smoke-…`, one per checkout) and gives every run a fresh
 WebView2 profile, so it can run next to an installed Vertex and never sees your account; it
 signs in to the on-device demo company only. It moves the mouse for a moment to drag a card and
 presses Win+D twice (your windows hide and come back), so leave the mouse and keyboard alone.
