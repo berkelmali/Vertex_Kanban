@@ -1136,11 +1136,21 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
 .tour-controls{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:12px;min-height:40px;align-items:center}
 .tour .quick-add .btn{flex-shrink:0;margin:3px}
 .tour .task-card-title{min-width:0;overflow-wrap:anywhere}
+.tour .task-card:focus-within .task-card-actions{overflow:visible} /* or the button's focus ring is cut off */
 .tour-day{width:250px;flex-shrink:0;align-self:flex-start;margin:20px 24px 0 0}
 .tour-day h3{font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px}
 .tour-day .hour-row{grid-template-columns:58px minmax(0,1fr)}
 .tour-block{padding:8px 10px;border-radius:9px;background:var(--tint-accent);border:1px solid var(--line-soft);border-left:3px solid var(--accent-cyan);font-size:13px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
 .tour-block span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden} /* clamped inside the padding */
+/* The hint asks again: after a wrong drop, or when nothing happens. */
+.tour-hint.pulse{color:var(--text-primary);font-weight:600;animation:tourPulse .7s var(--ease-spring) 2}
+@keyframes tourPulse{50%{transform:scale(1.05)}}
+@media(prefers-reduced-motion:reduce){.tour-hint.pulse{animation:none}}
+/* The card window. */
+.tour-veil{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,0.55)}
+.tour-sheet{width:100%;max-width:360px;max-height:100%;overflow-y:auto;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius-xl);box-shadow:var(--shadow-lg);padding:22px 24px}
+.tour-sheet h3{font-size:18px;font-weight:700;line-height:1.35;overflow-wrap:anywhere}
+.tour-sheet-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:20px}
 
 /* ═══════════════ 3D ON THE BOARD: only when something happens ═══════════════ */
 /* The view stays flat at rest; a card that changed column tips into place, and turns over once in Done. */
@@ -1207,6 +1217,7 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
   .tour-top{padding:10px 14px;gap:6px 10px;flex-wrap:wrap}
   .tour-actions{width:100%;justify-content:flex-end}
   .tour-brand strong{display:none}
+  .tour .btn,.tour .card-action{min-height:44px}
   .tour-camera{max-height:none}
   .tour .column-body{min-height:104px}
   .tour-foot{padding:10px 16px 18px}

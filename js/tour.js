@@ -109,9 +109,14 @@ const Tour = (() => {
   let at = 0; // the scene on the stage
   let task = null; // what you typed, once entered
   let steps = true; // step by step: scenes stand still and you move between them
+  let dragging = null; // the card being dragged
+  let draggedUntil = 0; // the click that may follow a drag is not a click
+  let idleTimer = 0;
+  let pulseTimer = 0;
 
   const isOpen = () => !$('tour').hidden;
   const hasMouse = () => matchMedia('(hover:hover) and (pointer:fine)').matches; // asked each time: devices change
+  const shownTask = () => task || readTask(EXAMPLE);
 
   const FRAME = `
     <header class="tour-top">
@@ -175,8 +180,9 @@ const Tour = (() => {
     const scene = SCENES[index];
     // A move is made on the scene's outcome so far: only a playing film starts from the beginning.
     const state = stateAt(index, phase === 'playing' ? 'start' : 'rest');
-    const shown = task || readTask(EXAMPLE);
+    const shown = shownTask();
     const waiting = phase === 'waiting';
+    clearStage();
     at = index;
     root.dataset.scene = scene.id;
     root.dataset.phase = phase;
@@ -206,6 +212,7 @@ const Tour = (() => {
     const column = q(`.column[data-status="${state.card?.status || 'todo'}"]`);
     board.scrollTo(column.offsetLeft - 16, column.offsetTop - 12);
     takeFocus(scene.move, waiting);
+    if (waiting) awaitIdle();
   }
 
   /** Focus goes to what the move is made with. */
@@ -214,7 +221,8 @@ const Tour = (() => {
     // On a touch screen a focused field would open the keyboard over the tour.
     const selector = { type: hasMouse() ? '.quick-add-input' : null, move: '.task-card', approve: '[data-tour="approve"]' }[waiting && move];
     const target = selector ? root.querySelector(selector) : root;
-    if (selector) target.setAttribute('aria-describedby', 'tourHint'); // said once, when focus arrives
+    root.removeAttribute('aria-describedby');
+    if (waiting) target.setAttribute('aria-describedby', 'tourHint'); // said once, when focus arrives
     target.focus({ preventScroll: true });
     if (target.matches('input')) target.setSelectionRange(target.value.length, target.value.length);
   }
@@ -256,6 +264,134 @@ const Tour = (() => {
     finishMove();
   }
 
+  /* ── The hint asks again ──
+     Once after a card is put in the wrong place, and once if nothing happens for a while. */
+  function pulse() {
+    const hint = $('tour').querySelector('.tour-hint');
+    clearTimeout(pulseTimer);
+    hint.classList.remove('pulse');
+    void hint.offsetWidth; // so that it can start over
+    hint.classList.add('pulse');
+    // Not animationend: with reduced motion nothing animates.
+    pulseTimer = setTimeout(() => hint.classList.remove('pulse'), 1500);
+  }
+
+  function awaitIdle() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { idleTimer = 0; pulse(); }, 8000);
+  }
+
+  const stirred = () => { if (idleTimer) awaitIdle(); };
+
+  /* ── The card ── */
+  /** The move the card is waiting for ('move' or 'approve'), if any. */
+  function cardMove() {
+    const { move } = SCENES[at];
+    return $('tour').dataset.phase === 'waiting' && move !== 'type' ? move : null;
+  }
+
+  // Everything in the tour that the card window covers.
+  const covered = () => $('tour').querySelectorAll(':scope > :not(.tour-veil)');
+
+  /** The card window: the same move as dragging, for every way of pressing a card. */
+  function openSheet() {
+    const [action, label] = cardMove() === 'move' ? ['start', '▶ Start'] : ['approve', '✅ Approve'];
+    covered().forEach(el => { el.inert = true; });
+    $('tour').insertAdjacentHTML('beforeend', `
+      <div class="tour-veil">
+        <div class="tour-sheet" role="dialog" aria-modal="true" aria-labelledby="tourSheetTitle">
+          <h3 id="tourSheetTitle">${Utils.esc(shownTask().title)}</h3>
+          <div class="tour-sheet-actions">
+            <button type="button" class="btn btn-ghost" data-tour="close">Close</button>
+            <button type="button" class="btn btn-primary" data-tour="${action}">${label}</button>
+          </div>
+        </div>
+      </div>`);
+    $('tour').querySelector(`.tour-sheet [data-tour="${action}"]`).focus();
+  }
+
+  const sheet = () => $('tour').querySelector('.tour-sheet');
+
+  function closeSheet() {
+    if (!sheet()) return;
+    covered().forEach(el => { el.inert = false; });
+    $('tour').querySelector('.tour-veil').remove();
+    $('tour').querySelector('.task-card').focus({ preventScroll: true });
+  }
+
+  /** Tab goes round the window's buttons. */
+  function tabInSheet(e) {
+    const buttons = [...sheet().querySelectorAll('button')];
+    const next = buttons.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
+    e.preventDefault();
+    buttons[(next + buttons.length) % buttons.length].focus();
+  }
+
+  /* Dragging uses the same events and classes as the board (board.js). */
+  function onDragStart(e) {
+    const card = e.target.closest?.('.task-card');
+    if (!card) return;
+    if (cardMove() !== 'move') { e.preventDefault(); return; }
+    const board = card.closest('.board');
+    dragging = card;
+    card.classList.add('dragging');
+    board.classList.add('is-dragging');
+    // A drop redraws the board, so dragend is listened for on the card itself.
+    card.addEventListener('dragend', endDrag, { once: true });
+    e.dataTransfer.setData('text/plain', shownTask().title);
+    e.dataTransfer.effectAllowed = 'move';
+    board.querySelectorAll('.column').forEach(col => {
+      if (col.contains(card)) return;
+      col.classList.add(col.dataset.status === 'inprogress' ? 'drop-ok' : 'drop-denied');
+    });
+  }
+
+  /** The column under the pointer, if it takes the card. */
+  const dropTarget = e => (dragging ? e.target.closest?.('.column.drop-ok') : null);
+
+  function onDragOver(e) {
+    const column = dropTarget(e);
+    if (!column) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    column.classList.add('drag-over');
+  }
+
+  function onDragLeave(e) {
+    const column = e.target.closest?.('.column');
+    if (column && !column.contains(e.relatedTarget)) column.classList.remove('drag-over');
+  }
+
+  function onDrop(e) {
+    if (!dropTarget(e)) return;
+    e.preventDefault();
+    dragging = null;
+    finishMove();
+  }
+
+  /** A card that was not taken stays where it was, and the hint says again what to do. */
+  function endDrag(e) {
+    draggedUntil = performance.now() + 100;
+    if (dragging !== e.target) return; // taken, or the scene has changed meanwhile
+    dragging = null;
+    const board = e.target.closest('.board');
+    board.classList.remove('is-dragging');
+    e.target.classList.remove('dragging');
+    board.querySelectorAll('.column').forEach(c => c.classList.remove('drag-over', 'drop-ok', 'drop-denied'));
+    pulse();
+  }
+
+  /** Nothing of a scene outlives it: a running drag, the card window, the timers. */
+  function clearStage() {
+    clearTimeout(idleTimer);
+    clearTimeout(pulseTimer);
+    idleTimer = 0;
+    dragging = null;
+    closeSheet();
+    $('tour').querySelector('.board').classList.remove('is-dragging'); // the cards and columns are redrawn
+    $('tour').querySelector('.tour-hint').classList.remove('pulse');
+  }
+
   const ACTIONS = {
     skip: () => close(),
     back: () => goTo(at - 1),
@@ -264,8 +400,16 @@ const Tour = (() => {
     do: doMove,
     word: button => addWord(button.dataset.word),
     start: finishMove,
-    approve: finishMove
+    approve: finishMove,
+    close: closeSheet
   };
+
+  function onClick(e) {
+    const button = e.target.closest('[data-tour]');
+    if (button) ACTIONS[button.dataset.tour]?.(button);
+    else if (e.target.matches('.tour-veil')) closeSheet();
+    else if (e.target.closest('.task-card') && cardMove() && performance.now() >= draggedUntil) openSheet();
+  }
 
   /* ── Opening and closing ── */
   function start(from = document.activeElement) {
@@ -282,6 +426,7 @@ const Tour = (() => {
   function close({ restore = true } = {}) {
     if (!isOpen()) return;
     const root = $('tour');
+    clearStage();
     root.hidden = true;
     root.innerHTML = '';
     task = null;
@@ -298,9 +443,19 @@ const Tour = (() => {
   function onKey(e) {
     if (!isOpen()) return;
     e.stopPropagation();
+    stirred();
+    const card = e.target.closest?.('.task-card');
+    const press = e.key === 'Enter' || e.key === ' ';
+    const modified = e.ctrlKey || e.metaKey || e.altKey;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') e.preventDefault(); // the browser's own search bar
-    else if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); close(); }
-    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) && !e.target.matches('input, textarea')) {
+    else if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); sheet() ? closeSheet() : close(); }
+    // A held key must not open the card window and then press what is in it.
+    else if (press && e.repeat && (card || sheet())) e.preventDefault();
+    else if (sheet()) { if (e.key === 'Tab') tabInSheet(e); } // nothing behind the window reacts
+    else if (card && e.key === 'ArrowRight' && e.shiftKey && !modified && cardMove() === 'move') { e.preventDefault(); finishMove(); }
+    // Only the card itself: a button inside it is pressed as usual.
+    else if (press && e.target === card && cardMove()) { e.preventDefault(); openSheet(); }
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(modified || e.shiftKey) && !e.target.matches('input, textarea')) {
       e.preventDefault();
       goTo(at + (e.key === 'ArrowRight' ? 1 : -1));
     }
@@ -310,12 +465,15 @@ const Tour = (() => {
     document.addEventListener('keydown', onKey, true);
     // The button itself is the opener: not every browser focuses a clicked button.
     ['tourBtn', 'authTourBtn'].forEach(id => $(id).addEventListener('click', e => start(e.currentTarget)));
-    $('tour').addEventListener('click', e => {
-      const button = e.target.closest('[data-tour]');
-      ACTIONS[button?.dataset.tour]?.(button);
-    });
-    $('tour').addEventListener('input', preview); // the quick add is the only field
-    $('tour').addEventListener('submit', submitTyped);
+    const root = $('tour');
+    root.addEventListener('click', onClick);
+    root.addEventListener('pointerdown', stirred);
+    root.addEventListener('input', () => { stirred(); preview(); }); // the quick add is the only field
+    root.addEventListener('submit', submitTyped);
+    root.addEventListener('dragstart', onDragStart);
+    root.addEventListener('dragover', onDragOver);
+    root.addEventListener('dragleave', onDragLeave);
+    root.addEventListener('drop', onDrop);
   }
 
   return { SCENES, EXAMPLE, readTask, describe, stateAt, cardHtml, init, start, close, isOpen };

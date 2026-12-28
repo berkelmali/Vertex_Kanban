@@ -541,7 +541,7 @@ await test('UI-28 several late things make one toast that leads to Today, and ot
 
 /* ═════════ U6. Theme, board tools and keyboard ═════════ */
 group('U6. Theme, board tools and keyboard');
-const KEYS = { Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+const KEYS = { Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
 /** A real key press in the hidden page. modifiers: 2 = Ctrl, 8 = Shift. */
 async function key(name, modifiers = 0) {
   const code = KEYS[name] || name.toUpperCase().charCodeAt(0);
@@ -1236,9 +1236,9 @@ await test('UI-51 while the tour is open the app behind it takes no keys and no 
   await key('Escape');
 });
 
-// Toasts of the set-up would lie over the buttons at the bottom of a phone.
 /** press() (from U8) does not end animations as key() does, so the tour is still in its first scene when it changes to step by step. */
 const openSteps = async () => { await press('h', 'KeyH', 72); await evaluate(`(() => { const b = document.querySelector('${T('steps')}'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); })()`); await settle(); };
+// Toasts of the set-up would lie over the buttons at the bottom of a phone.
 const openTour = async () => { await freshBoard(); await noToasts(); await openSteps(); };
 const tourCard = () => evaluate(`(() => { const c = document.querySelector('#tour .task-card'); return c && [c.querySelector('.task-card-title').textContent, c.closest('.column').dataset.status, c.querySelector('.task-badge').textContent]; })()`);
 
@@ -1272,12 +1272,84 @@ await test('UI-53 the tour goes on with what you typed; an empty line says so; m
   await key('Enter'); await tourAt('move', 'waiting');
   eq(await tourCard(), [long, 'todo', 'low']);
   eq(await evaluate(`[document.querySelectorAll('#tour .task-card img').length, (() => { const t = document.querySelector('#tour .task-card-title'); return t.scrollWidth <= t.clientWidth; })()]`), [0, true]);
+  await press1('forward'); await tourAt('day', 'rest');
+  eq(await evaluate(`[document.querySelector('#tour .tour-day .tour-block').textContent, document.querySelectorAll('#tour .tour-day img').length]`), [long, 0], 'the day plan read the title as markup');
   await key('Escape');
   ok(!(await evaluate(`document.getElementById('tour').innerHTML`)).includes('WWW'), 'the closed tour still holds the text');
   // The first scene shows no task: go on to one that does.
   await openSteps(); await press1('forward'); await press1('forward'); await tourAt('move', 'waiting');
   eq(await tourCard(), ['Send the offer', 'todo', 'high'], 'the text outlived the tour');
   await key('Escape');
+});
+
+const tourColumn = s => `#tour .column[data-status="${s}"] .column-body`;
+async function toMove() { await openTour(); await press1('next'); await tourAt('type', 'waiting'); await key('Enter'); await tourAt('move', 'waiting'); }
+async function phone() { await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true }); await send('Emulation.setTouchEmulationEnabled', { enabled: true }); await settle(); }
+async function phoneOff() { await send('Emulation.setTouchEmulationEnabled', { enabled: false }); await send('Emulation.clearDeviceMetricsOverride'); await settle(); }
+async function tap(at) { await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }); await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(400); await settle(); }
+const sheetOpen = () => onPage('#tour .tour-sheet');
+
+await test('UI-54 with the mouse: a wrong column gives the card back, In Progress takes it, Approve finishes', async () => {
+  await toMove();
+  await drag(await centre('#tour .task-card'), await centre(tourColumn('done')));
+  eq([(await tour()).scene, (await tourCard())[1]], ['move', 'todo'], 'a wrong drop moved the card');
+  ok(await evaluate(`!document.querySelector('#tour .is-dragging, #tour .dragging') && document.querySelector('#tour .tour-hint').classList.contains('pulse')`), 'still dragging, or the hint did not repeat');
+  await drag(await centre('#tour .task-card'), await centre(tourColumn('inprogress')));
+  await tourAt('day', 'rest');
+  await click(await centre('#tour .task-card'));
+  eq(await sheetOpen(), false, 'a card with nothing to do opened a window');
+  await press1('next'); await tourAt('team', 'waiting');
+  await click(await centre('#tour .task-card'));
+  eq(await sheetOpen(), true, 'a click did not open the window');
+  await click({ x: 8, y: 8 });
+  eq([await sheetOpen(), (await tour()).scene], [false, 'team'], 'a click outside did not close the window only');
+  await point(await centre('#tour .task-card')); await press1('approve');
+  await tourAt('end', 'rest'); await key('Escape');
+});
+
+await test('UI-55 with the keyboard alone, from H to the end', async () => {
+  await openTour();
+  await key('ArrowRight'); await tourAt('type', 'waiting');
+  await type(' friday'); await key('ArrowLeft'); eq((await tour()).scene, 'type', 'an arrow in the field changed the scene');
+  await key('Enter'); await tourAt('move', 'waiting');
+  // The card window: Enter and Space open it, it keeps the keys, Escape gives the card back.
+  const inSheet = () => evaluate(`!!document.activeElement.closest('#tour .tour-sheet')`);
+  for (const press of ['Enter', ' ']) {
+    await key(press);
+    eq([await sheetOpen(), await focused(), (await tour()).scene], [true, 'start', 'move'], `"${press}" on the card`);
+    eq(await evaluate(`(() => { const s = document.querySelector('#tour .tour-sheet'); return [s.getAttribute('role'), document.getElementById(s.getAttribute('aria-labelledby')).textContent, [...document.querySelectorAll('#tour > :not(.tour-veil)')].every(e => e.inert)]; })()`), ['dialog', 'Send the offer', true]);
+    for (let i = 0; i < 3; i++) { await key('Tab'); ok(await inSheet(), 'Tab left the window'); }
+    await key('ArrowRight'); await key('ArrowRight', 8);
+    eq((await tour()).scene, 'move', 'an arrow reached what is behind the window');
+    await key('Escape');
+    eq([(await tour()).open, await sheetOpen(), await focused(), await evaluate(`[...document.querySelectorAll('#tour > *')].some(e => e.inert)`)], [true, false, 'task-card priority-medium', false]);
+  }
+  await key('ArrowRight', 8); await tourAt('day', 'rest');
+  await key('ArrowRight'); await tourAt('team', 'waiting');
+  eq(await focused(), 'approve'); await key('Enter');
+  await tourAt('end', 'rest'); await key('Escape');
+});
+
+await test('UI-56 on a phone: tap the words and Add, tap the card and Start, tap the card and Approve', async () => {
+  await openTour();
+  try {
+    await phone(); await tap(await centre(T('next'))); await tourAt('type', 'waiting');
+    ok((await evaluate(`document.querySelector('#tour .tour-hint').textContent`)).includes('tap'), 'the hint is for a mouse');
+    eq(await evaluate(`[document.activeElement.id, document.activeElement.getAttribute('aria-describedby')]`), ['tour', 'tourHint'], 'the hint is not said');
+    const word = w => `#tour [data-tour="word"][data-word="${w}"]`;
+    for (const w of ['friday', 'friday', '!high', '!high']) await tap(await centre(word(w)));
+    eq(await evaluate(`document.querySelector('#tour .quick-add-input').value`), 'Send the offer friday !high', 'a word was added twice');
+    await tap(await centre(T('add'))); await tourAt('move', 'waiting');
+    const small = () => evaluate(`[...document.querySelectorAll('#tour button, #tour .card-action')].filter(b => b.checkVisibility() && !b.closest('[inert]') && b.offsetHeight < 44).map(b => b.textContent.trim())`);
+    eq(await small(), [], 'too small to tap');
+    await tap(await centre('#tour .task-card')); eq(await small(), [], 'too small to tap in the window');
+    await tap(await centre('#tour .tour-sheet [data-tour="start"]'));
+    await tourAt('day', 'rest'); await tap(await centre(T('next'))); await tourAt('team', 'waiting');
+    await tap(await centre('#tour .task-card')); await tap(await centre('#tour .tour-sheet [data-tour="approve"]'));
+    await tourAt('end', 'rest'); eq(await tourCard(), ['Send the offer', 'done', 'high']);
+  } finally {
+    await key('Escape'); await phoneOff();
+  }
 });
 
 /* ═════════ U4. App Check under the site's CSP ═════════ */
