@@ -129,10 +129,15 @@ const TaskManager = (() => {
     return [...new Set([...(task.assigneeIds || []), task.assignedBy, task.createdBy].filter(Boolean))];
   }
 
-  /** Who should hear that a task was sent for review. */
+  /** Whether someone is still in the task's company, or on its shared board. */
+  function stillThere(task, userId) {
+    return !!(task.scope === 'org' ? OrgManager.getMember(task.orgId, userId) : ProjectManager.roleOf(ProjectManager.getById(task.projectId), userId));
+  }
+
+  /** Who should hear that a task was sent for review: whoever assigned it, else (or once they left) the managers, else the owner. */
   function reviewersToNotify(task) {
     const set = new Set();
-    if (task.assignedBy && !(task.assigneeIds || []).includes(task.assignedBy)) set.add(task.assignedBy);
+    if (task.assignedBy && !(task.assigneeIds || []).includes(task.assignedBy) && stillThere(task, task.assignedBy)) set.add(task.assignedBy);
     if (!set.size) {
       (task.assigneeIds || []).forEach(a => {
         const managerId = OrgManager.getMember(task.orgId, a)?.managerId;
@@ -146,8 +151,9 @@ const TaskManager = (() => {
     return [...set];
   }
 
+  /** Tasks keep the names of people who left, but news about them (titles, comments, notes) must not follow those people out. */
   function notify(recipients, type, task, text, detail = '') {
-    NotificationManager.notify(recipients, { type, taskId: task.id, projectId: task.projectId, orgId: task.orgId, taskTitle: task.title, text, detail });
+    NotificationManager.notify((recipients || []).filter(id => stillThere(task, id)), { type, taskId: task.id, projectId: task.projectId, orgId: task.orgId, taskTitle: task.title, text, detail });
   }
 
   function addActivity(taskId, kind, text = '') {
@@ -576,7 +582,7 @@ const TaskManager = (() => {
     if (!PermissionGuard.canRequestChange(task)) return fail('You can edit this task directly');
     if (!note || !note.trim()) return fail('Describe the change you need');
     addActivity(id, 'request', note);
-    notify([task.assignedBy], 'request', task, 'requested a change on', note);
+    notify(stillThere(task, task.assignedBy) ? [task.assignedBy] : reviewersToNotify(task), 'request', task, 'requested a change on', note);
     NotificationManager.showToast('info', 'Change request sent');
     return { ok: true };
   }
