@@ -1236,6 +1236,47 @@ await test('UI-51 while the tour is open the app behind it takes no keys and no 
   await key('Escape');
 });
 
+// Toasts of the set-up would lie over the buttons at the bottom of a phone.
+/** press() (from U8) does not end animations as key() does, so the tour is still in its first scene when it changes to step by step. */
+const openSteps = async () => { await press('h', 'KeyH', 72); await evaluate(`(() => { const b = document.querySelector('${T('steps')}'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); })()`); await settle(); };
+const openTour = async () => { await freshBoard(); await noToasts(); await openSteps(); };
+const tourCard = () => evaluate(`(() => { const c = document.querySelector('#tour .task-card'); return c && [c.querySelector('.task-card-title').textContent, c.closest('.column').dataset.status, c.querySelector('.task-badge').textContent]; })()`);
+
+await test('UI-52 step by step: Next and "Do it for me" alone lead to the end; back and forward show the same scenes', async () => {
+  await openTour();
+  await tourAt('open', 'rest'); await press1('next');
+  await tourAt('type', 'waiting'); eq(await tourCard(), null); await press1('do');
+  await tourAt('move', 'waiting'); eq(await tourCard(), ['Send the offer', 'todo', 'high']); await press1('do');
+  await tourAt('day', 'rest'); eq(await tourCard(), ['Send the offer', 'inprogress', 'high']);
+  ok(await onPage('#tour .tour-day [data-hour="10"] .tour-block'), 'not in the day plan at 10:00');
+  const before = await evaluate(`document.querySelector('#tour .board').outerHTML`);
+  await press1('forward'); await tourAt('team', 'waiting'); await press1('back'); await tourAt('day', 'rest');
+  eq(await evaluate(`document.querySelector('#tour .board').outerHTML`), before, 'coming back shows another scene');
+  await press1('next'); await tourAt('team', 'waiting');
+  eq(await evaluate(`[...document.querySelectorAll('#tour .column')].map(c => c.dataset.status)`), ['todo', 'inprogress', 'inreview', 'done']);
+  await press1('do'); await tourAt('end', 'rest');
+  eq(await tourCard(), ['Send the offer', 'done', 'high']);
+  ok(await evaluate(`document.querySelector('#tour .flag-stamp').textContent.includes('YOU')`), 'no stamp');
+  await key('Escape');
+});
+
+await test('UI-53 the tour goes on with what you typed; an empty line says so; markup and long words stay text', async () => {
+  await openTour(); await press1('next'); await tourAt('type', 'waiting');
+  const field = '#tour .quick-add-input';
+  await evaluate(`(() => { const f = document.querySelector('${field}'); f.value = ''; f.dispatchEvent(new Event('input', { bubbles: true })); f.focus(); })()`);
+  await key('Enter');
+  eq([(await tour()).scene, await evaluate(`document.querySelector('#tour .quick-hint').textContent`)], ['type', 'Type a title for the task']);
+  const long = '<img src=x onerror=alert(1)>' + 'W'.repeat(110);
+  await type(long + ' friday !low');
+  ok(/^Due Fri, .+ · Low$/.test(await evaluate(`document.querySelector('#tour .quick-hint').textContent`)), 'the line under the field does not follow the typing');
+  await key('Enter'); await tourAt('move', 'waiting');
+  eq(await tourCard(), [long, 'todo', 'low']);
+  eq(await evaluate(`[document.querySelectorAll('#tour .task-card img').length, (() => { const t = document.querySelector('#tour .task-card-title'); return t.scrollWidth <= t.clientWidth; })()]`), [0, true]);
+  await key('Escape'); await key('h');
+  ok(!(await evaluate(`document.getElementById('tour').innerHTML`)).includes('WWW'), 'the text outlived the tour');
+  await key('Escape');
+});
+
 /* ═════════ U4. App Check under the site's CSP ═════════ */
 group('U4. App Check');
 

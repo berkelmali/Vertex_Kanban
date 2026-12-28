@@ -16,6 +16,12 @@ const Tour = (() => {
     { id: 'end', title: 'Done', caption: "That's the whole loop.", move: null }
   ];
   const EXAMPLE = 'Send the offer friday !high';
+  // What each move asks for: with a mouse, then on a touch screen.
+  const HINTS = {
+    type: ['Your turn: add when and how important, then press Enter', 'Your turn: tap friday and !high, then Add'],
+    move: ['Your turn: drag the card to In Progress, or press Shift + →', 'Your turn: tap the card, then ▶ Start'],
+    approve: ['Your turn, as the manager: press Approve', 'Your turn, as the manager: tap the card, then ✅ Approve']
+  };
   const PRIORITY = { low: 'Low', medium: 'Medium', high: 'High', critical: 'Critical' };
 
   /* ── Story ── */
@@ -95,52 +101,171 @@ const Tour = (() => {
      while scenes change inside it. */
   const $ = id => document.getElementById(id);
   const COLUMN_TITLES = { todo: 'To Do', inprogress: 'In Progress', inreview: 'In Review', done: 'Done' };
+  const COLUMN_COLORS = { todo: 'todo', inprogress: 'progress', inreview: 'review', done: 'done' }; // --status-*
+  const DAY_HOURS = [9, 10, 11];
   // Everything behind the tour that could still be tabbed to. Messages stay usable.
   const BEHIND = ['appView', 'authView', 'notifPanel'];
   let opener = null;
+  let at = 0; // the scene on the stage
+  let task = null; // what you typed, once entered
+  let steps = true; // step by step: scenes stand still and you move between them
 
   const isOpen = () => !$('tour').hidden;
+  const hasMouse = () => matchMedia('(hover:hover) and (pointer:fine)').matches; // asked each time: devices change
 
   const FRAME = `
     <header class="tour-top">
       <div class="tour-brand"><img src="logokanban.png" alt="" width="28" height="28"><strong>VERTEX</strong></div>
       <span class="tour-count"></span>
       <h2 class="tour-title"></h2>
-      <div class="tour-actions"><button type="button" class="btn btn-ghost btn-sm" data-tour="skip">Skip</button></div>
+      <div class="tour-actions">
+        <button type="button" class="btn btn-ghost btn-sm" data-tour="back" aria-label="Previous scene">‹</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-tour="forward" aria-label="Next scene">›</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-tour="steps" disabled>Step by step</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-tour="skip">Skip</button>
+      </div>
     </header>
-    <div class="tour-stage"><div class="tour-camera"><div class="board"></div></div></div>
+    <div class="tour-stage"><div class="tour-camera"><div class="board"></div><aside class="tour-day"></aside></div></div>
     <footer class="tour-foot">
       <p class="tour-caption" aria-live="polite"></p>
-      <p class="tour-hint"></p>
+      <p class="tour-hint" id="tourHint"></p>
+      <div class="tour-controls">
+        <button type="button" class="btn btn-ghost btn-sm" data-tour="word" data-word="friday">friday</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-tour="word" data-word="!high">!high</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-tour="do">Do it for me</button>
+        <button type="button" class="btn btn-primary" data-tour="next">Next</button>
+      </div>
     </footer>`;
 
-  function columnHtml(status, cards) {
+  // Only To Do, and only while you are asked to type.
+  const QUICK_ADD = `
+    <div class="column-footer">
+      <form class="quick-add" autocomplete="off">
+        <input class="quick-add-input" maxlength="240" aria-label="Quick add a task to To Do">
+        <button type="submit" class="btn btn-primary btn-sm" data-tour="add">Add</button>
+      </form>
+      <div class="quick-hint" aria-live="polite"></div>
+    </div>`;
+
+  function columnHtml(status, cards, footer = '') {
     return `
       <div class="column" data-status="${status}">
         <div class="column-header">
-          <div class="column-status" style="background:var(--status-${status === 'inprogress' ? 'progress' : status === 'inreview' ? 'review' : status})"></div>
+          <div class="column-status" style="background:var(--status-${COLUMN_COLORS[status]})"></div>
           <div class="column-title">${COLUMN_TITLES[status]}</div>
           <div class="column-count">${cards.length}</div>
         </div>
-        <div class="column-body">${cards.join('')}</div>
+        <div class="column-body">${cards.join('')}</div>${footer}
       </div>`;
+  }
+
+  function dayHtml(entry) {
+    const block = `<div class="tour-block priority-${Utils.esc(entry.priority)}"><span>${Utils.esc(entry.title)}</span></div>`;
+    return `<h3>My day</h3><div class="hours">${DAY_HOURS.map(hour => `
+      <div class="hour-row" data-hour="${hour}">
+        <span class="hour-label">${Utils.hourLabel(hour)}</span>
+        <div class="hour-slot">${hour === 10 ? block : ''}</div>
+      </div>`).join('')}</div>`;
   }
 
   /** Puts one scene on the stage as it stands, without motion. */
   function draw(index, phase) {
     const root = $('tour');
+    const q = selector => root.querySelector(selector);
     const scene = SCENES[index];
-    const state = stateAt(index, phase === 'rest' ? 'rest' : 'start');
-    const task = state.card && readTask(EXAMPLE);
+    // A move is made on the scene's outcome so far: only a playing film starts from the beginning.
+    const state = stateAt(index, phase === 'playing' ? 'start' : 'rest');
+    const shown = task || readTask(EXAMPLE);
+    const waiting = phase === 'waiting';
+    at = index;
     root.dataset.scene = scene.id;
     root.dataset.phase = phase;
-    root.querySelector('.tour-count').textContent = `${index + 1} / ${SCENES.length}`;
-    root.querySelector('.tour-title').textContent = scene.title;
-    root.querySelector('.tour-caption').textContent = scene.caption;
-    root.querySelector('.board').innerHTML = state.columns
-      .map(status => columnHtml(status, state.card?.status === status ? [cardHtml(task, state.card)] : []))
-      .join('');
+    q('.tour-count').textContent = `${index + 1} / ${SCENES.length}`;
+    q('.tour-title').textContent = scene.title;
+    q('.tour-caption').textContent = scene.caption;
+    q('.tour-hint').textContent = waiting ? HINTS[scene.move][hasMouse() ? 0 : 1] : '';
+
+    const board = q('.board');
+    board.dataset.columns = state.columns.length;
+    board.innerHTML = state.columns.map(status => columnHtml(status,
+      state.card?.status === status ? [cardHtml(shown, state.card)] : [],
+      waiting && scene.move === 'type' && status === 'todo' ? QUICK_ADD : '')).join('');
+    const field = typedField();
+    if (field) { field.value = readTask(EXAMPLE).title; preview(); }
+    q('.tour-day').hidden = !state.planner;
+    q('.tour-day').innerHTML = state.planner ? dayHtml(shown) : '';
+
+    q('[data-tour="back"]').disabled = index === 0;
+    q('[data-tour="forward"]').disabled = index === SCENES.length - 1;
+    q('[data-tour="steps"]').setAttribute('aria-pressed', steps);
+    root.querySelectorAll('[data-tour="word"]').forEach(b => { b.hidden = !(waiting && scene.move === 'type'); });
+    q('[data-tour="do"]').hidden = !waiting;
+    q('[data-tour="next"]').hidden = waiting || index === SCENES.length - 1;
+
+    // Stacked or narrow boards scroll: bring the column in question into view.
+    const column = q(`.column[data-status="${state.card?.status || 'todo'}"]`);
+    board.scrollTo(column.offsetLeft - 16, column.offsetTop - 12);
+    takeFocus(scene.move, waiting);
   }
+
+  /** Focus goes to what the move is made with. */
+  function takeFocus(move, waiting) {
+    const root = $('tour');
+    // On a touch screen a focused field would open the keyboard over the tour.
+    const selector = { type: hasMouse() ? '.quick-add-input' : null, move: '.task-card', approve: '[data-tour="approve"]' }[waiting && move];
+    const target = selector ? root.querySelector(selector) : root;
+    if (selector) target.setAttribute('aria-describedby', 'tourHint'); // said once, when focus arrives
+    target.focus({ preventScroll: true });
+    if (target.matches('input')) target.setSelectionRange(target.value.length, target.value.length);
+  }
+
+  /* ── Scenes and moves ── */
+  /** Starts a scene from its beginning; there is nothing before the first or after the last. */
+  function goTo(index) {
+    if (index < 0 || index >= SCENES.length) return;
+    draw(index, SCENES[index].move ? 'waiting' : 'rest');
+  }
+
+  const finishMove = () => goTo(at + 1);
+
+  function doMove() {
+    if (SCENES[at].move === 'type') task = readTask(EXAMPLE);
+    finishMove();
+  }
+
+  const typedField = () => $('tour').querySelector('.quick-add-input');
+
+  /** The line under the field says what the text will become, as on the board. */
+  function preview() {
+    const typed = readTask(typedField().value);
+    $('tour').querySelector('.quick-hint').textContent = typed ? describe(typed) : '';
+  }
+
+  function addWord(word) {
+    const field = typedField();
+    const words = field.value.split(/\s+/).filter(Boolean);
+    if (!words.some(w => w.toLowerCase() === word)) field.value = [...words, word].join(' ');
+    preview();
+  }
+
+  function submitTyped(e) {
+    e.preventDefault();
+    const typed = readTask(typedField().value);
+    if (!typed) { $('tour').querySelector('.quick-hint').textContent = 'Type a title for the task'; return; }
+    task = typed;
+    finishMove();
+  }
+
+  const ACTIONS = {
+    skip: () => close(),
+    back: () => goTo(at - 1),
+    forward: () => goTo(at + 1),
+    next: () => goTo(at + 1),
+    do: doMove,
+    word: button => addWord(button.dataset.word),
+    start: finishMove,
+    approve: finishMove
+  };
 
   /* ── Opening and closing ── */
   function start(from = document.activeElement) {
@@ -151,7 +276,6 @@ const Tour = (() => {
     root.hidden = false;
     BEHIND.forEach(id => { $(id).inert = true; });
     draw(0, 'rest');
-    root.focus({ preventScroll: true });
   }
 
   /** restore: give focus back to what opened the tour, or to the sidebar button if that is gone. */
@@ -160,6 +284,7 @@ const Tour = (() => {
     const root = $('tour');
     root.hidden = true;
     root.innerHTML = '';
+    task = null;
     BEHIND.forEach(id => { $(id).inert = false; });
     const from = opener;
     opener = null;
@@ -175,13 +300,22 @@ const Tour = (() => {
     e.stopPropagation();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') e.preventDefault(); // the browser's own search bar
     else if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); close(); }
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) && !e.target.matches('input, textarea')) {
+      e.preventDefault();
+      goTo(at + (e.key === 'ArrowRight' ? 1 : -1));
+    }
   }
 
   function init() {
     document.addEventListener('keydown', onKey, true);
     // The button itself is the opener: not every browser focuses a clicked button.
     ['tourBtn', 'authTourBtn'].forEach(id => $(id).addEventListener('click', e => start(e.currentTarget)));
-    $('tour').addEventListener('click', e => { if (e.target.closest('[data-tour="skip"]')) close(); });
+    $('tour').addEventListener('click', e => {
+      const button = e.target.closest('[data-tour]');
+      ACTIONS[button?.dataset.tour]?.(button);
+    });
+    $('tour').addEventListener('input', preview); // the quick add is the only field
+    $('tour').addEventListener('submit', submitTyped);
   }
 
   return { SCENES, EXAMPLE, readTask, describe, stateAt, cardHtml, init, start, close, isOpen };
