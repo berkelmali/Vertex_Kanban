@@ -426,7 +426,7 @@ const cloudTick = () => new Promise(r => setTimeout(r, 15));
  * (emit) and what the server says to each delete. Her board b1 is loaded, its tasks are not.
  */
 async function cloudPia(storage) {
-  const w = newWorld(storage ? { storage } : {});
+  const w = newWorld({ extra: ['desktop/web/widget-feed.js'], ...(storage ? { storage } : {}) });
   const queries = new Map();
   const deletes = [];
   const sdk = {
@@ -520,6 +520,78 @@ await test('SEC-29 it is also dropped when another device already deleted the ta
   await load(p, [TRIP]);
   p.w.run('console').warn = warn;
   eq([p.waiting(), !!p.w.TaskManager.getById('t1')], [false, true]);
+});
+
+/* ═════════ S10. Broken documents from other people ═════════ */
+group('S10. Broken documents from other people');
+
+const JUNK = [5, null, true, { a: 1 }, [null, 7, { b: 2 }], '<img src=x onerror=alert(1)>', undefined];
+/** Pia's own board with one task, beside a shared board of a stranger: send() is what the server says about the stranger's documents. */
+async function besideStranger() {
+  const p = await cloudPia();
+  await load(p, [{ ...TRIP, dueDate: p.w.Utils.dayStr() }]);
+  const send = ({ board = {}, task = {}, comment = {}, note = {}, invite = {}, user = {} } = {}) => {
+    const aNote = { recipientId: 'pia', actorId: 'zed', actorName: 'Zed', type: 'info', text: 'hi', taskTitle: '', detail: '', read: false, createdAt: '2026-12-02' };
+    const anInvite = { type: 'project', projectId: 's9', targetUserId: 'pia', status: 'pending', revoked: false, expiresAtMs: Date.now() + 86400000, createdBy: 'zed', role: 'viewer', targetName: 'X', inviterName: 'Zed', createdAt: '2026-12-02' };
+    p.emit('users', [{ id: 'pia', name: 'Pia', handle: 'pia.p', createdAt: '2026-12-01' }, { id: 'zed', name: 'Zed', handle: 'zed.z', createdAt: '2026-12-01', ...user }]);
+    p.emit('projects?memberIds array-contains pia', [{ id: 's1', scope: 'shared', orgId: null, ownerId: 'zed', name: 'Theirs', color: '#0984e3', createdAt: '2026-12-01',
+      members: [{ userId: 'pia', role: 'editor', addedAt: 'x' }], memberIds: ['pia'], editorIds: ['pia'], ...board }]);
+    p.emit('notifications?recipientId == pia', [{ id: 'n1', ...aNote, ...note }, { id: 'n2', ...aNote }]);
+    p.emit('invites?targetUserId == pia', [{ id: 'i1', ...anInvite, ...invite }, { id: 'i2', ...anInvite }]);
+    return () => {
+      p.emit('projects/s1/tasks', [{ ...TRIP, id: 't2', projectId: 's1', scope: 'shared', title: 'Bent', createdBy: 'zed', ...task }, { ...TRIP, id: 't3', projectId: 's1', scope: 'shared', title: 'Sound', createdBy: 'zed' }]);
+      p.emit('projects/s1/comments', [{ id: 'c1', projectId: 's1', taskId: 't2', userId: 'zed', kind: 'comment', text: 'a', createdAt: 'x', ...comment }, { id: 'c2', projectId: 's1', taskId: 't2', userId: 'zed', kind: 'comment', text: 'b', createdAt: 'y' }]);
+    };
+  };
+  const tasks = send();
+  await cloudTick(); // the board's own queries start here
+  tasks();
+  return { w: p.w, send: parts => send(parts)() };
+}
+/** Everything that reads those documents on an ordinary day; returns what broke. */
+function daily(w) {
+  const broken = [];
+  const step = (name, code) => { try { w.run(code); } catch (e) { broken.push(`${name}: ${e.message}`); } };
+  step('sidebar', `ProjectManager.getVisible().map(p => [p.name.length, ProjectManager.membersOf(p).map(m => OrgManager.userName(m.userId)), ProjectManager.roleOf(p)]).length`);
+  step('tasks', `TaskManager.getVisible().filter(t => TaskManager.isOverdue(t)).length`);
+  step('board', `['created', 'updated', 'title', 'due', 'priority'].map(s => BoardRenderer.arrange(TaskManager.getByProject('s1'), { search: 'e', sort: s })).length`);
+  step('comments', `TaskManager.getComments('t2').map(c => Utils.esc(c.text)).join('')`);
+  step('plan', `PersonalPlanner.plannableTasks().length`);
+  step('search', `Palette.search('trip').length`);
+  step('bell', `NotificationManager.mine().length`);
+  step('invitations', `InviteManager.pendingFor().map(i => InviteManager.describe(i).text).length`);
+  step('backup', `JSON.stringify(Backup.everything()).length`);
+  step('widget', `JSON.stringify(WidgetFeed.build()).length`);
+  return broken;
+}
+
+await test('SEC-36 a broken field in someone else\'s document never stops your own page from working', async () => {
+  const fields = {
+    board: ['name', 'description', 'color', 'createdAt', 'members', 'memberIds', 'editorIds'],
+    task: ['title', 'description', 'status', 'priority', 'assigneeIds', 'labels', 'dueDate', 'reminder', 'repeat', 'createdAt', 'updatedAt', 'completedAt', 'parentTaskId', 'parentTitle', 'assignedBy', 'revisionCount'],
+    comment: ['text', 'kind', 'userId', 'createdAt'], user: ['name', 'handle', 'createdAt'],
+    note: ['text', 'type', 'actorName', 'taskTitle', 'detail', 'taskId', 'link', 'createdAt'], invite: ['createdAt', 'targetName', 'inviterName', 'role', 'type']
+  };
+  const { w, send } = await besideStranger();
+  eq(daily(w), [], 'broken before anything was');
+  const broken = [];
+  for (const [what, names] of Object.entries(fields)) for (const field of names) for (const value of JUNK) {
+    send({ [what]: { [field]: value } });
+    daily(w).forEach(b => broken.push(`${what}.${field} = ${JSON.stringify(value)} → ${b}`));
+  }
+  ok(!broken.length, `${broken.length} broken, for example: ${broken.slice(0, 4).join(' | ')}`);
+});
+
+await test('SEC-37 only the broken field is set aside: the rest of the document, and sound documents, stay as they are', async () => {
+  const { w, send } = await besideStranger();
+  send({ board: { members: [null, { userId: 'pia', role: 'editor', addedAt: 'x' }, { userId: 5 }, 'pia'] }, task: { dueDate: 5, assigneeIds: ['pia', 7, null], revisionCount: '<b>9</b>', description: 'Kept' } });
+  eq(w.ProjectManager.getById('s1').members, [{ userId: 'pia', role: 'editor', addedAt: 'x' }]);
+  const bent = w.TaskManager.getById('t2');
+  eq([bent.title, bent.description, bent.dueDate, bent.assigneeIds, bent.revisionCount], ['Bent', 'Kept', '', ['pia'], 0]);
+  const { projectId: _p, ...sound } = w.TaskManager.getById('t3');
+  const { projectId: _q, ...sent } = { ...TRIP, id: 't3', scope: 'shared', title: 'Sound', createdBy: 'zed' };
+  eq(sound, sent, 'a sound task was changed');
+  ok(w.TaskManager.update('t2', { title: 'Mended' }).ok && w.TaskManager.getById('t2').title === 'Mended', 'it cannot be repaired');
 });
 
 /* ═════════ S7. App Check ═════════ */
