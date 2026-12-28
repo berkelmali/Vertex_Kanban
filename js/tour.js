@@ -230,11 +230,25 @@ const Tour = (() => {
       typing && status === 'todo' ? QUICK_ADD : '')).join('');
     q('.tour-day').hidden = !state.planner;
     q('.tour-day').innerHTML = state.planner ? dayHtml(shown, state.card.planned) : '';
-
-    // Stacked or narrow boards scroll: bring the column in question into view.
-    const column = q(`.column[data-status="${state.card?.status || 'todo'}"]`);
-    board.scrollTo(column.offsetLeft - 16, column.offsetTop - 12);
+    showColumn();
     keepFocus();
+  }
+
+  /** Stacked or narrow boards scroll: this brings the column in question into view. */
+  function showColumn() {
+    const board = onStage('.board');
+    const column = board.querySelector('.task-card')?.closest('.column') || board.firstElementChild;
+    board.scrollTo(column.offsetLeft - 16, column.offsetTop - 12);
+  }
+
+  /** A long title or a low screen can leave the button the hint names below the edge: scrolls just far enough. */
+  function showButton() {
+    if ($('tour').dataset.phase !== 'waiting') return;
+    const button = onStage('.board [data-tour]');
+    const scroller = button.closest(stacked() ? '.board' : '.column-body');
+    if (!scroller) return; // Add stands below its column's cards
+    const hidden = boxOf(button).top + button.offsetHeight + 14 - boxOf(scroller).top - scroller.clientHeight;
+    if (hidden > 0) scroller.scrollTo({ top: scroller.scrollTop + hidden, behavior: steps ? 'auto' : 'smooth' });
   }
 
   /** playing, waiting (for your move) or rest: what can be pressed, and where the focus is. */
@@ -254,6 +268,7 @@ const Tour = (() => {
     if (typing) { field.value = readTask(EXAMPLE).title; preview(); }
     if (waiting) lightTarget();
     takeFocus(move, waiting);
+    showButton();
     if (waiting) awaitIdle();
   }
 
@@ -336,6 +351,7 @@ const Tour = (() => {
     const { id, move } = SCENES[at];
     try {
       play($('tour').querySelector('.tour-caption'), APPEAR, { duration: T.glide, easing: EASE });
+      onStage('.tour-camera').style.visibility = ''; // the still first scene and the closing hide it
       if (id !== 'open') { // which starts in the dark
         lightsUp();
         frame(id, T.camera);
@@ -347,7 +363,7 @@ const Tour = (() => {
       throw e;
     }
     if (move) setPhase('waiting');
-    else if (at === SCENES.length - 1) setPhase('rest');
+    else if (at === SCENES.length - 1) { setPhase('rest'); reframe(); } // the window may have changed on the way
     else goTo(at + 1);
   }
 
@@ -357,6 +373,7 @@ const Tour = (() => {
     run++;
     moving.forEach(a => a.finish());
     clearCopies();
+    onStage('.tour-3d').innerHTML = ''; // the opening may still have been fading
     frame(SCENES[at].id);
     resume();
     setPhase('waiting');
@@ -497,7 +514,7 @@ const Tour = (() => {
   /* What the camera shows, how near it goes at most, and how it leans (degrees across, degrees round). */
   const SHOTS = {
     open: [['.tour-set'], 1.4, 0, 0],
-    type: [[column('todo')], 1.6, 9, 11],
+    type: [[column('todo'), column('inprogress')], 1.6, 9, 11],
     move: [[column('todo'), column('inprogress')], 1.45, 11, 4],
     day: [['.tour-set', '.tour-day'], 1.25, 9, -5],
     planned: [['.tour-day', column('inprogress')], 1.5, 7, -8],
@@ -505,7 +522,7 @@ const Tour = (() => {
     end: [[column('inreview'), column('done')], 1.6, 9, -7],
     stamp: [['.board .task-card'], 2.3, 5, -9]
   };
-  let shot = 'open';
+  let shot = null; // what it shows now; null while the 3D board is the picture
 
   // Below this width the columns are stacked: there the board scrolls to the column in question (setStage) instead.
   const stacked = () => matchMedia('(max-width:768px)').matches;
@@ -553,10 +570,15 @@ const Tour = (() => {
 
   /** The flat board in the light, whatever the scene before has left. */
   function lightsUp() {
-    onStage('.tour-camera').style.visibility = '';
     fade('.tour-dark', 0, T.lights);
     fade('.tour-camera', 1, T.lights / 2);
     fade('.tour-3d', 0, T.lights / 2).then(() => { onStage('.tour-3d').innerHTML = ''; }, () => {});
+  }
+
+  /** Builds the 3D board as the opening or the closing shows it; it keeps that look while the next scene fades it out. */
+  function build(part) {
+    onStage('.tour-3d').dataset.part = part;
+    onStage('.tour-3d').innerHTML = SignInScene.markup();
   }
 
   /** How the 3D board can stand: small and steep in the distance, as on the sign-in page, or flat
@@ -581,6 +603,7 @@ const Tour = (() => {
 
   /** The 3D board and the flat one make the same move, one over the other, so that one can become the other. */
   function swing(from, to, duration, easing) {
+    shot = null;
     const set = boxOf(onStage('.tour-set'));
     const { x, y } = aim([onStage('.tour-set')], 1);
     const side = stacked();
@@ -596,9 +619,11 @@ const Tour = (() => {
   }
 
   /** The look of the stage, so that the next scene can start from it. */
-  const LAYERS = ['.tour-dark', '.tour-3d', '.tour-camera'];
-  const picture = () => LAYERS.map(layer => { const { opacity, transform } = getComputedStyle(onStage(layer)); return { opacity, transform }; });
-  const hold = seen => LAYERS.forEach((layer, i) => Object.assign(onStage(layer).style, seen[i]));
+  const picture = () => [...$('tour').querySelectorAll('.tour-dark, .tour-3d, .scene-world, .tour-camera')].map(el => {
+    const { opacity, transform } = getComputedStyle(el);
+    return [el, { opacity, transform }];
+  });
+  const hold = seen => seen.forEach(([el, look]) => Object.assign(el.style, look));
 
   /** Step by step the camera stays where it is, straight in front: the first scene is a picture of the
       3D board, the others show the flat one, and the lights are out in the first and the last. */
@@ -607,22 +632,31 @@ const Tour = (() => {
     const opening = id === 'open';
     onStage('.tour-dark').style.opacity = opening || id === 'end' ? 1 : 0;
     onStage('.tour-3d').style.opacity = opening ? 1 : 0;
-    onStage('.tour-3d').innerHTML = opening ? SignInScene.markup() : '';
-    Object.assign(onStage('.tour-camera').style, { opacity: 1, transform: '', visibility: opening ? 'hidden' : '' });
-    if (opening) { const { pose } = stands(); swing(pose, pose, 0); }
+    onStage('.tour-3d').innerHTML = '';
+    Object.assign(onStage('.tour-camera').style, { opacity: opening ? 0 : 1, transform: '', visibility: opening ? 'hidden' : '' });
+    if (opening) { build(id); pose3d(); }
   }
 
-  /** The window has another size: the camera, or the 3D board at rest, is put right for it. */
+  /** The 3D board at rest. */
+  function pose3d() {
+    const { pose } = stands();
+    swing(pose, pose, 0);
+  }
+
+  /** The window has another size: the column, and the camera or the 3D board at rest, are put right for it. */
   function reframe() {
-    if (!onStage('.scene-world')) { if (!steps) frame(shot); return; }
-    if ($('tour').dataset.phase === 'rest') { const { pose } = stands(); swing(pose, pose, 0); }
+    const { scene, phase } = $('tour').dataset;
+    showColumn();
+    showButton();
+    if (shot && !steps) frame(shot);
+    else if (phase === 'rest' && (scene === 'open' || !steps)) pose3d(); // on its way it is put right when it arrives
   }
 
   /* What each scene plays, after the stage has moved to its beginning and before it rests.
      A script leaves the stage as stateAt(at, 'rest') says. */
   const PLAY = {
     open: async () => {
-      onStage('.tour-3d').innerHTML = SignInScene.markup();
+      build('open');
       const { far, pose, flat } = stands();
       fade('.tour-dark', 1, T.lights / 2);
       fade('.tour-camera', 0, T.lights / 2);
@@ -680,17 +714,17 @@ const Tour = (() => {
 
     end: async () => {
       await change(stateAt(at, 'rest'));
-      play(onStage('.flag-stamp'), STAMP, { duration: T.stamp, delay: T.turn + T.beat, fill: 'backwards' });
+      play(onStage('.flag-stamp'), stamp(), { duration: T.stamp, delay: T.turn + T.beat, fill: 'backwards' });
       await wait(T.turn / 2);
       frame('stamp', T.camera);
       await wait(T.camera);
       // Built while the picture stands still, and just not to be seen: building it takes a moment.
-      onStage('.tour-3d').innerHTML = SignInScene.markup();
+      build('end');
       onStage('.tour-3d').style.opacity = .01;
-      const { flat, pose } = stands();
-      onStage('.scene-world').style.transform = solid(flat);
+      onStage('.scene-world').style.transform = solid(stands().flat);
       await wait(T.seen);
       await frame('open', T.camera);
+      const { flat, pose } = stands(); // again: the window may have another size by now
       onStage('.tour-3d').style.opacity = 1; // it lies right under the flat board, which now fades
       fade('.tour-dark', 1, T.away * .7);
       fade('.tour-camera', 0, T.away * .3, T.away * .2);
@@ -699,7 +733,8 @@ const Tour = (() => {
     }
   };
   const POP = [{ opacity: 0, transform: 'scale(.6)' }, { opacity: 1, transform: 'scale(1.08)', offset: .6 }, { opacity: 1, transform: 'none' }];
-  const STAMP = [{ opacity: 0, transform: 'rotate(-16deg) scale(3.4)', easing: 'ease-in' }, { opacity: 1, transform: 'rotate(-3deg) scale(.9)', offset: .6 }, { opacity: 1, transform: 'rotate(-1deg)' }];
+  // On a phone it comes from less near, or it would not fit the screen.
+  const stamp = () => [{ opacity: 0, transform: `rotate(-16deg) scale(${stacked() ? 2.2 : 3.4})`, easing: 'ease-in' }, { opacity: 1, transform: 'rotate(-3deg) scale(.9)', offset: .6 }, { opacity: 1, transform: 'rotate(-1deg)' }];
 
   /* ── Scenes and moves ── */
   /** Starts a scene from its beginning; there is nothing before the first or after the last. */
@@ -985,6 +1020,7 @@ const Tour = (() => {
     root.addEventListener('input', () => { stirred(); preview(); }); // the quick add is the only field
     root.addEventListener('submit', submitTyped);
     root.addEventListener('focusin', e => { if (e.target === typedField()) takeOver(); }); // you want to type
+    root.addEventListener('transitionend', e => { if (e.target.matches('.task-card-actions')) showButton(); }); // the card has grown by its button
     document.addEventListener('visibilitychange', () => { if (isOpen()) syncPause(); });
     window.addEventListener('resize', () => { if (isOpen()) reframe(); });
     root.addEventListener('dragstart', onDragStart);

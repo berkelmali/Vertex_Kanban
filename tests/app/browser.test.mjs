@@ -1591,6 +1591,89 @@ await test('UI-71 what a move needs is in the picture; skipping, pausing and sto
   } finally { await evaluate(`Tour.close()`); await send('Emulation.clearDeviceMetricsOverride'); await settle(); }
 });
 
+const resizeTo = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+const clickNow = name => evaluate(`document.querySelector('${T(name)}').click()`); // press1() lets animations end first
+
+await test('UI-72 the film can start on the still first scene, and a skip in the opening does not make the 3D board jump', async () => {
+  try {
+    await freshBoard(); await noToasts(); await openSteps();
+    await clickNow('steps');
+    eq([(await tour()).phase, await evaluate(`(() => { const s = getComputedStyle(document.querySelector('#tour .tour-camera')); return [s.visibility, s.opacity]; })()`)],
+      ['playing', ['visible', '0']], 'the flat board cannot fade in, or shows too early');
+    await key('Escape');
+    await openFilm(); await sleep(2200); // the card is on its way
+    const jump = await evaluate(`(() => {
+      const at = () => ['.slab .front', '.mover .front'].flatMap(s => { const r = document.querySelector('#tour .scene-world ' + s).getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
+      const before = at();
+      document.querySelector('${T('forward')}').click();
+      return Math.max(...at().map((v, i) => Math.abs(v - before[i])));
+    })()`);
+    ok(jump < 2, `the 3D board jumped by ${Math.round(jump)}px`);
+  } finally { await evaluate(`Tour.close()`); }
+});
+
+await test('UI-73 typing at once leaves no 3D board behind, and the camera follows the window\'s size', async () => {
+  const camera = () => evaluate(`getComputedStyle(document.querySelector('#tour .tour-camera')).transform`);
+  try {
+    await resizeTo(1440, 900); await openFilm(); await sleep(500);
+    await evaluate(`document.querySelector('${T('forward')}').click(); document.querySelector('#tour .quick-add-input').focus()`);
+    eq([(await tour()).phase, await evaluate(`document.querySelectorAll('#tour .scene-world').length`)], ['waiting', 0]);
+    await resizeTo(1024, 700); await settle();
+    const now = await camera();
+    await clickNow('back'); await clickNow('forward'); await tourAt('type', 'waiting');
+    eq(now, await camera(), 'the camera kept the old size\'s place');
+  } finally { await evaluate(`Tour.close()`); await send('Emulation.clearDeviceMetricsOverride'); await settle(); }
+});
+
+/** The button is there to be pressed: nothing covers it or cuts it off, near its (round) corners either. */
+const pressable = name => until(`(() => { const b = document.querySelector('#tour .board [data-tour="${name}"]'); const r = b.getBoundingClientRect();
+  return [[.5, .5], [.2, .2], [.8, .2], [.2, .8], [.8, .8]].every(([x, y]) => b.contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height * y))); })()`, `${name} to be in view`, 3000);
+
+await test('UI-74 turning the phone in the middle of a move and resizing in the closing leave everything in the picture', async () => {
+  try {
+    await resizeTo(812, 375); await openFilm();
+    for (const _ of [1, 2, 3, 4]) await clickNow('forward');
+    await tourAt('team', 'waiting');
+    await resizeTo(375, 812); await settle();
+    await pressable('approve');
+    await resizeTo(1440, 900); await settle(); await clickNow('forward');
+    await until(`document.querySelector('#tour .scene-world') && getComputedStyle(document.querySelector('#tour .tour-dark')).opacity > .1`, 'the 3D board to come');
+    await resizeTo(800, 600); await tourAt('end', 'rest');
+    eq(await evaluate(`(() => { const s = document.querySelector('#tour .tour-stage').getBoundingClientRect(); const r = document.querySelector('#tour .slab .front').getBoundingClientRect();
+      return [r.left >= s.left, r.right <= s.right, r.top >= s.top, r.bottom <= s.bottom]; })()`), [true, true, true, true], 'the 3D board is cut off');
+  } finally { await evaluate(`Tour.close()`); await send('Emulation.clearDeviceMetricsOverride'); await settle(); }
+});
+
+await test('UI-75 the button the hint names is in view, with a long title and on a low screen', async () => {
+  try {
+    for (const [width, height, title] of [[1440, 900, 'Send the offer'], [1024, 768, 'W'.repeat(120)], [812, 375, 'Send the offer'], [375, 812, 'W'.repeat(120)]]) {
+      await resizeTo(width, height); await openFilm(); await clickNow('forward'); await tourAt('type', 'waiting');
+      await evaluate(`document.querySelector('#tour .quick-add-input').value = '${title}'`);
+      await clickNow('add'); await tourAt('move', 'waiting'); await pressable('start');
+      await clickNow('do'); await tourAt('team', 'waiting'); await pressable('approve');
+      await key('Escape');
+    }
+  } finally { await evaluate(`Tour.close()`); await send('Emulation.clearDeviceMetricsOverride'); await settle(); }
+});
+
+await test('UI-76 at the end the 3D board\'s card lies in Done and stays there; on the sign-in page it keeps travelling', async () => {
+  try {
+    await openFilm();
+    for (const _ of [1, 2, 3, 4, 5]) await clickNow('forward');
+    await tourAt('end', 'rest');
+    const card = () => evaluate(`(() => {
+      const mover = document.querySelector('#tour .mover');
+      const middle = e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+      const [x, y] = middle(mover.querySelector('.front'));
+      const near = ['c1', 'c2', 'c3'].map(c => { const [a, b] = middle(document.querySelector('#tour .box.col.' + c + ' .front')); return Math.hypot(a - x, b - y); });
+      return { column: near.indexOf(Math.min(...near)), moving: mover.getAnimations({ subtree: true }).filter(a => a.playState !== 'finished').length,
+        shown: getComputedStyle(mover.querySelector('.front')).opacity };
+    })()`);
+    eq(await card(), { column: 2, moving: 0, shown: '1' });
+    eq(await evaluate(`(() => { const s = getComputedStyle(document.querySelector('#authScene .mover')); return [s.animationName, s.animationDuration, s.animationIterationCount]; })()`), ['sceneMove', '11s', 'infinite']);
+  } finally { await evaluate(`Tour.close()`); }
+});
+
 /* ═════════ U4. App Check under the site's CSP ═════════ */
 group('U4. App Check');
 

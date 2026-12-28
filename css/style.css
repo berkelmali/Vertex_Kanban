@@ -1133,7 +1133,7 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
 .tour-stage::after{content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 72% 75% at 50% 48%,transparent 60%,var(--gloom))}
 .tour-dark,.tour-3d{position:absolute;inset:0}
 .tour-dark{background:#17130f radial-gradient(ellipse 60% 62% at 50% 52%,#4a3a25,#2a2118 45%,#17130f 85%)}
-.tour-camera{position:relative;display:flex;justify-content:center;width:100%;max-width:1200px;height:100%;max-height:410px;opacity:0;transform-style:preserve-3d}
+.tour-camera{position:relative;display:flex;justify-content:center;width:100%;max-width:1200px;height:100%;max-height:410px;opacity:0} /* no preserve-3d: with it the lower half of a card does not feel the mouse */
 /* The first close-up is not drawn afresh on the way, which could hold it up for 0.4s; the later ones are, and stay sharp. */
 .tour[data-scene="type"][data-phase="playing"] .tour-camera{will-change:transform}
 .tour-set{position:relative;display:flex;min-width:0;flex:0 1 auto;max-width:100%}
@@ -1150,12 +1150,12 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
 [data-theme="dark"] .tour-3d{--side:#6a5843;--foot:#33291f}
 .tour-3d .box.slab .front{box-shadow:0 0 120px 30px rgba(255,205,130,.16)}
 .tour-3d .box.col{--front:var(--paper)}
-.tour[data-scene="open"] .tour-3d :is(.box.mover,.box.mover .face,.box.mover .front::after){animation-duration:4.6s;animation-delay:.9s;animation-iteration-count:1}
-.tour[data-scene="end"] .tour-3d :is(.box.col,.box.col .face){animation:none}
-.tour[data-scene="end"] .tour-3d :is(.box.mover,.box.mover .face,.box.mover .front::after){animation-delay:-5.9s} /* it lies in Done when the board is shown, 2.3s after it is built */
+.tour-3d[data-part="open"] :is(.box.mover,.box.mover .face),.tour-3d[data-part="open"] .box.mover .front::after{animation-duration:4.6s;animation-delay:.9s;animation-iteration-count:1}
+.tour-3d[data-part="end"] :is(.box.col,.box.col .face,.box.mover,.box.mover .face),.tour-3d[data-part="end"] .box.mover .front::after{animation:none}
+.tour-3d[data-part="end"] .box.mover{--tone:var(--status-done);transform:translate3d(318px,-74px,46px)} /* it lies in Done, for good */
 /* The coin stands over the edge: it would be in the way while the 3D board turns into the flat one. */
-.tour[data-scene="open"] .box.token .face{animation:sceneFade .6s 4.1s reverse both}
-.tour[data-scene="end"] .box.token .face{animation:sceneFade .8s 3.7s both}
+.tour-3d[data-part="open"] .box.token .face{animation:sceneFade .6s 4.1s reverse both}
+.tour-3d[data-part="end"] .box.token .face{animation:sceneFade .8s 3.7s both}
 .tour[data-steps="true"] .box.mover .front::after{display:none}
 .tour-foot{flex-shrink:0;padding:12px 24px 26px;text-align:center}
 .tour-caption{font-size:clamp(18px,2.4vw,26px);font-weight:700;line-height:1.3;text-wrap:balance}
@@ -1175,6 +1175,7 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
 .tour-hint.pulse{color:var(--text-primary);font-weight:600;animation:tourPulse .7s var(--ease-spring) 2}
 /* The film itself is played by js/tour.js; here is what else could move. */
 .tour .task-card{animation:none}
+.tour .column-body{position:relative} /* boxOf() counts how far it is scrolled */
 .tour .quick-hint{display:block;min-height:22px} /* kept free while the field types itself */
 .tour-copy{position:absolute!important;margin:0!important;z-index:20;pointer-events:none}
 .tour-shadow{background:radial-gradient(closest-side,var(--cast),transparent)}
@@ -1266,9 +1267,8 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
   .tour-camera{max-height:none;align-items:stretch}
   .tour-set{flex:1 1 0;min-height:0;flex-direction:column}
   .tour-slab,.tour-set::before{display:none}
-  /* No camera to wait for: the 3D board is shown 1.1s after it is built. */
-  .tour[data-scene="end"] .tour-3d :is(.box.mover,.box.mover .face,.box.mover .front::after){animation-delay:-7.1s}
-  .tour[data-scene="end"] .box.token .face{animation-delay:2.5s}
+  .tour-3d[data-part="end"] .box.token .face{animation-delay:2.5s} /* no camera to wait for */
+  .tour .flag-stamp{transform-origin:left}
   .tour .column-body{min-height:104px}
   .tour-foot{padding:10px 16px 18px}
   .tour-controls{min-height:44px}
