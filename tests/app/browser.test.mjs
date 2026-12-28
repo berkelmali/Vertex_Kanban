@@ -1866,18 +1866,22 @@ await test('UI-64 what the tour teaches works on the real board', async () => {
 await test('UI-65 a whole tour changes nothing in the browser\'s storage and breaks no security rule', async () => {
   await freshBoard(); await noToasts();
   const stored = () => evaluate(`JSON.stringify([localStorage, sessionStorage].map(s => Object.entries(s).sort()))`);
-  await evaluate(`window.tourBlocked = []; window.tourCsp = e => window.tourBlocked.push(e.effectiveDirective); document.addEventListener('securitypolicyviolation', window.tourCsp)`);
-  const before = await stored();
-  // Writes are noted too: an earlier tour may have left the same thing there already.
-  await evaluate(`window.tourWrites = []; window.realStorage = ['setItem', 'removeItem', 'clear'].map(n => [n, Storage.prototype[n]]); realStorage.forEach(([n, f]) => { Storage.prototype[n] = function (...a) { tourWrites.push(n + ' ' + a[0]); return f.apply(this, a); }; })`);
-  await key('h');
-  await tourAt('type', 'waiting'); await type(' tomorrow !low'); await key('Enter');
-  await tourAt('move', 'waiting'); await key('ArrowRight', 8);
-  await tourAt('team', 'waiting'); await key('Enter');
-  await tourAt('end', 'rest'); await key('Escape');
-  eq(await evaluate(`realStorage.forEach(([n, f]) => { Storage.prototype[n] = f; }), tourWrites`), [], 'the tour wrote to storage');
-  eq(await stored() === before, true, 'the tour left something behind');
-  eq(await evaluate(`document.removeEventListener('securitypolicyviolation', window.tourCsp), window.tourBlocked`), []);
+  try {
+    await evaluate(`window.tourBlocked = []; window.tourCsp = e => window.tourBlocked.push(e.effectiveDirective); document.addEventListener('securitypolicyviolation', window.tourCsp)`);
+    const before = await stored();
+    // Writes are noted too: an earlier tour may have left the same thing there already.
+    await evaluate(`window.tourWrites = []; window.realStorage = ['setItem', 'removeItem', 'clear'].map(n => [n, Storage.prototype[n]]); realStorage.forEach(([n, f]) => { Storage.prototype[n] = function (...a) { tourWrites.push(n + ' ' + a[0]); return f.apply(this, a); }; })`);
+    await key('h');
+    await tourAt('type', 'waiting'); await type(' tomorrow !low'); await key('Enter');
+    await tourAt('move', 'waiting'); await key('ArrowRight', 8);
+    await tourAt('team', 'waiting'); await key('Enter');
+    await tourAt('end', 'rest'); await key('Escape');
+    eq(await evaluate(`tourWrites`), [], 'the tour wrote to storage');
+    eq(await stored() === before, true, 'the tour left something behind');
+    eq(await evaluate(`tourBlocked`), []);
+  } finally {
+    await evaluate(`(window.realStorage || []).forEach(([n, f]) => { Storage.prototype[n] = f; }); document.removeEventListener('securitypolicyviolation', window.tourCsp); Tour.close()`);
+  }
 });
 
 await test('UI-66 every scene fits and is readable: phones (also on their side), tablet, laptop, light and dark', async () => {
@@ -1895,6 +1899,9 @@ await test('UI-66 every scene fits and is readable: phones (also on their side),
         if (r.includes(false)) bad.push([width, height, scene, r]);
         // On a phone on its side the card and its button are whole: nothing that scrolls or clips cuts them off.
         if (height === 375) {
+          // It has to be there, too: a check of nothing would pass.
+          const must = { move: '.task-card', team: '.task-card', end: '.flag-stamp' }[scene];
+          if (must && !(await evaluate(`!!document.querySelector('#tour ${must}')`))) bad.push([width, height, scene, 'missing', must]);
           const cut = await evaluate(`(() => {
             const whole = e => { const r = e.getBoundingClientRect(); let [left, top, right, bottom] = [0, 0, innerWidth, innerHeight];
               for (let p = e.parentElement; p; p = p.parentElement) { if (getComputedStyle(p).overflow === 'visible') continue;
@@ -1940,7 +1947,7 @@ await test('UI-81 the second half of a double-click on Watch again does not skip
   await key('Escape');
 });
 
-await test('UI-82 on a touch screen a quick second tap presses none of the ways on; a later one does', async () => {
+await test('UI-82 on a touch screen a quick second tap presses none of the ways on, nor Next after Watch again; a later one does', async () => {
   const quickTap = async selector => {
     const at = await centre(selector);
     await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
@@ -1957,6 +1964,17 @@ await test('UI-82 on a touch screen a quick second tap presses none of the ways 
     await quickTap('#tour .tour-sheet [data-tour="approve"]');
     await quickTap(T('board'));
     eq([(await tour()).open, (await tour()).scene], [true, 'end'], 'the quick tap pressed it');
+    await sleep(500);
+    await quickTap(T('again'));
+    // Noted, to be sure the browser does not call it a double tap: that is UI-81's case.
+    await evaluate(`document.getElementById('tour').addEventListener('click', e => { window.tapCount = e.detail; }, { capture: true, once: true })`);
+    await quickTap(T('next'));
+    eq([await evaluate(`tapCount`), (await tour()).scene], [1, 'open'], 'the quick tap skipped the opening');
+    await sleep(500);
+    await quickTap(T('next'));
+    eq((await tour()).scene, 'type', 'a deliberate tap on Next did nothing');
+    for (let i = 0; i < 4; i++) await evaluate(`document.querySelector('${T('forward')}').click()`);
+    await tourAt('end', 'rest');
     await sleep(500);
     await quickTap(T('board'));
     eq((await tour()).open, false, 'a deliberate tap did nothing');
