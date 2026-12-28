@@ -1356,24 +1356,28 @@ const openFilm = async () => { await freshBoard(); await noToasts(); await press
 const clock = () => evaluate(`document.getAnimations().filter(a => a.effect?.target?.closest?.('#tour')).map(a => [a.playState, Math.round(a.currentTime)]).join()`);
 
 await test('UI-57 the film runs by itself, waits at each move, and stands still while paused or hidden', async () => {
-  await openFilm();
-  eq(await evaluate(`document.querySelector('${T('steps')}').getAttribute('aria-pressed')`), 'false');
-  eq((await tour()).phase, 'playing');
-  await press(' ', 'Space', 32);
-  eq((await tour()).paused, true, 'Space did not pause');
-  const still = await clock(); await sleep(400);
-  ok(still && await clock() === still, 'something moved while paused');
-  await evaluate(`document.querySelector('${T('pause')}').click()`);
-  await sleep(200);
-  ok(!(await tour()).paused && await clock() !== still, 'the film did not go on');
-  await evaluate(`Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange'))`);
-  eq((await tour()).paused, true, 'it plays in a hidden tab');
-  await evaluate(`delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))`);
-  eq((await tour()).paused, false);
-  await tourAt('type', 'waiting'); await key('Enter');
-  await tourAt('move', 'waiting'); await key('ArrowRight', 8);
-  await tourAt('team', 'waiting'); await key('Enter');
-  await tourAt('end', 'rest'); await key('Escape');
+  try {
+    await openFilm();
+    eq(await evaluate(`document.querySelector('${T('steps')}').getAttribute('aria-pressed')`), 'false');
+    eq((await tour()).phase, 'playing');
+    await press(' ', 'Space', 32);
+    eq((await tour()).paused, true, 'Space did not pause');
+    // The stylesheet's animations (the 3D board) stop with the next frame.
+    await until(`document.getAnimations().every(a => !a.pending)`, 'everything to stop');
+    const still = await clock(); await sleep(400);
+    ok(still && await clock() === still, 'something moved while paused');
+    await evaluate(`document.querySelector('${T('pause')}').click()`);
+    await sleep(200);
+    ok(!(await tour()).paused && await clock() !== still, 'the film did not go on');
+    await evaluate(`Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+    eq((await tour()).paused, true, 'it plays in a hidden tab');
+    await evaluate(`delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))`);
+    eq((await tour()).paused, false);
+    await tourAt('type', 'waiting'); await key('Enter');
+    await tourAt('move', 'waiting'); await key('ArrowRight', 8);
+    await tourAt('team', 'waiting'); await key('Enter');
+    await tourAt('end', 'rest'); await key('Escape');
+  } finally { await evaluate(`Tour.close()`); }
 });
 
 await test('UI-58 fast skipping and closing halfway leave one scene and no running animation', async () => {
@@ -1448,71 +1452,143 @@ await test('UI-67 when nothing happens the hint asks again, once, but not during
 });
 
 await test('UI-68 a drag, a double-click, a held Escape or closing with the card window open leaves nothing behind', async () => {
-  await toMove();
-  await evaluate(`(() => {
-    window.draggedCard = document.querySelector('#tour .task-card');
-    ${dragEvent('dragstart', 'draggedCard')};
-    document.querySelector('${T('forward')}').click();
-    ${dragEvent('dragend', 'draggedCard')};
-    ${dragEvent('drop', `document.querySelector('${tourColumn('done')}')`)};
-  })()`);
-  eq([(await tour()).scene, await onPage('#tour :is(.is-dragging, .dragging, .drop-ok, .drop-denied, .pulse)')], ['day', false], 'the drag outlived its scene');
-  await press1('back'); await tourAt('move', 'waiting');
-  await sleep(150); // clicks are ignored for 100 ms after a drag
+  try {
+    await toMove();
+    await evaluate(`(() => {
+      window.draggedCard = document.querySelector('#tour .task-card');
+      ${dragEvent('dragstart', 'draggedCard')};
+      document.querySelector('${T('forward')}').click();
+      ${dragEvent('dragend', 'draggedCard')};
+      ${dragEvent('drop', `document.querySelector('${tourColumn('done')}')`)};
+    })()`);
+    eq([(await tour()).scene, await onPage('#tour :is(.is-dragging, .dragging, .drop-ok, .drop-denied, .pulse)')], ['day', false], 'the drag outlived its scene');
+    await press1('back'); await tourAt('move', 'waiting');
+    await sleep(150); // clicks are ignored for 100 ms after a drag
 
-  const at = await centre('#tour .task-card');
-  await mouse('mouseMoved', at);
-  for (const clickCount of [1, 2]) { await mouse('mousePressed', at, { button: 'left', buttons: 1, clickCount }); await mouse('mouseReleased', at, { button: 'left', buttons: 0, clickCount }); }
-  eq([await sheetOpen(), (await tour()).scene], [true, 'move'], 'the second click closed the window');
-  const escape = autoRepeat => send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', windowsVirtualKeyCode: 27, autoRepeat });
-  await escape(false); await escape(true); await escape(true);
-  eq([await sheetOpen(), (await tour()).open], [false, true], 'a held Escape closed the tour too');
+    const at = await centre('#tour .task-card');
+    await mouse('mouseMoved', at);
+    for (const clickCount of [1, 2]) { await mouse('mousePressed', at, { button: 'left', buttons: 1, clickCount }); await mouse('mouseReleased', at, { button: 'left', buttons: 0, clickCount }); }
+    eq([await sheetOpen(), (await tour()).scene], [true, 'move'], 'the second click closed the window');
+    const escape = autoRepeat => send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', windowsVirtualKeyCode: 27, autoRepeat });
+    await escape(false); await escape(true); await escape(true);
+    eq([await sheetOpen(), (await tour()).open], [false, true], 'a held Escape closed the tour too');
 
-  await key('Enter'); eq(await sheetOpen(), true);
-  await evaluate(`Tour.close()`);
-  eq(await evaluate(`[document.getElementById('tour').innerHTML, document.getElementById('appView').inert]`), ['', false]);
-  await openSteps();
-  eq(await evaluate(`[...document.querySelectorAll('#tour > *')].some(e => e.inert)`), false, 'the next tour opens covered');
-  await key('Escape');
+    await key('Enter'); eq(await sheetOpen(), true);
+    await evaluate(`Tour.close()`);
+    eq(await evaluate(`[document.getElementById('tour').innerHTML, document.getElementById('appView').inert]`), ['', false]);
+    await openSteps();
+    eq(await evaluate(`[...document.querySelectorAll('#tour > *')].some(e => e.inert)`), false, 'the next tour opens covered');
+    await key('Escape');
+  } finally { await evaluate(`Tour.close()`); }
 });
 
 await test('UI-69 a move made while the film still plays counts once; your pause outlasts a tab change, not a scene', async () => {
+  try {
+    const click1 = name => evaluate(`document.querySelector('${T(name)}').click()`);
+    const now = async () => { const s = await tour(); return [s.scene, s.phase, s.paused]; };
+    await openFilm();
+    // Your pause.
+    await click1('pause');
+    await evaluate(`Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))`);
+    eq(await now(), ['open', 'playing', true], 'coming back to the tab started the film');
+    await evaluate(`document.querySelector('${T('forward')}').focus()`);
+    await click1('forward');
+    eq([...await now(), await focused()], ['type', 'playing', false, 'forward'], 'the next scene');
+    // Typing into the field while it types itself.
+    await until(`document.querySelector('#tour .quick-add-input').value.length > 2`, 'the field to type');
+    await evaluate(`document.querySelector('#tour .quick-add-input').focus()`);
+    eq(await now(), ['type', 'waiting', false]);
+    await send('Input.insertText', { text: ' today' }); await sleep(300);
+    eq(await evaluate(`document.querySelector('#tour .quick-add-input').value`), 'Send the offer today', 'what was typed got lost');
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+    // Shift + right twice at once: the card moves one column.
+    await until(`document.getElementById('tour').dataset.scene === 'move'`, 'the next scene');
+    await evaluate(`document.querySelector('#tour .task-card').focus()`);
+    await press('ArrowRight', 'ArrowRight', 39, 8); await press('ArrowRight', 'ArrowRight', 39, 8);
+    eq(await now(), ['day', 'playing', false]);
+    // The card window during a scene: the scene stands at rest behind it, and nothing takes the focus away.
+    await click1('back');
+    await evaluate(`document.querySelector('#tour .board .task-card').click()`);
+    eq([...await now(), await sheetOpen(), await focused()], ['move', 'waiting', false, true, 'start']);
+    await sleep(2500);
+    eq([...await now(), await sheetOpen(), await focused()], ['move', 'waiting', false, true, 'start'], 'the scene went on under the window');
+    await key('Enter'); await tourAt('team', 'waiting');
+    eq(await tourCard(), ['Send the offer', 'inreview', 'medium']);
+    // Changing the version starts the scene again, at rest.
+    await click1('steps');
+    eq([...await now(), await clock(), await evaluate(`document.querySelector('${T('pause')}').disabled`)], ['team', 'waiting', false, '', true]);
+    await click1('steps');
+    eq(await now(), ['team', 'playing', false]);
+    await key('Escape');
+  } finally { await evaluate(`Tour.close()`); }
+});
+
+await test('UI-60 the film opens and closes on the 3D board, moves the camera, and keeps the boxes 3D', async () => {
+  try {
+    await openFilm();
+    await evaluate(`document.querySelector('${T('forward')}').click(); document.querySelector('${T('back')}').click()`);
+    eq(await evaluate(`[document.querySelectorAll('#tour .tour-3d .scene-world').length, document.querySelectorAll('#authScene .scene-world').length]`), [1, 1]);
+    const flattening = `document.getAnimations().filter(a => a.effect?.target?.matches?.('#tour .box, #tour .scene-world') && a.effect.getKeyframes().some(k => 'opacity' in k || 'filter' in k)).length`;
+    eq(await evaluate(flattening), 0, 'a box is faded, which flattens it');
+    await tourAt('type', 'waiting');
+    const camera = () => evaluate(`getComputedStyle(document.querySelector('#tour .tour-camera')).transform`);
+    const near = await camera();
+    ok(!['none', 'matrix(1, 0, 0, 1, 0, 0)'].includes(near), 'no close-up on the field');
+    await key('Enter'); await tourAt('move', 'waiting');
+    ok(await camera() !== near, 'the camera did not move');
+    await key('ArrowRight', 8); await tourAt('team', 'waiting');
+    await key('Enter'); await tourAt('end', 'rest');
+    eq(await evaluate(`[document.querySelectorAll('#tour .tour-3d .scene-world').length, ${flattening}]`), [1, 0]);
+    await key('Escape');
+  } finally { await evaluate(`Tour.close()`); }
+});
+
+await test('UI-70 the film leaves a message\'s Undo button focused, whatever scene comes', async () => {
+  const ids = await freshBoard();
+  await noToasts();
+  await evaluate(`TaskManager.moveTask('${ids.Alpha}', 'inprogress')`);
+  const undo = '#toastContainer button.toast-action';
+  await until(`!!document.querySelector('${undo}')`, 'the Undo button');
+  try {
+    await press('h', 'KeyH', 72);
+    await evaluate(`document.querySelector('${undo}').focus()`);
+    const kept = () => evaluate(`document.activeElement === document.querySelector('${undo}')`);
+    ok(await kept(), 'Undo cannot be focused');
+    const forward = () => evaluate(`document.querySelector('${T('forward')}').click()`);
+    await forward(); await forward();
+    ok(await kept(), 'a new scene took the focus');
+    await evaluate(`document.querySelector('${T('steps')}').click()`);
+    eq((await tour()).phase, 'waiting');
+    ok(await kept(), 'your move took the focus');
+  } finally { await evaluate(`Tour.close()`); await noToasts(); }
+});
+
+await test('UI-71 what a move needs is in the picture; skipping, pausing and stopping leave no camera, 3D board or dark', async () => {
+  const inPicture = (...targets) => evaluate(`(() => { const s = document.querySelector('#tour .tour-stage').getBoundingClientRect();
+    return ${JSON.stringify(targets)}.filter(t => { const r = document.querySelector('#tour ' + t).getBoundingClientRect(); return r.left < s.left || r.right > s.right || r.top < s.top || r.bottom > s.bottom; }); })()`);
+  const layers = () => evaluate(`(() => { const css = c => getComputedStyle(document.querySelector('#tour ' + c));
+    return [css('.tour-camera').transform, css('.tour-camera').opacity, css('.tour-camera').visibility, css('.tour-dark').opacity, document.querySelectorAll('#tour .scene-world').length]; })()`);
   const click1 = name => evaluate(`document.querySelector('${T(name)}').click()`);
-  const now = async () => { const s = await tour(); return [s.scene, s.phase, s.paused]; };
-  await openFilm();
-  // Your pause.
-  await click1('pause');
-  await evaluate(`Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))`);
-  eq(await now(), ['open', 'playing', true], 'coming back to the tab started the film');
-  await evaluate(`document.querySelector('${T('forward')}').focus()`);
-  await click1('forward');
-  eq([...await now(), await focused()], ['type', 'playing', false, 'forward'], 'the next scene');
-  // Typing into the field while it types itself.
-  await until(`document.querySelector('#tour .quick-add-input').value.length > 2`, 'the field to type');
-  await evaluate(`document.querySelector('#tour .quick-add-input').focus()`);
-  eq(await now(), ['type', 'waiting', false]);
-  await send('Input.insertText', { text: ' today' }); await sleep(300);
-  eq(await evaluate(`document.querySelector('#tour .quick-add-input').value`), 'Send the offer today', 'what was typed got lost');
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
-  // Shift + right twice at once: the card moves one column.
-  await until(`document.getElementById('tour').dataset.scene === 'move'`, 'the next scene');
-  await evaluate(`document.querySelector('#tour .task-card').focus()`);
-  await press('ArrowRight', 'ArrowRight', 39, 8); await press('ArrowRight', 'ArrowRight', 39, 8);
-  eq(await now(), ['day', 'playing', false]);
-  // The card window during a scene: the scene stands at rest behind it, and nothing takes the focus away.
-  await click1('back');
-  await evaluate(`document.querySelector('#tour .board .task-card').click()`);
-  eq([...await now(), await sheetOpen(), await focused()], ['move', 'waiting', false, true, 'start']);
-  await sleep(2500);
-  eq([...await now(), await sheetOpen(), await focused()], ['move', 'waiting', false, true, 'start'], 'the scene went on under the window');
-  await key('Enter'); await tourAt('team', 'waiting');
-  eq(await tourCard(), ['Send the offer', 'inreview', 'medium']);
-  // Changing the version starts the scene again, at rest.
-  await click1('steps');
-  eq([...await now(), await clock(), await evaluate(`document.querySelector('${T('pause')}').disabled`)], ['team', 'waiting', false, '', true]);
-  await click1('steps');
-  eq(await now(), ['team', 'playing', false]);
-  await key('Escape');
+  try {
+    for (const [width, height] of [[1440, 900], [1024, 768]]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await openFilm();
+      await tourAt('type', 'waiting'); eq(await inPicture('.quick-add', '.quick-hint'), [], `typing at ${width}`); await press1('do');
+      await tourAt('move', 'waiting'); eq(await inPicture('.task-card', '.column[data-status="inprogress"]'), [], `moving at ${width}`); await press1('do');
+      await tourAt('team', 'waiting'); eq(await inPicture('.task-card', '[data-tour="approve"]'), [], `approving at ${width}`);
+      await key('Escape');
+    }
+    // In the middle of the opening, paused: then another scene, and then step by step.
+    await openFilm(); await sleep(500); await click1('pause'); await click1('forward'); await tourAt('type', 'waiting');
+    eq((await layers()).slice(1), ['1', 'visible', '0', 0], 'the opening went on under the next scene');
+    await click1('back'); await sleep(300); await click1('forward'); await click1('steps');
+    eq(await layers(), ['none', '1', 'visible', '0', 0], 'step by step');
+    // And from the closing.
+    await click1('forward'); await click1('forward'); await click1('forward'); await click1('steps'); await tourAt('team', 'waiting'); await press1('do'); await tourAt('end', 'rest');
+    eq((await layers()).slice(1), ['0', 'hidden', '1', 1], 'the closing');
+    await click1('back'); await tourAt('team', 'waiting');
+    eq((await layers()).slice(1), ['1', 'visible', '0', 0], 'back from the closing');
+  } finally { await evaluate(`Tour.close()`); await send('Emulation.clearDeviceMetricsOverride'); await settle(); }
 });
 
 /* ═════════ U4. App Check under the site's CSP ═════════ */

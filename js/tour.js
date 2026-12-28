@@ -23,8 +23,10 @@ const Tour = (() => {
     approve: ['Your turn, as the manager: press Approve', 'Your turn, as the manager: tap the card, then ✅ Approve']
   };
   /* How long the film takes, in ms: the scenes, then the movements in them. */
-  const T = { open: 5000, letter: 55, typed: 400, move: 1500, day: 6500, team: 6500, end: 6000, glide: 600, fly: 900, beat: 700 };
+  const T = { rise: 4300, settle: 1700, letter: 70, typed: 500, move: 1700, day: 6200, team: 5600, seen: 1100, away: 2600,
+    glide: 700, fly: 950, camera: 1200, lights: 700, land: 600, turn: 850, stamp: 420, beat: 600 };
   const EASE = 'cubic-bezier(.3,.7,.2,1)';
+  const SWING = 'cubic-bezier(.6,0,.2,1)'; // the camera: starts and stops softly
   const PRIORITY = { low: 'Low', medium: 'Medium', high: 'High', critical: 'Critical' };
 
   /* ── Story ── */
@@ -142,7 +144,14 @@ const Tour = (() => {
         <button type="button" class="btn btn-ghost btn-sm" data-tour="skip">Skip</button>
       </div>
     </header>
-    <div class="tour-stage"><div class="tour-camera"><div class="board"></div><aside class="tour-day" hidden></aside></div></div>
+    <div class="tour-stage">
+      <div class="tour-dark"></div>
+      <div class="tour-3d" aria-hidden="true"></div>
+      <div class="tour-camera">
+        <div class="tour-set"><div class="tour-slab"></div><div class="board"></div></div>
+        <aside class="tour-day" hidden></aside>
+      </div>
+    </div>
     <footer class="tour-foot">
       <p class="tour-caption" aria-live="polite"></p>
       <p class="tour-hint" id="tourHint"></p>
@@ -200,6 +209,7 @@ const Tour = (() => {
     if (q('.tour-caption').textContent !== scene.caption) q('.tour-caption').textContent = scene.caption;
     // A move is made on the scene's outcome so far: only a playing film starts from the beginning.
     setStage(stateAt(index, phase === 'playing' ? 'start' : 'rest'));
+    if (phase !== 'playing') standStill();
     q('[data-tour="back"]').disabled = index === 0;
     q('[data-tour="forward"]').disabled = index === SCENES.length - 1;
     q('[data-tour="steps"]').setAttribute('aria-pressed', steps);
@@ -242,6 +252,7 @@ const Tour = (() => {
     const field = typedField();
     if (field) field.readOnly = !typing; // while it types itself
     if (typing) { field.value = readTask(EXAMPLE).title; preview(); }
+    if (waiting) lightTarget();
     takeFocus(move, waiting);
     if (waiting) awaitIdle();
   }
@@ -256,6 +267,7 @@ const Tour = (() => {
     const selector = { type: field, move: '.task-card', approve: '[data-tour="approve"]' }[move];
     const target = selector ? root.querySelector(selector) : root;
     target.setAttribute('aria-describedby', 'tourHint'); // said once, when focus arrives
+    if (onMessage()) return;
     target.focus({ preventScroll: true });
     if (target.matches('input')) target.setSelectionRange(target.value.length, target.value.length);
   }
@@ -263,7 +275,16 @@ const Tour = (() => {
   /** A redraw can take away what was focused: then the tour itself has the focus. */
   function keepFocus() {
     const now = document.activeElement;
-    if (!now.matches('#tour :enabled, #tour [tabindex]') || !now.checkVisibility()) $('tour').focus({ preventScroll: true });
+    if (onMessage()) return;
+    if (!now.matches('#tour :enabled, #tour [tabindex]') || !now.checkVisibility({ visibilityProperty: true })) $('tour').focus({ preventScroll: true });
+  }
+
+  /** You are on a message's button (Undo): the tour does not take you away from it. */
+  const onMessage = () => !!document.activeElement.closest('#toastContainer');
+
+  /** The column the card belongs in next. */
+  function lightTarget() {
+    if (SCENES[at].move === 'move') $('tour').querySelector('.column[data-status="inprogress"]').classList.add('drop-ok');
   }
 
   /* ── Player ──
@@ -315,7 +336,11 @@ const Tour = (() => {
     const { id, move } = SCENES[at];
     try {
       play($('tour').querySelector('.tour-caption'), APPEAR, { duration: T.glide, easing: EASE });
-      await inScene(carry(before));
+      if (id !== 'open') { // which starts in the dark
+        lightsUp();
+        frame(id, T.camera);
+        await inScene(carry(before));
+      }
       await inScene(PLAY[id]());
     } catch (e) {
       if (e.name === 'AbortError') return;
@@ -332,70 +357,124 @@ const Tour = (() => {
     run++;
     moving.forEach(a => a.finish());
     clearCopies();
+    frame(SCENES[at].id);
     resume();
     setPhase('waiting');
   }
 
   /* ── Movement ── */
   const APPEAR = [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }];
+  const onStage = selector => $('tour').querySelector(selector);
+
+  /** Where an element lies on the set (inside .tour-camera), however the camera looks at it. */
+  function boxOf(el) {
+    let left = 0;
+    let top = 0;
+    for (let e = el; !e.matches('.tour-camera'); e = e.offsetParent) {
+      left += e.offsetLeft + (e === el ? 0 : e.clientLeft - e.scrollLeft);
+      top += e.offsetTop + (e === el ? 0 : e.clientTop - e.scrollTop);
+    }
+    return { left, top, width: el.offsetWidth, height: el.offsetHeight };
+  }
+  const middle = box => [box.left + box.width / 2, box.top + box.height / 2];
 
   /** Where everything on the stage is now. */
   function places() {
-    const board = $('tour').querySelector('.board');
-    const day = $('tour').querySelector('.tour-day');
+    const board = onStage('.board');
+    const day = onStage('.tour-day');
     const card = board.querySelector('.task-card');
+    const field = board.querySelector('.quick-add');
     return {
-      columns: Object.fromEntries([...board.children].map(c => [c.dataset.status, c.getBoundingClientRect()])),
-      card: card && { status: card.closest('.column').dataset.status, box: card.getBoundingClientRect() },
-      day: day.hidden ? null : { el: day.cloneNode(true), box: day.getBoundingClientRect() }
+      set: boxOf(onStage('.tour-set')),
+      columns: Object.fromEntries([...board.children].map(c => [c.dataset.status, boxOf(c)])),
+      card: card && { status: card.closest('.column').dataset.status, box: boxOf(card) },
+      field: field && boxOf(field),
+      day: day.hidden ? null : { el: day.cloneNode(true), box: boxOf(day) }
     };
   }
 
   /** Brings an element from another place to its own. */
   const glide = (el, from, to) => play(el, [
-    { transform: `translate(${from.left + from.width / 2 - to.left - to.width / 2}px,${from.top - to.top}px) scaleX(${from.width / to.width})` },
+    { transform: `translate(${middle(from)[0] - middle(to)[0]}px,${from.top - to.top}px) scaleX(${from.width / to.width})` },
     { transform: 'none' }
   ], { duration: T.glide, easing: EASE });
 
-  /** A copy that moves over the whole tour: columns cut off what leaves them. */
+  /** A copy that moves over the whole set: columns cut off what leaves them. */
   function copyOf(el, box) {
     const copy = el.cloneNode(true);
     copy.classList.add('tour-copy');
     copy.inert = true;
     Object.assign(copy.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
-    $('tour').append(copy);
+    onStage('.tour-camera').append(copy);
     return copy;
   }
 
   function clearCopies() {
     $('tour').querySelectorAll('.tour-copy').forEach(copy => copy.remove());
-    $('tour').querySelector('.board').classList.remove('gliding');
+    onStage('.board').classList.remove('gliding');
+  }
+
+  // Where a flight ends: just as the board's own landing of a card begins (cardLand, cardTurn), or flat.
+  const ABOVE = { landed: [120, -24, 0], turned: [90, 0, 180], flat: [0, 0, 0] };
+
+  /** A copy of the card travels through the air, towards you and down again, with its shadow on the board. */
+  function fly(card, from, to, end) {
+    const own = boxOf(card);
+    const [x, y] = middle(own);
+    const lean = Math.sign(middle(to)[0] - middle(from)[0]) * 14;
+    const [height, tip, turn] = ABOVE[end];
+    const air = stacked() ? 50 : 170; // on a phone the card is as wide as the screen
+    // on: how far along the way it is, from 0 to 1.
+    const point = (on, z, rx, ry, rz) => {
+      const [fx, fy] = middle(from);
+      const [tx, ty] = middle(to);
+      const scale = (from.width + (to.width - from.width) * on) / own.width;
+      return `translate(${fx + (tx - fx) * on - x}px,${fy + (ty - fy) * on - y}px) perspective(900px) translateZ(${z}px) rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${rz}deg) scale(${scale})`;
+    };
+    const shadow = copyOf(document.createElement('div'), own);
+    shadow.classList.add('tour-shadow');
+    play(shadow, [
+      { opacity: 0, transform: point(0, 0, 0, 0, 0) },
+      { opacity: 1, transform: `${point(.14, 0, 0, 0, 0)} translateY(46px)`, offset: .3, easing: 'ease-in-out' },
+      { opacity: 1, transform: `${point(.9, 0, 0, 0, 0)} translateY(46px)`, offset: .78 },
+      { opacity: end === 'flat' ? 0 : .7, transform: `${point(1, 0, 0, 0, 0)} translateY(18px)` }
+    ], { duration: T.fly });
+    return play(copyOf(card, own), [
+      { transform: point(0, 0, 0, 0, 0), opacity: 1, easing: 'ease-out' },
+      { transform: point(.14, air, 8, lean, -3), opacity: 1, offset: .3, easing: 'ease-in-out' },
+      { transform: point(.9, air, tip / 2, turn / 2 || -lean / 2, 1), opacity: 1, offset: .78, easing: 'ease-out' },
+      { transform: point(1, height, tip, turn, 0), opacity: end === 'flat' ? 0 : 1 }
+    ], { duration: T.fly });
   }
 
   /** Takes the stage from how it was to how it is drawn now. */
   async function carry(before) {
-    const board = $('tour').querySelector('.board');
+    const board = onStage('.board');
     board.classList.add('gliding'); // no scroll bars while columns pass each other
     const now = places();
     const all = [];
-    const appear = el => all.push(play(el, APPEAR, { duration: T.glide, easing: EASE }));
+    if (before.set.width !== now.set.width) all.push(glide(onStage('.tour-slab'), before.set, now.set)); // the board under the columns
     [...board.children].forEach(column => {
       const from = before.columns[column.dataset.status];
       const to = now.columns[column.dataset.status];
-      if (!from) appear(column);
+      if (!from) all.push(play(column, [{ opacity: 0, transform: 'perspective(900px) translateY(60px) translateZ(-160px) rotateX(-38deg)' }, { opacity: 1, transform: 'none' }], { duration: T.glide, easing: EASE }));
       else if (from.left !== to.left || from.top !== to.top || from.width !== to.width) all.push(glide(column, from, to));
     });
     const card = board.querySelector('.task-card');
-    if (card && !before.card) appear(card);
-    else if (card && before.card.status !== now.card.status) {
-      all.push(glide(copyOf(card, now.card.box), before.card.box, now.card.box));
-      all.push(play(card, [{ opacity: 0 }, { opacity: 0 }], { duration: T.glide }));
-    }
-    if (now.day && !before.day) appear($('tour').querySelector('.tour-day'));
-    if (before.day && !now.day) all.push(play(copyOf(before.day.el, before.day.box), [{ opacity: 1 }, { opacity: 0 }], { duration: T.glide / 2, fill: 'forwards' }));
+    const moved = !!card && before.card?.status !== now.card.status;
+    const land = () => card.classList.add('landed', ...(now.card.status === 'done' ? ['landed-done'] : []));
+    const from = moved && (before.card?.box || before.field); // a new card comes out of the line you typed
+    if (from) {
+      all.push(fly(card, from, now.card.box, now.card.status === 'done' ? 'turned' : 'landed'));
+      all.push(play(card, [{ opacity: 0 }, { opacity: 0 }], { duration: T.fly }));
+    } else if (moved) land(); // you have dropped it here
+    if (now.day && !before.day) all.push(play(onStage('.tour-day'), [{ opacity: 0, transform: AWAY }, { opacity: 1, transform: 'none' }], { duration: T.glide, easing: EASE }));
+    if (before.day && !now.day) all.push(play(copyOf(before.day.el, before.day.box), [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: AWAY }], { duration: T.glide, easing: 'ease-in', fill: 'forwards' }));
     await inScene(Promise.all(all)); // often nothing has to move
     clearCopies();
+    if (from) land();
   }
+  const AWAY = 'perspective(900px) translateX(160px) rotateY(-50deg)'; // where the day plan comes from and goes to
 
   /** Draws another state of the scene and moves the stage to it. */
   function change(state) {
@@ -406,66 +485,221 @@ const Tour = (() => {
 
   /** A copy of the card goes into its hour of the day plan. */
   async function flyToDay() {
-    const card = $('tour').querySelector('.board .task-card');
-    const box = card.getBoundingClientRect();
-    const slot = $('tour').querySelector('.tour-day [data-hour="10"] .hour-slot').getBoundingClientRect();
-    const x = slot.left + slot.width / 2 - box.left - box.width / 2;
-    const y = slot.top + slot.height / 2 - box.top - box.height / 2;
-    const there = `translate(${x}px,${y}px) scale(${Math.min(1, slot.width / box.width)})`;
-    await play(copyOf(card, box), [{ transform: 'none', opacity: 1 }, { transform: there, opacity: .9, offset: .8 }, { transform: there, opacity: 0 }], { duration: T.fly, easing: 'ease-in-out' });
+    const card = onStage('.board .task-card');
+    await fly(card, boxOf(card), boxOf(onStage('.tour-day [data-hour="10"] .hour-slot')), 'flat');
     clearCopies();
+  }
+
+  /* ── Camera and light ──
+     Where the camera goes stays on the elements as a plain style and each move only animates
+     towards it, so that a move that is cut short still ends in the right place. */
+  const column = status => `.column[data-status="${status}"]`;
+  /* What the camera shows, how near it goes at most, and how it leans (degrees across, degrees round). */
+  const SHOTS = {
+    open: [['.tour-set'], 1.4, 0, 0],
+    type: [[column('todo')], 1.6, 9, 11],
+    move: [[column('todo'), column('inprogress')], 1.45, 11, 4],
+    day: [['.tour-set', '.tour-day'], 1.25, 9, -5],
+    planned: [['.tour-day', column('inprogress')], 1.5, 7, -8],
+    team: [[column('inprogress'), column('inreview'), column('done')], 1.4, 10, -4],
+    end: [[column('inreview'), column('done')], 1.6, 9, -7],
+    stamp: [['.board .task-card'], 2.3, 5, -9]
+  };
+  let shot = 'open';
+
+  // Below this width the columns are stacked: there the board scrolls to the column in question (setStage) instead.
+  const stacked = () => matchMedia('(max-width:768px)').matches;
+
+  /** How far to shift the set and how much to enlarge it, for these elements to fill the stage without leaving it. */
+  function aim(els, scale) {
+    if (stacked()) return { x: 0, y: 0, k: 1 };
+    const stage = onStage('.tour-stage');
+    const camera = onStage('.tour-camera');
+    const boxes = els.map(boxOf);
+    const left = Math.min(...boxes.map(b => b.left));
+    const top = Math.min(...boxes.map(b => b.top));
+    const right = Math.max(...boxes.map(b => b.left + b.width));
+    const bottom = Math.max(...boxes.map(b => b.top + b.height));
+    return {
+      x: camera.offsetWidth / 2 - (left + right) / 2,
+      y: camera.offsetHeight / 2 - (top + bottom) / 2,
+      k: Math.min(scale, .92 * stage.offsetWidth / (right - left), .92 * stage.offsetHeight / (bottom - top))
+    };
+  }
+
+  /** Moves the camera to one or more elements; without a time it is there at once. */
+  function focusOn(els, scale, tilt = 0, turn = 0, ms = 0) {
+    const camera = onStage('.tour-camera');
+    const from = getComputedStyle(camera).transform;
+    const { x, y, k } = aim([].concat(els), scale);
+    const to = stacked() ? 'none' : `rotateX(${tilt}deg) rotateY(${turn}deg) scale(${k}) translate(${x}px,${y}px)`;
+    camera.style.transform = to;
+    return play(camera, [{ transform: from }, { transform: to }], { duration: stacked() ? 0 : ms, easing: SWING });
+  }
+
+  function frame(name, ms) {
+    shot = name;
+    const [what, scale, tilt, turn] = SHOTS[name];
+    return focusOn(what.map(onStage).filter(el => el?.checkVisibility()), scale, tilt, turn, ms); // not every one is there all the time
+  }
+
+  /** Changes how much of a layer shows: the dark ground, the 3D board, the flat one. */
+  function fade(selector, to, duration, delay = 0) {
+    const el = onStage(selector);
+    const from = getComputedStyle(el).opacity;
+    el.style.opacity = to;
+    return play(el, [{ opacity: from }, { opacity: to }], { duration, delay, fill: 'backwards' });
+  }
+
+  /** The flat board in the light, whatever the scene before has left. */
+  function lightsUp() {
+    onStage('.tour-camera').style.visibility = '';
+    fade('.tour-dark', 0, T.lights);
+    fade('.tour-camera', 1, T.lights / 2);
+    fade('.tour-3d', 0, T.lights / 2).then(() => { onStage('.tour-3d').innerHTML = ''; }, () => {});
+  }
+
+  /** How the 3D board can stand: small and steep in the distance, as on the sign-in page, or flat
+      exactly where the flat board is. Stacked columns lie one below the other: for them it comes
+      down on its side. */
+  function stands() {
+    const side = stacked();
+    const stage = onStage('.tour-stage');
+    const set = boxOf(onStage('.tour-set'));
+    const { k } = aim([onStage('.tour-set')], SHOTS.open[1]);
+    const size = Math.min(stage.offsetWidth / 660, stage.offsetHeight / 490);
+    return {
+      far: { y: 0, tilt: 68, turn: -58, z: 33, sx: size * .5, sy: size * .5 },
+      pose: { y: stage.offsetHeight * .03, tilt: 50, turn: -26, z: 33, sx: size, sy: size },
+      flat: { y: 0, tilt: 0, turn: side ? 90 : 0, z: 0, sx: (side ? set.height : set.width) * k / 500, sy: (side ? set.width : set.height) * k / 340 }
+    };
+  }
+
+  const lay = (s, turn) => `translate(0px,${s.y}px) rotateX(${s.tilt}deg) rotateZ(${turn}deg)`;
+  /** The transform that makes the 3D board stand so. Its top is 33px nearer than its middle; the flat board has no height. */
+  const solid = s => { const near = s.z ? 1 : 1 - 33 / 1500; return `${lay(s, s.turn)} scale(${s.sx * near},${s.sy * near})`; };
+
+  /** The 3D board and the flat one make the same move, one over the other, so that one can become the other. */
+  function swing(from, to, duration, easing) {
+    const set = boxOf(onStage('.tour-set'));
+    const { x, y } = aim([onStage('.tour-set')], 1);
+    const side = stacked();
+    const [across, down] = side ? ['sy', 'sx'] : ['sx', 'sy'];
+    const size = { sx: 500, sy: 340 }; // of the 3D board
+    const flat = s => `${lay(s, side ? s.turn - 90 : s.turn)} translateZ(${s.z}px) scale(${s[across] * size[across] / set.width},${s[down] * size[down] / set.height}) translate(${x}px,${y}px)`;
+    const move = (selector, at) => {
+      onStage(selector).style.transform = at(to);
+      return play(onStage(selector), [{ transform: at(from) }, { transform: at(to) }], { duration, easing });
+    };
+    move('.tour-camera', flat);
+    return move('.scene-world', solid);
+  }
+
+  /** The look of the stage, so that the next scene can start from it. */
+  const LAYERS = ['.tour-dark', '.tour-3d', '.tour-camera'];
+  const picture = () => LAYERS.map(layer => { const { opacity, transform } = getComputedStyle(onStage(layer)); return { opacity, transform }; });
+  const hold = seen => LAYERS.forEach((layer, i) => Object.assign(onStage(layer).style, seen[i]));
+
+  /** Step by step the camera stays where it is, straight in front: the first scene is a picture of the
+      3D board, the others show the flat one, and the lights are out in the first and the last. */
+  function standStill() {
+    const { id } = SCENES[at];
+    const opening = id === 'open';
+    onStage('.tour-dark').style.opacity = opening || id === 'end' ? 1 : 0;
+    onStage('.tour-3d').style.opacity = opening ? 1 : 0;
+    onStage('.tour-3d').innerHTML = opening ? SignInScene.markup() : '';
+    Object.assign(onStage('.tour-camera').style, { opacity: 1, transform: '', visibility: opening ? 'hidden' : '' });
+    if (opening) { const { pose } = stands(); swing(pose, pose, 0); }
+  }
+
+  /** The window has another size: the camera, or the 3D board at rest, is put right for it. */
+  function reframe() {
+    if (!onStage('.scene-world')) { if (!steps) frame(shot); return; }
+    if ($('tour').dataset.phase === 'rest') { const { pose } = stands(); swing(pose, pose, 0); }
   }
 
   /* What each scene plays, after the stage has moved to its beginning and before it rests.
      A script leaves the stage as stateAt(at, 'rest') says. */
   const PLAY = {
-    open: () => wait(T.open),
+    open: async () => {
+      onStage('.tour-3d').innerHTML = SignInScene.markup();
+      const { far, pose, flat } = stands();
+      fade('.tour-dark', 1, T.lights / 2);
+      fade('.tour-camera', 0, T.lights / 2);
+      fade('.tour-3d', 1, T.lights * 2);
+      await swing(far, pose, T.rise, 'cubic-bezier(.15,.6,.3,1)');
+      fade('.tour-dark', 0, T.settle);
+      fade('.tour-camera', 1, T.settle * .35, T.settle * .4);
+      await swing(pose, flat, T.settle, SWING);
+    },
 
     type: async () => {
       const field = typedField();
       const { title } = readTask(EXAMPLE);
+      await wait(T.camera - T.beat);
       for (let i = 1; i <= title.length; i++) {
         await wait(T.letter);
-        field.value = title.slice(0, i);
+        field.value = `${title.slice(0, i)}|`;
       }
       await wait(T.typed);
     },
 
     move: async () => {
-      const card = $('tour').querySelector('.board .task-card');
-      play(card, [{ transform: 'none' }, { transform: 'translate(10px,-5px) rotate(1deg)' }, { transform: 'none' }], { duration: T.move * .8, easing: 'ease-in-out' });
+      await wait(T.land);
+      lightTarget();
+      const up = 'perspective(900px) translateZ(70px) rotateX(-6deg) rotateY(7deg)';
+      play(onStage('.board .task-card'), [{ transform: 'none' }, { transform: up, offset: .4 }, { transform: up, offset: .6 }, { transform: 'none' }], { duration: T.move * .8, easing: 'ease-in-out' });
       await wait(T.move);
     },
 
     day: async () => {
       const whole = wait(T.day);
       const rest = stateAt(at, 'rest');
-      await wait(T.beat);
-      await change({ ...rest, card: stateAt(at).card }); // the day plan, still empty
+      await wait(T.land);
+      const opened = change({ ...rest, card: stateAt(at).card }); // the day plan, still empty
+      frame('day', T.camera);
+      await opened;
       await wait(T.beat);
       await flyToDay();
       setStage(rest);
-      ['.tour-block', '.flag-today'].forEach(planned => play($('tour').querySelector(planned), APPEAR, { duration: T.glide / 2, easing: EASE }));
+      ['.tour-block', '.flag-today'].forEach(planned => play(onStage(planned), POP, { duration: T.stamp, easing: EASE }));
+      frame('planned', T.camera);
       await whole;
     },
 
     team: async () => {
       const whole = wait(T.team);
       const rest = stateAt(at, 'rest');
-      await wait(T.beat);
-      await change({ ...rest, card: { ...rest.card, status: 'inprogress' } }); // the company's board, with its column
+      const opened = change({ ...rest, card: { ...rest.card, status: 'inprogress' } }); // the company's board, with its column
+      frame('team', T.camera);
+      await opened;
       await wait(T.beat);
       await change(rest);
       await whole;
     },
 
     end: async () => {
-      const whole = wait(T.end);
-      await wait(T.beat);
       await change(stateAt(at, 'rest'));
-      await whole;
+      play(onStage('.flag-stamp'), STAMP, { duration: T.stamp, delay: T.turn + T.beat, fill: 'backwards' });
+      await wait(T.turn / 2);
+      frame('stamp', T.camera);
+      await wait(T.camera);
+      // Built while the picture stands still, and just not to be seen: building it takes a moment.
+      onStage('.tour-3d').innerHTML = SignInScene.markup();
+      onStage('.tour-3d').style.opacity = .01;
+      const { flat, pose } = stands();
+      onStage('.scene-world').style.transform = solid(flat);
+      await wait(T.seen);
+      await frame('open', T.camera);
+      onStage('.tour-3d').style.opacity = 1; // it lies right under the flat board, which now fades
+      fade('.tour-dark', 1, T.away * .7);
+      fade('.tour-camera', 0, T.away * .3, T.away * .2);
+      await swing(flat, pose, T.away, SWING);
+      onStage('.tour-camera').style.visibility = 'hidden';
     }
   };
+  const POP = [{ opacity: 0, transform: 'scale(.6)' }, { opacity: 1, transform: 'scale(1.08)', offset: .6 }, { opacity: 1, transform: 'none' }];
+  const STAMP = [{ opacity: 0, transform: 'rotate(-16deg) scale(3.4)', easing: 'ease-in' }, { opacity: 1, transform: 'rotate(-3deg) scale(.9)', offset: .6 }, { opacity: 1, transform: 'rotate(-1deg)' }];
 
   /* ── Scenes and moves ── */
   /** Starts a scene from its beginning; there is nothing before the first or after the last. */
@@ -474,7 +708,9 @@ const Tour = (() => {
     held = false;
     if (steps) { draw(index, SCENES[index].move ? 'waiting' : 'rest'); return; }
     const before = places();
+    const seen = picture();
     draw(index, 'playing');
+    hold(seen);
     perform(before);
   }
 
@@ -639,6 +875,7 @@ const Tour = (() => {
     board.classList.remove('is-dragging');
     e.target.classList.remove('dragging');
     board.querySelectorAll('.column').forEach(c => c.classList.remove('drag-over', 'drop-ok', 'drop-denied'));
+    lightTarget();
     pulse();
   }
 
@@ -749,6 +986,7 @@ const Tour = (() => {
     root.addEventListener('submit', submitTyped);
     root.addEventListener('focusin', e => { if (e.target === typedField()) takeOver(); }); // you want to type
     document.addEventListener('visibilitychange', () => { if (isOpen()) syncPause(); });
+    window.addEventListener('resize', () => { if (isOpen()) reframe(); });
     root.addEventListener('dragstart', onDragStart);
     root.addEventListener('dragover', onDragOver);
     root.addEventListener('dragleave', onDragLeave);
