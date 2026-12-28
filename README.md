@@ -75,7 +75,7 @@ Vanilla HTML5, CSS3 and ES6+ JavaScript with no build step. Modules follow the *
 | See workload | Everyone | Own team | Self | — |
 | See someone else's personal plan | ❌ | ❌ | ❌ | Owner only |
 
-**Shared boards** (no company needed): the board owner invites and removes people and sets roles. **Editors** add, edit, assign, move and delete tasks; **Viewers** read and comment, and can move tasks assigned to them. Anyone on the board can be assigned. Approval and hierarchy rules apply only to company projects.
+**Shared boards** (no company needed): the board owner invites and removes people and sets roles. **Editors** add, edit, assign and move tasks, and delete the ones they added (the board owner can delete any); **Viewers** read and comment, and can move tasks assigned to them. Anyone on the board can be assigned. Approval and hierarchy rules apply only to company projects.
 
 ---
 
@@ -301,7 +301,7 @@ Open the app with `?emulator=1` (e.g. `http://localhost:8000/?emulator=1`).
 
 ## ✅ Tests
 
-- **Management use cases** (124 scenarios: accounts, invite codes, hierarchy, approval, shared boards, privacy, a sample company project, planning, quiet hours, quick add, backups, repeating tasks and the How to Use tour): `node tests/app/usecases.test.mjs` — no install needed.
+- **Management use cases** (126 scenarios: accounts, invite codes, hierarchy, approval, shared boards, privacy, a sample company project, planning, quiet hours, quick add, backups, repeating tasks and the How to Use tour): `node tests/app/usecases.test.mjs` — no install needed.
 - **Security rules** (44 checks against the Firestore emulator): `cd tests/rules && npm install && npm test`.
 
 The full list of use cases is in [tests/README.md](tests/README.md).

@@ -55,6 +55,7 @@ node tests/app/usecases.test.mjs
 | UC-E3 | Leaving returns open tasks to the owner; private again only when empty |
 | UC-E4 | Only the board owner manages people and links |
 | UC-E5 | A board made private again keeps the tasks its editors added: the owner sees, edits, plans and is reminded of them; the removed editor is not |
+| UC-E6 | On a shared board a task is deleted only by who added it or the board owner; a refused delete leaves comments, sub-tasks and notifications alone |
 | UC-F1 | Day plans are private, even from the owner |
 | UC-F2 | Notifications reach only their recipient |
 | UC-G1 | Sample company "Örnek Yazılım": invite → project → tasks → approval / revision |
@@ -259,6 +260,9 @@ keyboard are not used, and nothing appears on screen.
 | UI-35 | Company badges, avatars and the task form's name tags are readable (WCAG AA) on each of the 8 avatar colours, light and dark; UI-12 sees only the colours the random ids pick |
 | UI-36…37 | A repeating task from the form to its next one and back with Undo; company tasks do not offer it; readable in both themes |
 | UI-38…40 | Workload numbers and bars open their tasks: one opens at once, more are listed; person, live update, keyboard, way back; both themes, phone width |
+| UI-41 | Shared board: Delete shows only for who added the task and the board owner, in the card menu and the details; editing stays |
+| UI-42 | A board link opened before signing in leads to that board; signing out clears the address, and someone without access gets their own board |
+| UI-43…44 | The guide mentions signing in with a Vertex ID only in local mode; the handover window opens with its first field focused |
 | UI-50 | The How to Use tour opens from the sidebar button, `H`, Ctrl+K and the sign-in page; Escape closes it and gives focus back |
 | UI-51 | While the tour is open the app behind it takes no keys and no focus, not even in a card menu left open; what was inert before stays so; `H` is in the shortcuts window |
 | UI-52 | Step by step, Next and "Do it for me" alone lead to the end; back and forward show the same scenes |

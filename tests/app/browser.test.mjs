@@ -1292,6 +1292,130 @@ await test('UI-40 a chosen number is readable in both themes and fits a phone', 
   } finally { await send('Emulation.clearDeviceMetricsOverride'); }
 });
 
+/* ═════════ U16. Shared boards, board links and small texts ═════════ */
+group('U16. Shared boards and board links');
+
+const asPerson = who => evaluate(`(() => {
+  const sw = document.getElementById('demoSwitch');
+  sw.value = ${JSON.stringify(who)};
+  sw.dispatchEvent(new Event('change', { bubbles: true }));
+  return AuthManager.getCurrentUser().userId;
+})()`);
+/** A board of the demo owner's, shared with Can as an editor; each of them added one task. */
+async function sharedPair() {
+  await closeDetails();
+  const s = await evaluate(`(() => {
+    const deniz = AuthManager.getCurrentUser().userId;
+    const can = AuthManager.findByHandle('can.ozturk').id;
+    const board = ProjectManager.create({ name: 'Delete check' }).project.id;
+    const added = ProjectManager.addMember(board, can, 'editor');
+    if (!added.ok) throw new Error(added.msg);
+    const task = title => TaskManager.create({ projectId: board, title, priority: 'medium', assigneeIds: [deniz] }).task.id;
+    return { deniz, can, board, hers: task('Added by the owner') };
+  })()`);
+  eq(await asPerson(s.can), s.can, 'could not switch to the editor');
+  s.his = await evaluate(`TaskManager.create({ projectId: '${s.board}', title: 'Added by the editor', priority: 'medium', assigneeIds: ['${s.deniz}'] }).task.id`);
+  return s;
+}
+
+await test('UI-41 shared board: Delete is offered only to who added the task and the board owner, in the menu and the details', async () => {
+  const s = await sharedPair();
+  const offers = async taskId => {
+    await evaluate(`Router.go('board', '${s.board}')`);
+    const menu = `#board .task-card[data-task-id="${taskId}"] [data-card-action="menu"]`;
+    await until(`!!document.querySelector('${menu}')`, 'the card');
+    const inMenu = await evaluate(`(() => {
+      document.querySelector('${menu}').click();
+      const has = name => !!document.querySelector('.context-menu [data-menu="' + name + '"]');
+      const r = [has('edit'), has('delete')];
+      document.querySelector('.context-menu').remove();
+      return r;
+    })()`);
+    await evaluate(`ModalController.openDetailModal('${taskId}')`);
+    const inDetails = await evaluate(`['edit', 'delete'].map(a => !!document.querySelector('#detailFooter [data-detail-action="' + a + '"]'))`);
+    await closeDetails();
+    return [...inMenu, ...inDetails];
+  };
+  try {
+    eq(await offers(s.hers), [true, false, true, false], 'the editor, on the owner\'s task: edit but not delete');
+    eq(await offers(s.his), [true, true, true, true], 'the editor, on their own task');
+    await asPerson(s.deniz);
+    eq(await offers(s.his), [true, true, true, true], 'the board owner, on the editor\'s task');
+  } finally { await asPerson(s.deniz); }
+});
+
+const appReady = `!document.getElementById('bootOverlay').classList.contains('active') && document.getElementById('authView').classList.contains('active')`;
+const signIn = async handle => {
+  await evaluate(`(() => {
+    document.getElementById('loginEmail').value = '@${handle}';
+    document.getElementById('loginPassword').value = 'demo';
+    document.getElementById('loginForm').requestSubmit();
+  })()`);
+  await until(`document.getElementById('appView').classList.contains('active') && AuthManager.getProfile()?.handle === '${handle}'`, `${handle} to be signed in`);
+};
+const where = () => evaluate(`({ hash: location.hash, view: document.body.dataset.view, board: ProjectManager.getActive() })`);
+
+await test('UI-42 a board link opened before signing in leads to that board; signing out leaves no address behind', async () => {
+  const s = await evaluate(`(() => {
+    const first = ProjectManager.create({ name: 'Private board' }).project.id;
+    const linked = ProjectManager.create({ name: 'Linked board' }).project.id;
+    ProjectManager.setActive(first);
+    Router.go('board', first);
+    return { first, linked, owner: AuthManager.getProfile().handle };
+  })()`);
+  const link = `#/board/${s.linked}`;
+  const openLink = async () => {
+    await evaluate(`(() => { window.oldPage = true; location.hash = '${link}'; location.reload(); })()`);
+    await until(`!window.oldPage && ${appReady}`, 'the sign-in page after opening the link');
+    eq(await evaluate('location.hash'), link, 'the link was lost before signing in');
+  };
+  await signOut();
+  eq(await evaluate('location.hash'), '', 'signing out left the last page in the address');
+  await openLink();
+  await evaluate(`document.getElementById('authTourBtn').click()`); // watching the tour first keeps the link
+  ok(await evaluate(`!document.getElementById('tour').hidden`), 'the tour did not open');
+  await key('Escape');
+  await signIn(s.owner);
+  eq(await where(), { hash: link, view: 'board', board: s.linked }, 'the link did not lead to its board');
+
+  await signOut();
+  eq(await evaluate('location.hash'), '', 'signing out left the board in the address');
+  await signIn('can.ozturk');
+  ok(!(await evaluate('location.hash')).includes(s.linked), 'the next person got the previous one\'s address');
+  await signOut();
+  await openLink();
+  await signIn('can.ozturk');
+  const there = await where();
+  ok(there.board !== s.linked && !there.hash.includes(s.linked), `someone without access: ${JSON.stringify(there)}`);
+  await signOut();
+  await signIn(s.owner);
+});
+
+await test('UI-43 the guide says you can sign in with a Vertex ID only where that is true', async () => {
+  const says = mode => evaluate(`(() => {
+    const was = document.body.dataset.backend;
+    document.getElementById('sidebarGuide').classList.add('open');
+    document.body.dataset.backend = '${mode}';
+    const item = [...document.querySelectorAll('#guideContent .guide-item')].find(i => i.querySelector('strong').textContent === 'Vertex ID');
+    const text = item.querySelector('p').innerText.replace(/\\s+/g, ' ').trim();
+    document.body.dataset.backend = was;
+    document.getElementById('sidebarGuide').classList.remove('open');
+    return text;
+  })()`);
+  eq(await says('local'), 'Your unique @username. Sign in with it. Share it so people can invite you. Click your name below to manage it.');
+  eq(await says('cloud'), 'Your unique @username. Share it so people can invite you. Click your name below to manage it.');
+});
+
+await test('UI-44 the handover window opens with its first field ready to type in', async () => {
+  const atOnce = await evaluate(`(() => {
+    ModalController.askHandover([{ id: 'a', title: 'One', projectId: '' }, { id: 'b', title: 'Two', projectId: '' }]);
+    return document.activeElement === document.querySelector('#handoverList .form-input');
+  })()`);
+  await key('Escape');
+  ok(!(await evaluate(`document.getElementById('handoverOverlay').classList.contains('active')`)), 'Escape did not close it');
+  ok(atOnce, 'the first field was not focused when the window opened');
+});
+
 /* ═════════ U20. How to Use tour ═════════ */
 group('U20. How to Use tour');
 const tour = () => evaluate(`(() => { const t = document.getElementById('tour'); return { open: !t.hidden, scene: t.dataset.scene, phase: t.dataset.phase, paused: t.dataset.paused === 'true' }; })()`);

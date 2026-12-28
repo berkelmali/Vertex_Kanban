@@ -533,7 +533,7 @@ const ModalController = (() => {
     const buttons = [];
     const add = (id, label, cls, handler) => buttons.push({ id, label, cls, handler });
 
-    if (PermissionGuard.canEditTask(task)) {
+    if (PermissionGuard.canDeleteTask(task)) {
       add('delete', '🗑️ Delete', 'btn-danger btn-sm push-left', () => {
         showConfirm('Delete Task', deleteQuestion(task), () => {
           const r = TaskManager.deleteTask(task.id);
@@ -541,6 +541,8 @@ const ModalController = (() => {
           closeDetailModal();
         });
       });
+    }
+    if (PermissionGuard.canEditTask(task)) {
       add('edit', '✏️ Edit', 'btn-ghost', () => { closeDetailModal(); openTaskModal(null, task.id); });
     }
     if (TaskManager.canRepeatNow(task)) {
@@ -737,7 +739,7 @@ const ModalController = (() => {
         <input class="form-input" type="text" data-task-id="${esc(t.id)}" maxlength="${TaskManager.HANDOVER_MAX}" value="${esc(handoverTyped.get(draftKey(t.id)) || '')}" placeholder="e.g. API done, to be tested tomorrow at 11:00" autocomplete="off">
       </label>`).join('');
     $('handoverOverlay').classList.add('active');
-    setTimeout(() => handoverFields()[0]?.focus(), 150);
+    handoverFields()[0]?.focus();
     return new Promise(resolve => { handoverResolve = resolve; });
   }
 
