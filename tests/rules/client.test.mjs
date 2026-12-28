@@ -289,6 +289,81 @@ await check('C10 nothing about a task reaches someone who was removed, from a sh
   nina.run('CloudBackend').adapter.disconnect();
 });
 
+/** A company board with a manager (mia) over an employee (eda), used by the checks below. */
+const mia = await person('mia', 'Mia Manager');
+const eda = await person('eda', 'Eda Employee');
+let site;
+await check('C11 a task goes from one person to another in the form: its notes follow, and everyone above still sees both', async () => {
+  for (const [w, role] of [[mia, 'manager'], [eda, 'employee']]) {
+    const link = worked(olga.OrgManager.createInvite(org, { role }), 'link').invite.code;
+    await olga.saved();
+    worked(await w.InviteManager.acceptCode(link), 'join');
+    await w.saved();
+    w.AuthManager.setActiveOrg(org);
+    await until(() => olga.OrgManager.getMember(org, w.uid), 'the member');
+  }
+  for (const uid of ['eda', 'can']) worked(olga.OrgManager.setManager(org, uid, 'mia'), 'report to the manager');
+  await olga.saved();
+  await until(() => ['eda', 'can'].every(u => mia.OrgManager.getMember(org, u)?.managerId === 'mia'), 'the team');
+  site = worked(mia.ProjectManager.create({ name: 'Shop', scope: 'org', orgId: org }), 'board').project.id;
+  await mia.saved();
+  const task = worked(mia.TaskManager.create({ projectId: site, title: 'Cart', assigneeIds: ['eda'] }), 'task').task.id;
+  await mia.saved();
+  await until(() => eda.TaskManager.getById(task) && eda.DataStore.boardLoaded(site), 'the task');
+  ok(await worked(eda.TaskManager.addComment(task, 'half done'), 'comment').saved, 'the note was refused');
+  await until(() => mia.TaskManager.getComments(task).length === 1, 'the note at the manager');
+  worked(mia.TaskManager.update(task, { assigneeIds: ['can'] }), 'reassign');
+  await mia.saved();
+  const seen = ['can', 'mia', 'olga'].join();
+  const cid = mia.TaskManager.getComments(task)[0].id;
+  ok((await stored('projects', site, 'tasks', task)).visibleTo.join() === seen, 'the task');
+  ok((await stored('projects', site, 'comments', cid)).visibleTo.join() === seen, 'the note');
+  await until(() => can.TaskManager.getComments(task).length === 1 && !eda.TaskManager.getById(task), 'the new person');
+});
+await check('C12 an employee edits their own task, and cannot switch off the approval the owner asked for', async () => {
+  const task = worked(eda.TaskManager.create({ projectId: site, title: 'Search', assigneeIds: ['eda'] }), 'task').task.id;
+  await eda.saved();
+  await until(() => olga.TaskManager.getById(task), 'the task');
+  worked(olga.TaskManager.update(task, { requiresApproval: true, assigneeIds: ['eda'] }), 'ask for approval');
+  await olga.saved();
+  await until(() => eda.TaskManager.getById(task).requiresApproval, 'the gate');
+  ok(!eda.TaskManager.update(task, { requiresApproval: false }).ok, 'the app let them switch it off');
+  worked(eda.TaskManager.update(task, { title: 'Search box', requiresApproval: true, assigneeIds: ['eda'] }), 'edit');
+  worked(eda.TaskManager.submitForReview(task, 'ready'), 'submit');
+  await eda.saved();
+  await until(() => mia.TaskManager.getById(task)?.status === 'inreview' && mia.TaskManager.getComments(task).length === 1, 'the review');
+  worked(mia.TaskManager.requestRevision(task, 'smaller'), 'revision');
+  await mia.saved();
+  await until(() => eda.TaskManager.getById(task).status === 'inprogress', 'the revision');
+  worked(eda.TaskManager.submitForReview(task, ''), 'submit again');
+  await eda.saved();
+  await until(() => mia.TaskManager.getById(task).status === 'inreview', 'the second review');
+  worked(mia.TaskManager.approve(task, 'good'), 'approve');
+  await mia.saved();
+  const t = await stored('projects', site, 'tasks', task);
+  ok(t.status === 'done' && t.approvedBy === 'mia', 'not approved');
+});
+await check('C13 pieces of a company task: delegated, renamed with their parent, and set free when it is deleted', async () => {
+  const whole = worked(mia.TaskManager.create({ projectId: site, title: 'Launch', assigneeIds: ['mia'] }), 'task').task.id;
+  const piece = worked(mia.TaskManager.create({ projectId: site, title: 'Banner', assigneeIds: ['can'], parentTaskId: whole }), 'piece').task.id;
+  await mia.saved();
+  worked(mia.TaskManager.update(whole, { title: 'Big launch' }), 'rename');
+  await mia.saved();
+  ok((await stored('projects', site, 'tasks', piece)).parentTitle === 'Big launch', 'the piece kept the old name');
+  worked(mia.TaskManager.deleteTask(whole), 'delete');
+  await mia.saved();
+  ok((await stored('projects', site, 'tasks', piece)).parentTaskId === null, 'still linked');
+});
+await check('C14 an employee who made and works on a task leaves the company: it goes to their manager', async () => {
+  const task = worked(eda.TaskManager.create({ projectId: site, title: 'Footer', assigneeIds: ['eda'] }), 'task').task.id;
+  worked(eda.TaskManager.addComment(task, 'started'), 'comment');
+  await eda.saved();
+  worked(eda.OrgManager.leaveOrg(org), 'leave');
+  await eda.saved();
+  ok((await stored('projects', site, 'tasks', task)).assigneeIds.join() === 'mia', 'not handed over');
+});
+
+[mia, eda].forEach(w => w.run('CloudBackend').adapter.disconnect());
 [olga, mert, can, vera].forEach(w => w.run('CloudBackend').adapter.disconnect());
 await env.cleanup();
 console.log(`\n${passed} passed, ${failures.length} failed`);

@@ -315,6 +315,43 @@ await test('UC-D5 assignees request changes instead of editing', async () => {
   ok(w.NotificationManager.mine().some(n => n.type === 'request'), 'assigner not told');
 });
 
+await test('UC-D6 whoever works on their own task cannot switch off the approval asked for it; the owner and the manager above can', async () => {
+  const { w, project } = await company();
+  const T = w.TaskManager;
+  await as(w, 'can@t.io');
+  const t = T.create({ projectId: project.id, title: 'Invoice', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')] }).task;
+  await as(w, 'olga@t.io');
+  ok(T.update(t.id, { requiresApproval: true }).ok, 'the owner could not ask for approval');
+  await as(w, 'can@t.io');
+  const r = T.update(t.id, { title: 'Sneaky', requiresApproval: false, status: 'done' });
+  ok(!r.ok && /approv/i.test(r.msg), 'they switched it off');
+  eq([T.getById(t.id).title, T.getById(t.id).requiresApproval, T.getById(t.id).status], ['Invoice', true, 'todo'], 'part of the refused change was kept');
+  ok(T.update(t.id, { title: 'Invoice 7', requiresApproval: true }).ok, 'they can no longer edit their own task');
+  ok(!w.PermissionGuard.canLiftApproval(T.getById(t.id)), 'the form would offer it');
+  const free = T.create({ projectId: project.id, title: 'Free', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')] }).task;
+  ok(T.update(free.id, { requiresApproval: false }).ok && T.update(free.id, { requiresApproval: true }).ok, 'a task without approval, or asking for it');
+  await as(w, 'mert@t.io');
+  ok(w.PermissionGuard.canLiftApproval(T.getById(t.id)), 'the manager above may not');
+  await as(w, 'olga@t.io');
+  ok(T.update(t.id, { requiresApproval: false }).ok && !T.getById(t.id).requiresApproval, 'the owner may not');
+});
+
+await test('UC-D7 giving a company task to someone else and showing it to them is one change', async () => {
+  const { w, project } = await company();
+  await as(w, 'mert@t.io');
+  const t = w.TaskManager.create({ projectId: project.id, title: 'Cart', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')] }).task;
+  w.TaskManager.addComment(t.id, 'half done');
+  const writes = [];
+  const real = w.DataStore.update;
+  w.DataStore.update = (name, docId, patch) => { if (docId === t.id) writes.push(Object.keys(patch)); return real(name, docId, patch); };
+  ok(w.TaskManager.update(t.id, { assigneeIds: [id(w, 'zeynep.employee')] }).ok);
+  w.DataStore.update = real;
+  ok(writes.length === 1 && writes[0].includes('assigneeIds') && writes[0].includes('visibleTo'), `writes: ${JSON.stringify(writes)}`);
+  const seen = w.TaskManager.getById(t.id).visibleTo;
+  ok(seen.includes(id(w, 'zeynep.employee')) && !seen.includes(id(w, 'can.employee')), 'the wrong people see it');
+  eq(w.TaskManager.getComments(t.id)[0].visibleTo, seen, 'the comment stayed with the old people');
+});
+
 /* ═════════ E. Shared boards ═════════ */
 group('E. Shared boards');
 

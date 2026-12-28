@@ -1270,6 +1270,35 @@ await test('UI-34 a note that could not be saved waits in the task\'s comment bo
   await closeDetails();
 });
 
+await test('UI-101 the approval box of your own company task is locked once approval was asked for; for the owner it is not', async () => {
+  const signIn = email => evaluate(`AuthManager.login('${email}', DemoSeeder.DEMO_PASSWORD).then(r => r.ok)`);
+  const box = task => evaluate(`(() => {
+    ModalController.openTaskModal(null, '${task}');
+    const b = document.getElementById('taskRequiresApproval');
+    const state = [document.getElementById('taskModal').classList.contains('active'), b.checked, b.disabled, document.getElementById('approvalGroup').title !== ''];
+    ModalController.closeTaskModal();
+    return state;
+  })()`);
+  const make = requiresApproval => evaluate(`(() => {
+    const me = AuthManager.getCurrentUser().userId;
+    const project = ProjectManager.getAll().find(p => p.scope === 'org' && PermissionGuard.canCreateTaskIn(p));
+    return TaskManager.create({ projectId: project.id, title: 'Approval box', dueDate: Utils.dayStr(), assigneeIds: [me], requiresApproval: ${requiresApproval} }).task.id;
+  })()`);
+  const owner = await evaluate('AuthManager.getProfile().email');
+  let ids = [];
+  try {
+    ok(await signIn('can@vertex.demo'), 'sign-in');
+    ids = [await make(true), await make(false)];
+    eq(await box(ids[0]), [true, true, true, true]);
+    eq(await box(ids[1]), [true, false, false, false], 'a task without approval is locked');
+    ok(await signIn(owner), 'sign-in back');
+    eq(await box(ids[0]), [true, true, false, false], 'locked for the owner');
+  } finally {
+    await signIn(owner);
+    await evaluate(`${JSON.stringify(ids)}.forEach(id => TaskManager.deleteTask(id))`);
+  }
+});
+
 /* ═════════ U14. Repeating tasks ═════════ */
 group('U14. Repeating tasks');
 

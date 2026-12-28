@@ -399,6 +399,9 @@ const TaskManager = (() => {
     const task = getById(id);
     if (!task) return fail('Task not found');
     if (!PermissionGuard.canEditTask(task)) return fail('Only the person who assigned this task can change it. Use "Request change" instead.');
+    if (data.requiresApproval !== undefined && !data.requiresApproval && task.scope === 'org' && !PermissionGuard.canLiftApproval(task)) {
+      return fail('Only someone who can approve this task can switch its approval off');
+    }
     const project = ProjectManager.getById(task.projectId);
 
     const patch = { updatedAt: now() };
@@ -425,14 +428,19 @@ const TaskManager = (() => {
       if (!next.length) return fail('A task needs at least one assignee');
       added = next.filter(a => !(task.assigneeIds || []).includes(a));
       patch.assigneeIds = next;
+      // In the same write as the people, so it is never theirs without them seeing it. Employees
+      // leave it alone while the people stay the same: only a lead may take someone's sight of it.
+      if (task.scope === 'org' && (!sameList(next, task.assigneeIds) || PermissionGuard.isLead(task.orgId))) {
+        patch.visibleTo = computeVisibleTo({ ...task, assigneeIds: next });
+      }
     }
 
-    let updated = DataStore.update('tasks', id, patch);
+    const updated = DataStore.update('tasks', id, patch);
     if (patch.title && patch.title !== task.title) {
       getAll().filter(c => c.parentTaskId === id && PermissionGuard.canViewTask(c))
         .forEach(c => DataStore.update('tasks', c.id, { parentTitle: patch.title }));
     }
-    if (patch.assigneeIds) { syncVisibility(updated); updated = getById(id); }
+    if (patch.visibleTo) syncVisibility(updated); // its comments follow
     if (task.scope !== 'personal') {
       if (added.length) notify(added, 'assigned', updated, 'assigned you');
       notify(watchers(updated).filter(w => !added.includes(w)), 'updated', updated, 'updated');

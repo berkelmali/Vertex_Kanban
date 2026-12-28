@@ -245,6 +245,10 @@ const ModalController = (() => {
       selectedAssignees = (isOrg && !lead) || project.scope === 'shared' ? [me()] : [];
     }
 
+    const locked = isOrg && !!task && !PermissionGuard.canLiftApproval(task);
+    $('taskRequiresApproval').disabled = locked;
+    $('approvalGroup').title = locked ? 'Only someone who can approve this task can switch this off' : '';
+
     if (project.scope === 'shared') $('assigneeHint').textContent = 'Anyone on this board can be assigned.';
     if (isOrg) {
       const role = PermissionGuard.roleIn(project.orgId);
