@@ -69,7 +69,7 @@
     const btn = document.getElementById('widgetBtn');
     if (!btn) return;
     btn.setAttribute('aria-pressed', open ? 'true' : 'false');
-    btn.title = `${open ? 'Hide the desktop widget' : 'Show today and tomorrow on your desktop'} (W)`;
+    btn.title = `${open ? 'Hide your desktop widgets' : 'Show your day on the desktop'} (W)`;
   }
 
   const toggle = () => invoke('widget_toggle', {}).then(syncButton).catch(console.error);
@@ -81,7 +81,7 @@
     btn.id = 'widgetBtn';
     btn.type = 'button';
     btn.className = 'btn-icon btn-ghost widget-btn';
-    btn.setAttribute('aria-label', 'Desktop widget');
+    btn.setAttribute('aria-label', 'Desktop widgets');
     btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M14 8h4v4h-4z"/></svg>';
     btn.addEventListener('click', toggle);
     bell.before(btn);
@@ -118,9 +118,9 @@
   /* ── Start ── */
   function start() {
     addButton();
-    Palette.add({ key: 'W', icon: '🗔', label: 'Show or hide the desktop widget', words: 'today tomorrow desktop', run: toggle });
+    Palette.add({ key: 'W', icon: '🗔', label: 'Show or hide the desktop widgets', words: 'today tomorrow desktop', run: toggle });
     publish(true);
-    // Reopen the widget if it was open when Vertex last ran (also after "Start with Windows").
+    // Reopen the widgets if they were open when Vertex last ran (also after "Start with Windows").
     if (localStorage.getItem(OPEN_KEY) === '1') invoke('widget_toggle', { open: true }).catch(console.error);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

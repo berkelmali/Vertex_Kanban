@@ -207,7 +207,7 @@ const makeFeed = ({ blocks = [], focus = [], due = [], tomorrow = [] }) => {
       { date: '2026-12-25', label: 'Tomorrow', blocks: list(tomorrow), focus: [], due: [] }]
   };
 };
-const settings = extra => ({ mode: 'top', board: null, colour: 'teal', opacity: 100, show: { focus: true, schedule: true, due: true }, ...extra });
+const settings = extra => ({ kind: 'day', mode: 'top', board: null, colour: 'teal', opacity: 100, show: { focus: true, schedule: true, due: true }, ...extra });
 
 await test('DESK-23 the layout follows the real size of the window, not a name', async () => {
   const w = newWorld(DESKTOP);
@@ -231,6 +231,7 @@ await test('DESK-25 board and parts: only what was chosen; a board that is gone 
   eq(seen({ board: 'b1' }), [['Budget'], ['Report'], ['Tax']]);
   eq(seen({ board: 'deleted' }), all);
   eq(seen({ show: { focus: false, schedule: true, due: false } }), [all[0], [], []]);
+  eq(seen({ kind: 'due', show: { focus: false, schedule: true, due: false } }), all, 'parts are for a Day widget only');
   eq(w.run(`[WidgetView.boardName(${JSON.stringify(feed)}, 'b2'), WidgetView.boardName(${JSON.stringify(feed)}, 'deleted'), WidgetView.boardName(null, 'b2')]`), ['Home', '', '']);
   eq(w.run(`WidgetView.filterFeed({ version: 1, signedIn: false, days: [] }, ${JSON.stringify(settings())}).days`), [], 'signed out');
 });
@@ -259,6 +260,23 @@ await test('DESK-26 Up next: now, next, still open, Top 3, due, and tomorrow onc
   ok(html({}).includes('Nothing planned') && html({ blocks: [['A', 9, true]] }).includes('All done'), 'empty texts missing');
 });
 
+await test('DESK-28 four kinds: Up next with what follows, the Top 3, what is due; a small Day is Up next', async () => {
+  const w = newWorld(DESKTOP);
+  eq(w.run(`[['day', 'small'], ['day', 'medium'], ['next', 'large'], ['focus', 'small'], ['due', 'wide']].map(a => WidgetView.view(...a))`), ['next', 'day', 'next', 'focus', 'due']);
+  const parts = { blocks: [['A', 9, true], ['<b>', 10, false, 'b1'], ['C', 14, true], ['D & E', 16]], focus: [['F'], ['G', true]], due: [['Tax'], ['Rent', 'b2']] };
+  const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const wide = (p, hour) => w.run(`WidgetView.nextHtml(${JSON.stringify(makeFeed(p))}, { date: '2026-12-24', hour: ${hour}, minute: 0 }, true)`);
+  eq(text(wide(parts, 9)), '10:00 &lt;b&gt; Finance Then 16:00 · D &amp; E', 'the board, and the next open block');
+  eq(text(wide({ ...parts, blocks: [['A', 9]] }, 9)), '09:00 A +3 more today');
+  eq(text(wide({ blocks: [['A', 9]] }, 9)), '09:00 A');
+  eq(text(wide({ blocks: [['A', 9, true]], tomorrow: [['T', 8], ['U', 9]] }, 12)), '08:00 T Then 09:00 · U');
+  eq(text(wide({}, 9)), 'Nothing planned for today.');
+  const list = (view, p) => w.run(`WidgetView.listHtml('${view}', ${JSON.stringify(makeFeed(p).days[0])})`);
+  eq([text(list('focus', parts)), text(list('due', parts))], ['F G', 'Tax high Rent high']);
+  ok(list('focus', parts).includes('data-focus="1"') && !list('due', parts).includes('checkbox'), 'the Top 3 is ticked here; a company task never');
+  ok(text(list('focus', {})).includes('Nothing in your Top 3') && text(list('due', {})).includes('Nothing is due'), 'empty texts missing');
+});
+
 await test('DESK-18 quick add goes on your own board, due on the day shown unless the text says otherwise', async () => {
   const { w, board, today, tomorrow, feed } = await person();
   const shared = w.ProjectManager.create({ name: 'Team', scope: 'shared' }).project;
@@ -283,7 +301,7 @@ await test('DESK-18 quick add goes on your own board, due on the day shown unles
 await test('DESK-19 what the widget sends is what Rust accepts, and a reply travels with a feed only once', async () => {
   const js = read('desktop/web/widget.js');
   const rust = read('desktop/src-tauri/src/widget.rs');
-  const sent = [...js.matchAll(/kind: '([a-z-]+)'/g)].map(m => m[1]).sort();
+  const sent = [...js.replace(/const DEFAULTS = .*/, '').matchAll(/kind: '([a-z-]+)'/g)].map(m => m[1]).sort();
   const known = rust.slice(rust.indexOf('pub enum Action'), rust.indexOf('impl Action')).match(/^    [A-Z]\w+(?= \{)/gm)
     .map(n => n.trim().replace(/(?!^)([A-Z])/g, '-$1').toLowerCase()).sort();
   eq(sent, known, 'the widget and Rust disagree on the actions');
@@ -317,9 +335,11 @@ await test('DESK-10 every command a page calls is declared in Rust and granted t
   const declared = [...read('desktop/src-tauri/build.rs').matchAll(/"([a-z_]+)"/g)].map(m => m[1]);
   const handler = read('desktop/src-tauri/src/lib.rs').match(/generate_handler!\[([^\]]+)\]/)[1];
   const pages = { main: invokes('desktop/web/bridge.js'), widget: invokes('desktop/web/widget.js') };
+  const labels = read('desktop/src-tauri/src/settings.rs').match(/LABELS: \[&str; \d\] = \[([^\]]+)\]/)[1].match(/[\w-]+/g);
+  eq(labels.length, 4);
   for (const [win, cmds] of Object.entries(pages)) {
     const granted = capability(win).permissions;
-    eq(capability(win).windows, [win], `${win} capability covers other windows`);
+    eq(capability(win).windows, win === 'widget' ? labels : [win], `${win} capability covers other windows, or not every widget`);
     cmds.forEach(c => {
       ok(declared.includes(c), `${c} is not declared in build.rs`);
       ok(handler.includes(c), `${c} is not registered in generate_handler!`);
@@ -351,7 +371,7 @@ await test('DESK-11 the app window uses the same CSP as the website, plus Tauri 
 await test('DESK-12 window work never runs in a synchronous command or on the tray\'s main thread', async () => {
   // A sync command runs on the main thread; creating a WebView2 window there freezes the app on Windows.
   const lib = read('desktop/src-tauri/src/lib.rs');
-  const touchesWindows = /show_main_window|toggle_widget|set_widget_visible|widget_window|get_webview_window|set_always_on|set_layer|configure\(|popup_menu/;
+  const touchesWindows = /show_main_window|toggle_widgets|set_widgets_visible|open_widget|add_widget|remove_widget|get_webview_window|set_always_on|set_layer|configure\(|popup_menu/;
   const commands = lib.split('#[tauri::command]').slice(1).map(chunk => {
     const head = chunk.match(/^\s*(async\s+)?fn\s+(\w+)/);
     return { name: head[2], async: !!head[1], body: chunk.slice(0, chunk.indexOf('\n}\n')) };
@@ -373,12 +393,17 @@ await test('DESK-13 positions: one change at a time, in click order, settled syn
   const setLayer = rustFn(lib, 'set_layer');
   ok(/settle_layer\(w, mode\)\s*$/.test(setLayer.trim()), 'set_layer does not end by settling the layer');
   ok(setLayer.indexOf('set_always_on_bottom(false)') < setLayer.indexOf('set_always_on_top(true)'), 'the desktop layer is not cleared before pinning');
-  for (const caller of ['configure', 'set_widget_visible']) {
+  const takesLockFirst = (caller, before) => {
     const body = rustFn(lib, caller);
-    ok(body.indexOf('LAYER_LOCK.lock()') >= 0 && body.indexOf('LAYER_LOCK.lock()') < body.indexOf('set_layer('), `${caller} does not take the layer lock first`);
-  }
-  ok(/if new && !visible \{\s*return Ok\(false\)/.test(rustFn(lib, 'set_widget_visible')), 'a widget made hidden would never get its saved position');
-  eq([...lib.matchAll(/(?<!fn )set_layer\(/g)].length, 2, 'set_layer has a caller this test does not check');
+    ok(body.indexOf('widget_lock()?') >= 0 && body.indexOf('widget_lock()?') < body.indexOf(before), `${caller} does not take the widget lock before ${before}`);
+  };
+  takesLockFirst('configure', 'set_layer(');
+  ['add_widget', 'set_widgets_visible'].forEach(caller => takesLockFirst(caller, 'open_widget('));
+  takesLockFirst('remove_widget', 'close_widget(');
+  const callers = name => [...lib.matchAll(new RegExp(`(?<!fn )\\b${name}\\(`, 'g'))].length;
+  eq([callers('set_layer'), callers('open_widget'), callers('close_widget')], [2, 2, 2], 'a caller this test does not check');
+  ok(!/widget_lock\(\)\?/.test(rustFn(lib, 'open_widget')), 'open_widget waits for the lock its caller holds');
+  ok(/None if visible => open_widget/.test(rustFn(lib, 'set_widgets_visible')), 'a widget made hidden would never get its saved position');
   ok(/fn settle_layer[\s\S]*?SetWindowPos\(hwnd, mode\.insert_after\(\)/.test(lib), 'settle_layer does not call SetWindowPos');
   const flags = lib.match(/let flags = ([^;]+);/);
   ok(flags && !/ASYNC|0x4000/.test(flags[1]), 'settle_layer must be synchronous');
@@ -401,6 +426,22 @@ await test('DESK-27 the widget menu and the page change settings through one che
   colours.slice(1).forEach(c => eq([...css.matchAll(new RegExp(`data-colour="${c}"`, 'g'))].length, 2, `${c} needs a light and a dark version`));
   const opacities = rust.match(/OPACITIES: \[u8; \d\] = \[([^\]]+)\]/)[1].split(',').map(n => n.trim());
   opacities.slice(1).forEach(o => ok(css.includes(`data-opacity="${o}"`), `opacity ${o} has no look`));
+});
+
+await test('DESK-29 several widgets: each hears only its own events, and one that is removed lets go of the desktop', async () => {
+  // A page's listen() without a target also gets what Rust sends to another window: a colour chosen for one would change all.
+  const js = read('desktop/web/widget.js');
+  eq([...js.matchAll(/event\.listen\(/g)].length, 1, 'an event is listened to past the target');
+  ok(/tauri\.event\.listen\(name, fn, \{ target: me \}\)/.test(js) && /me = tauri\.window \? tauri\.window\.getCurrentWindow\(\)\.label/.test(js), 'the widget listens without a target');
+  const lib = read('desktop/src-tauri/src/lib.rs');
+  ok(/LABELS\.iter\(\)\.map\(\|label\| app\.emit_to\(\*label, FEED_EVENT/.test(rustFn(lib, 'widget_publish')), 'the feed does not go to every widget');
+  const close = rustFn(lib, 'close_widget');
+  ok(close.indexOf('on_desktop(w, false)') >= 0 && close.indexOf('on_desktop(w, false)') < close.indexOf('w.destroy()'), 'the desktop would keep a window that is gone');
+  // The plugin locks its list while it asks the main thread for sizes: from any other thread that can hang the app.
+  ok(/run_on_main_thread\(move \|\| \{\s*if let Err\(why\) = handle\.save_window_state/.test(rustFn(lib, 'remember_places')), 'window places are saved off the main thread');
+  eq([...lib.matchAll(/\.save_window_state\(/g)].length, 1);
+  // Each has a tab of its own, though they share one storage.
+  ok(/TAB_KEY = me === 'widget' \? 'vertex_widget_tab' : `vertex_widget_tab:\$\{me\}`/.test(js), 'the widgets share one tab');
 });
 
 await test('DESK-14 drag and drop reaches the page: the app window turns off Tauri\'s file-drop handler', async () => {
@@ -429,7 +470,9 @@ await test('DESK-15 "on the desktop" belongs to the desktop: owned by it, kept j
   ok(/SetWindowLongPtrW\(hwnd, GWLP_HWNDPARENT, 0\)/.test(layer), 'leaving the desktop must clear the owner');
   ok(/SetWinEventHook\(\s*EVENT_SYSTEM_FOREGROUND/.test(layer), 'no foreground hook: Show desktop can leave the widget above other windows');
   ok(/std::thread::spawn\(watch_foreground\)/.test(layer) && /GetMessageW/.test(layer), 'the hook needs a thread of its own that waits for messages');
+  ok(/static ON_DESKTOP: \[AtomicIsize; super::settings::LABELS\.len\(\)\]/.test(layer), 'there is not a place for every widget');
   const onForeground = layer.slice(layer.indexOf('fn on_foreground'));
+  ok(/for place in &ON_DESKTOP/.test(onForeground), 'only one widget is put back');
   ok(/desktop_window\(\)/.test(onForeground) && /tie\(widget, desktop\)/.test(onForeground), 'the hook must tie the widget to the current desktop window (Explorer can restart)');
   const sink = layer.match(/const SINK: u32 = ([^;]+);/);
   ok(sink && !/ASYNC/.test(sink[1]) && /HWND_BOTTOM/.test(layer), 'the widget must be put back down synchronously, with HWND_BOTTOM');

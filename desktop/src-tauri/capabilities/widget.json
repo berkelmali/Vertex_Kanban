@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "widget-window",
-  "description": "The desktop widget: reads the feed, asks the app window to act, and is set up from its menu. Nothing else.",
-  "windows": ["widget"],
+  "description": "The desktop widgets: each reads the feed, asks the app window to act, and is set up from its menu. Nothing else.",
+  "windows": ["widget", "widget-2", "widget-3", "widget-4"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",

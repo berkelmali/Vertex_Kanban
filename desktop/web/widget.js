@@ -1,14 +1,16 @@
 /* ═══════════════════════════════════════════
-   DESKTOP WIDGET — today and tomorrow at a glance (desktop app only)
+   DESKTOP WIDGETS — your day at a glance (desktop app only)
    Vertex KANBAN System
 
    Shows the feed the app window publishes (desktop/web/widget-feed.js).
    The widget holds no data of its own: ticking a time block or a Top 3 item,
    opening a task, or adding one, is sent to the app window, which applies it
    like any other change and answers with the next feed.
-   What it looks like depends on its real size (small: the one thing up next).
-   Board, colour, opacity, position and parts are chosen in its right-click
-   menu; Rust keeps them (desktop/src-tauri/src/settings.rs).
+   There can be up to four, each in a window of its own with this page: Up next,
+   Top 3, Due, or the whole Day. How one is laid out depends on its real size
+   (a small Day shows what is up next). Board, colour, opacity, position and
+   parts are chosen in its right-click menu, which also adds and removes widgets;
+   Rust keeps all that (desktop/src-tauri/src/settings.rs).
    ═══════════════════════════════════════════ */
 
 /** Pure rendering, kept apart from Tauri so it can be tested in Node. */
@@ -17,7 +19,7 @@ const WidgetView = (() => {
   const MODES = ['top', 'desktop', 'normal'];
   const MODE_LABELS = { top: 'On top of other windows', desktop: 'On the desktop', normal: 'Like a normal window' };
   /** Until Rust has answered (the same defaults as settings.rs). */
-  const DEFAULTS = { mode: 'top', board: null, colour: 'teal', opacity: 100, show: { focus: true, schedule: true, due: true } };
+  const DEFAULTS = { kind: 'day', mode: 'top', board: null, colour: 'teal', opacity: 100, show: { focus: true, schedule: true, due: true } };
 
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const color = value => (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value : '#9a8b7a');
@@ -31,6 +33,9 @@ const WidgetView = (() => {
     return width < 560 ? 'large' : 'wide';
   }
 
+  /** What a widget of this kind shows at this size: 'next', 'focus', 'due' or 'day'. */
+  const view = (kind, size) => (kind === 'day' && size === 'small' ? 'next' : kind);
+
   function dayName(date) {
     const [y, m, d] = String(date).split('-').map(Number);
     if (!y || !m || !d) return '';
@@ -42,12 +47,12 @@ const WidgetView = (() => {
     return (id && feed && (feed.boards || []).find(b => b.id === id)?.name) || '';
   }
 
-  /** The feed with only the chosen board and parts. Time blocks and Top 3 items without a task belong to no board. */
+  /** The feed with only the chosen board and, on a Day widget, the chosen parts. Time blocks and Top 3 items without a task belong to no board. */
   function filterFeed(feed, settings) {
     if (!feed || !feed.signedIn) return feed;
     const board = boardName(feed, settings.board) ? settings.board : null;
     const pick = (list, on) => (on ? list.filter(x => !board || x.board === board) : []);
-    const { focus, schedule, due } = settings.show;
+    const { focus, schedule, due } = settings.kind === 'day' ? settings.show : DEFAULTS.show;
     return { ...feed, days: feed.days.map(d => ({ ...d, blocks: pick(d.blocks, schedule), focus: pick(d.focus, focus), due: pick(d.due, due) })) };
   }
 
@@ -115,17 +120,46 @@ const WidgetView = (() => {
     return first ? { label: 'Tomorrow', item: first, time: first.time, when: '' } : null;
   }
 
-  /** The small widget. */
-  function nextHtml(feed, now) {
+  /** Up next. wide: with room for the board, and for what comes after it. */
+  function nextHtml(feed, now, wide = false) {
     const n = upNext(feed, now);
-    if (!n) return `<div class="w-empty">${progress(feed.days[0]) ? '<strong>All done</strong> for today.' : 'Nothing planned for today.'}</div>`;
-    const more = openCount(feed.days[0]) + feed.days[0].focus.filter(f => !f.done).length - 1;
-    const foot = n.when || (n.label !== 'Tomorrow' && more > 0 ? `+${more} more` : '');
-    return `<div class="w-next w-item${n.time ? '' : ' long'}">
-      ${n.time ? `<div class="w-next-time">${esc(n.time)}</div>` : ''}
-      ${titleHtml(n.item.title, n.item.taskId)}
-      <div class="w-next-foot"><span>${esc(foot)}</span>${n.date ? tickHtml(n.item, n.date) : ''}</div>
+    const [today, tomorrow] = feed.days;
+    if (!n) return `<div class="w-empty">${progress(today) ? '<strong>All done</strong> for today.' : 'Nothing planned for today.'}</div>`;
+    const more = n.label === 'Tomorrow' ? 0 : openCount(today) + today.focus.filter(f => !f.done).length - 1;
+    const time = n.time ? `<div class="w-next-time">${esc(n.time)}</div>` : '';
+    const tick = n.date ? tickHtml(n.item, n.date) : '';
+    if (!wide) {
+      return `<div class="w-next w-item${n.time ? '' : ' long'}">${time}
+        ${titleHtml(n.item.title, n.item.taskId)}
+        <div class="w-next-foot"><span>${esc(n.when || (more > 0 ? `+${more} more` : ''))}</span>${tick}</div>
+      </div>`;
+    }
+    const blocks = (n.label === 'Tomorrow' ? tomorrow : today).blocks;
+    const then = n.time ? blocks.slice(blocks.indexOf(n.item) + 1).find(b => !b.done) : null;
+    const after = then ? `Then ${then.time} · ${then.title}` : more > 0 ? `+${more} more today` : '';
+    const board = boardName(feed, n.item.board) || n.item.project || '';
+    return `<div class="w-card">
+      <div class="w-next wide w-item">${time}
+        <div class="w-next-what">${titleHtml(n.item.title, n.item.taskId)}${board ? `<div class="w-next-board">${esc(board)}</div>` : ''}</div>${tick}
+      </div>
+      ${after ? `<div class="w-then" title="${esc(after)}">${esc(after)}</div>` : ''}
     </div>`;
+  }
+
+  const focusRow = (f, date) => `
+        <li class="w-item${f.done ? ' done' : ''}">${tickHtml(f, date)}${titleHtml(f.title, f.taskId)}</li>`;
+  const dueRow = t => `
+        <li class="w-item">
+          <span class="w-dot" style="background:${color(t.color)}"></span>
+          ${titleHtml(t.title, t.taskId)}
+          ${t.overdue ? '<span class="w-tag late">Overdue</span>' : `<span class="w-tag p-${esc(t.priority)}">${esc(t.priority)}</span>`}
+        </li>`;
+
+  /** The Top 3 and Due widgets: one list of today, nothing else. */
+  function listHtml(view, day) {
+    const rows = view === 'focus' ? day.focus.map(f => focusRow(f, day.date)) : day.due.map(dueRow);
+    if (rows.length) return `<ul class="w-list">${rows.join('')}</ul>`;
+    return `<div class="w-empty">${view === 'focus' ? 'Nothing in your Top 3 today.' : '<strong>All clear.</strong> Nothing is due today.'}</div>`;
   }
 
   function dayHtml(day, withHeading, now, parts) {
@@ -134,8 +168,7 @@ const WidgetView = (() => {
     const group = (title, rows) => (rows.length ? `<div class="w-group"><div class="w-section">${title}</div><ul class="w-list">${rows.join('')}</ul></div>` : '');
     const html = [
       withHeading ? `<div class="w-day-title">${esc(day.label)} · ${esc(dayName(day.date))}</div>` : '',
-      group('Top 3', day.focus.map(f => `
-        <li class="w-item${f.done ? ' done' : ''}">${tickHtml(f, day.date)}${titleHtml(f.title, f.taskId)}</li>`)),
+      group('Top 3', day.focus.map(f => focusRow(f, day.date))),
       group('Schedule', day.blocks.map(b => `
         <li class="w-item${b.done ? ' done' : ''}${mark[b.id] ? ` is-${mark[b.id].toLowerCase()}` : ''}">
           ${tickHtml(b, day.date)}
@@ -144,12 +177,7 @@ const WidgetView = (() => {
           ${titleHtml(b.title, b.taskId)}
           ${mark[b.id] ? `<span class="w-tag now">${mark[b.id]}</span>` : ''}
         </li>`)),
-      group(isToday ? 'Due' : 'Due tomorrow', day.due.map(t => `
-        <li class="w-item">
-          <span class="w-dot" style="background:${color(t.color)}"></span>
-          ${titleHtml(t.title, t.taskId)}
-          ${t.overdue ? '<span class="w-tag late">Overdue</span>' : `<span class="w-tag p-${esc(t.priority)}">${esc(t.priority)}</span>`}
-        </li>`))
+      group(isToday ? 'Due' : 'Due tomorrow', day.due.map(dueRow))
     ];
     if (!day.focus.length && !day.blocks.length && !day.due.length) {
       const all = !parts || Object.values(parts).every(Boolean);
@@ -174,7 +202,7 @@ const WidgetView = (() => {
     return [...at(r => r.done), ...at(r => !r.done && !r.mark).reverse(), ...at(r => !r.done && r.mark).reverse()];
   }
 
-  return { TABS, MODES, MODE_LABELS, DEFAULTS, esc, color, nextMode, validTab, layout, dayName, boardName, filterFeed, openCount, clock, highlight, progress, upNext, nextHtml, body, dropOrder };
+  return { TABS, MODES, MODE_LABELS, DEFAULTS, esc, color, nextMode, validTab, layout, view, dayName, boardName, filterFeed, openCount, clock, highlight, progress, upNext, nextHtml, listHtml, body, dropOrder };
 })();
 
 /* ── Wiring (only inside the desktop app) ── */
@@ -182,20 +210,23 @@ const WidgetView = (() => {
   const tauri = window.__TAURI__;
   if (!tauri || !tauri.core || !tauri.event) return;
   const { invoke } = tauri.core;
-  const { listen } = tauri.event;
+  // Which widget this is. Only what is sent to it: without a target, a page also hears the other widgets' events.
+  const me = tauri.window ? tauri.window.getCurrentWindow().label : 'widget';
+  const listen = (name, fn) => tauri.event.listen(name, fn, { target: me });
   const $ = id => document.getElementById(id);
   const root = document.documentElement;
-  const TAB_KEY = 'vertex_widget_tab';
+  const TAB_KEY = me === 'widget' ? 'vertex_widget_tab' : `vertex_widget_tab:${me}`; // the widgets share one storage
   const OLD_MODE_KEY = 'vertex_widget_mode'; // versions before the menu kept the position here
 
   let published = null; // as the app window sent it
   let feed = null; // with only the chosen board and parts
-  let settings = WidgetView.DEFAULTS;
+  let settings = null; // until Rust has said which kind of widget this is, nothing is drawn
   let tab = WidgetView.validTab(localStorage.getItem(TAB_KEY));
   let layout = '';
+  let view = 'day';
   let expanded = false; // "+N more" was pressed: the whole list, scrolling
 
-  const shownDay = () => (feed && feed.signedIn ? feed.days[tab === 'tomorrow' && layout !== 'small' ? 1 : 0] : null);
+  const shownDay = () => (feed && feed.signedIn ? feed.days[tab === 'tomorrow' && view === 'day' ? 1 : 0] : null);
 
   /** The list is drawn anew on every feed: the same control keeps the keyboard focus. */
   const KEYS = ['block', 'focus', 'openTask', 'more'];
@@ -205,10 +236,11 @@ const WidgetView = (() => {
     const at = document.activeElement;
     const key = at && body.contains(at) ? keyOf(at) : '';
     const now = WidgetView.clock();
-    const small = layout === 'small' && feed && feed.signedIn;
-    body.innerHTML = (small ? WidgetView.nextHtml(feed, now) : WidgetView.body(feed, tab, now, settings.show))
-      + (small ? '' : '<button type="button" class="w-more" data-more="" hidden></button>');
-    body.classList.toggle('both', tab === 'both' && !small);
+    const shows = feed && feed.signedIn ? view : 'day'; // signed out and waiting look the same everywhere
+    body.innerHTML = (shows === 'next' ? WidgetView.nextHtml(feed, now, layout !== 'small')
+      : shows === 'day' ? WidgetView.body(feed, tab, now, settings.show) : WidgetView.listHtml(shows, feed.days[0]))
+      + (shows === 'next' ? '' : '<button type="button" class="w-more" data-more="" hidden></button>');
+    body.classList.toggle('both', tab === 'both' && shows === 'day');
     fit();
     if (key) [...body.querySelectorAll('input, button')].find(el => !el.closest('[hidden]') && keyOf(el) === key)?.focus();
   }
@@ -253,27 +285,38 @@ const WidgetView = (() => {
   }
 
   function render() {
+    if (!settings) return;
+    view = WidgetView.view(settings.kind, layout);
+    root.dataset.view = view;
     feed = WidgetView.filterFeed(published, settings);
     const days = feed && feed.signedIn ? feed.days : [];
     const board = WidgetView.boardName(feed, settings.board);
-    const small = layout === 'small' && days.length > 0;
-    const next = small ? WidgetView.upNext(feed, WidgetView.clock()) : null;
+    const next = view === 'next' && days.length ? WidgetView.upNext(feed, WidgetView.clock()) : null;
     const day = shownDay();
-    $('wTitle').textContent = !day ? 'Vertex'
-      : small ? [next ? next.label : 'Today', board].filter(Boolean).join(' · ')
-        : tab === 'both' ? board || 'Today & tomorrow' : [board || day.label, WidgetView.dayName(day.date)].join(' · ');
-    document.querySelector('.w-tabs').hidden = !day;
+    const p = WidgetView.progress(view === 'focus' && day ? { blocks: [], focus: day.focus } : day);
+    const heading = {
+      next: () => [next ? next.label : 'Today', board],
+      focus: () => ['Top 3', board],
+      due: () => ['Due', board],
+      day: () => (tab === 'both' ? [board || 'Today & tomorrow'] : [board || day.label, WidgetView.dayName(day.date)])
+    };
+    $('wTitle').textContent = day ? heading[view]().filter(Boolean).join(' · ') : 'Vertex';
+    document.querySelector('.w-tabs').hidden = !day || view !== 'day';
     document.querySelectorAll('[data-tab]').forEach(b => {
       b.setAttribute('aria-selected', b.dataset.tab === tab ? 'true' : 'false');
       b.tabIndex = b.dataset.tab === tab ? 0 : -1;
     });
     $('cToday').textContent = days[0] ? String(WidgetView.openCount(days[0]) || '') : '';
     $('cTomorrow').textContent = days[1] ? String(WidgetView.openCount(days[1]) || '') : '';
-    const p = WidgetView.progress(day);
-    $('wDone').textContent = p ? `${p.done}/${p.total}` : '';
-    $('wDone').setAttribute('aria-label', p ? `${p.done} of ${p.total} planned items done` : '');
+    // At the right of the heading: how far you are, how many are open, or how long until it.
+    const [short, long] = !day ? ['', '']
+      : view === 'next' ? [layout === 'small' || !next ? '' : next.when]
+        : view === 'due' ? [day.due.length ? `${day.due.length} open` : '']
+          : p ? [`${p.done}/${p.total}`, `${p.done} of ${p.total} planned items done`] : [''];
+    $('wDone').textContent = short;
+    $('wDone').setAttribute('aria-label', long || short);
     $('wAdd').hidden = !day;
-    $('wText').placeholder = tab === 'tomorrow' && layout !== 'small' ? 'Add a task for tomorrow…' : 'Add a task for today…';
+    $('wText').placeholder = tab === 'tomorrow' && view === 'day' ? 'Add a task for tomorrow…' : 'Add a task for today…';
     drawBody();
   }
 
@@ -291,7 +334,7 @@ const WidgetView = (() => {
   }
 
   function setTab(next) {
-    if (next === tab || layout === 'small') return;
+    if (next === tab || view !== 'day') return;
     const forward = WidgetView.TABS.indexOf(next) > WidgetView.TABS.indexOf(tab);
     tab = WidgetView.validTab(next);
     expanded = false;
@@ -369,6 +412,7 @@ const WidgetView = (() => {
 
   let wantedMode = null; // pressed again before Rust has answered: go on from here
   function cycleMode() {
+    if (!settings) return;
     const mode = wantedMode = WidgetView.nextMode(wantedMode || settings.mode);
     note(WidgetView.MODE_LABELS[mode], false, true);
     const mine = configure({ mode });
@@ -463,8 +507,8 @@ const WidgetView = (() => {
   window.addEventListener('resize', measure);
   document.fonts?.ready.then(fit);
 
-  // "Now" and "Next" move with the clock, also when no new feed arrives; the small widget counts minutes.
-  const moment = () => { const { date, hour, minute } = WidgetView.clock(); return [date, hour, layout === 'small' ? minute : ''].join(); };
+  // "Now" and "Next" move with the clock, also when no new feed arrives; Up next counts minutes.
+  const moment = () => { const { date, hour, minute } = WidgetView.clock(); return [date, hour, view === 'next' ? minute : ''].join(); };
   let shown = moment();
   setInterval(() => { const m = moment(); if (m !== shown) { shown = m; render(); } }, 5000);
 
@@ -474,8 +518,10 @@ const WidgetView = (() => {
   listen('widget://settings', ({ payload }) => setSettings(payload));
   listen('widget://keys', () => showHelp(true));
   invoke('widget_feed').then(f => { if (f && !published) setFeed(f); }).catch(err => console.error('widget_feed', err));
-  invoke('widget_settings').then(setSettings).catch(err => console.error('widget_settings', err)).then(() => {
-    // Once: the position chosen in an earlier version moves over to the settings.
+  invoke('widget_settings').catch(err => { console.error('widget_settings', err); return WidgetView.DEFAULTS; }).then(first => {
+    if (!settings) setSettings(first); // a change that came in meanwhile is newer
+    // Once: the position chosen in an earlier version, which had this widget only, moves over to the settings.
+    if (me !== 'widget') return;
     const mode = localStorage.getItem(OLD_MODE_KEY);
     if (!WidgetView.MODES.includes(mode)) return;
     configure({ mode }).then(done => { if (done) localStorage.removeItem(OLD_MODE_KEY); });

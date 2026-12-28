@@ -161,6 +161,42 @@ pub fn keep_inside(at: i32, length: u32, screen_at: i32, screen_length: u32) -> 
     i64::from(at).min(last).max(i64::from(screen_at)) as i32
 }
 
+/// A window or a screen, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Area {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Area {
+    fn right(&self) -> i32 {
+        self.x + self.width as i32
+    }
+    fn bottom(&self) -> i32 {
+        self.y + self.height as i32
+    }
+    fn covers(&self, other: &Area) -> bool {
+        self.x < other.right() && other.x < self.right() && self.y < other.bottom() && other.y < self.bottom()
+    }
+    fn holds(&self, other: &Area) -> bool {
+        other.x >= self.x && other.right() <= self.right() && other.y >= self.y && other.bottom() <= self.bottom()
+    }
+}
+
+/// Where a new widget of this size goes: next to a widget that is there (the first of `taken` is asked
+/// first), on the screen and covering none. If there is no such place, just off the first one.
+pub fn free_spot(width: u32, height: u32, taken: &[Area], screen: Area) -> Option<(i32, i32)> {
+    let (w, h) = (width as i32, height as i32);
+    let next_to = |t: &Area| [(t.right() - w, t.bottom()), (t.x - w, t.y), (t.right(), t.y), (t.right() - w, t.y - h)];
+    let free = taken.iter().flat_map(next_to).find(|&(x, y)| {
+        let spot = Area { x, y, width, height };
+        screen.holds(&spot) && !taken.iter().any(|t| t.covers(&spot))
+    });
+    free.or_else(|| taken.first().map(|t| (keep_inside(t.x - 32, width, screen.x, screen.width), keep_inside(t.y + 32, height, screen.y, screen.height))))
+}
+
 // Values from WinUser.h.
 pub const HWND_TOPMOST: isize = -1;
 pub const HWND_NOTOPMOST: isize = -2;
@@ -244,6 +280,26 @@ mod tests {
         assert_eq!(keep_inside(-20, 170, 0, 1920), 0);
         assert_eq!(keep_inside(-300, 356, -1920, 1920), -356, "a screen left of the main one");
         assert_eq!(keep_inside(10, 900, 0, 700), 0, "larger than the screen");
+    }
+
+    #[test]
+    fn a_new_widget_goes_next_to_the_others_and_covers_none() {
+        let screen = Area { x: 0, y: 0, width: 1920, height: 1040 };
+        let day = Area { x: 1536, y: 72, width: 356, height: 372 };
+        assert_eq!(free_spot(170, 170, &[], screen), None, "nothing to go next to");
+        assert_eq!(free_spot(170, 170, &[day], screen), Some((1722, 444)), "below, at its right edge");
+        // Three more: each on the screen, none over another.
+        let mut taken = vec![day];
+        for (width, height) in [(170, 170), (356, 170), (356, 372)] {
+            let (x, y) = free_spot(width, height, &taken, screen).unwrap();
+            let new = Area { x, y, width, height };
+            assert!(screen.holds(&new) && !taken.iter().any(|t| t.covers(&new)), "{new:?} over {taken:?}");
+            taken.push(new);
+        }
+        // At the bottom left there is room to the right only, or above.
+        assert_eq!(free_spot(356, 170, &[Area { x: 0, y: 870, width: 170, height: 170 }], screen), Some((170, 870)));
+        // A screen that is full: still on it, and not exactly over the first.
+        assert_eq!(free_spot(356, 372, &[Area { x: 0, y: 0, width: 400, height: 400 }], Area { x: 0, y: 0, width: 420, height: 420 }), Some((0, 32)));
     }
 
     #[test]
