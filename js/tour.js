@@ -272,13 +272,19 @@ const Tour = (() => {
      rejected (AbortError), which ends the script right there. */
   const still = () => !steps && (held || document.hidden);
 
-  function play(el, frames, options) {
+  /** Every wait of a script goes through here: if the scene has changed meanwhile, the script ends.
+      Cancelling is not enough, for an animation may just have ended, or there was none to wait for. */
+  async function inScene(promise) {
     const mine = run;
+    await promise;
+    if (mine !== run) throw new DOMException('The scene has changed', 'AbortError');
+  }
+
+  function play(el, frames, options) {
     const animation = el.animate(frames, options);
     moving.add(animation);
     if (still()) animation.pause();
-    // It may have ended just before the scene changed.
-    const done = animation.finished.then(() => { if (mine !== run) throw new DOMException('The scene has changed', 'AbortError'); });
+    const done = inScene(animation.finished);
     done.catch(() => {}); // a script need not wait for every animation
     return done;
   }
@@ -309,8 +315,8 @@ const Tour = (() => {
     const { id, move } = SCENES[at];
     try {
       play($('tour').querySelector('.tour-caption'), APPEAR, { duration: T.glide, easing: EASE });
-      await carry(before);
-      await PLAY[id]();
+      await inScene(carry(before));
+      await inScene(PLAY[id]());
     } catch (e) {
       if (e.name === 'AbortError') return;
       throw e;
@@ -387,7 +393,7 @@ const Tour = (() => {
     }
     if (now.day && !before.day) appear($('tour').querySelector('.tour-day'));
     if (before.day && !now.day) all.push(play(copyOf(before.day.el, before.day.box), [{ opacity: 1 }, { opacity: 0 }], { duration: T.glide / 2, fill: 'forwards' }));
-    await Promise.all(all);
+    await inScene(Promise.all(all)); // often nothing has to move
     clearCopies();
   }
 

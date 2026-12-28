@@ -1377,13 +1377,36 @@ await test('UI-57 the film runs by itself, waits at each move, and stands still 
 });
 
 await test('UI-58 fast skipping and closing halfway leave one scene and no running animation', async () => {
-  await openFilm();
-  await evaluate(`(() => { const go = n => document.querySelector('#tour [data-tour="' + n + '"]').click(); ['forward','forward','forward','forward','back','back','forward'].forEach(go); })()`);
-  await tourAt('team', 'waiting');
-  eq(await evaluate(`[document.querySelectorAll('#tour .board').length, document.querySelectorAll('#tour .task-card').length, document.querySelectorAll('#tour .column').length]`), [1, 1, 4]);
-  await evaluate(`document.querySelector('${T('back')}').click(); document.querySelector('${T('skip')}').click()`);
-  await sleep(500);
-  eq([(await tour()).open, await clock(), await evaluate(`document.getElementById('tour').innerHTML`)], [false, '', '']);
+  const clicks = names => evaluate(`${JSON.stringify(names)}.forEach(n => document.querySelector('#tour [data-tour="' + n + '"]').click())`);
+  /** The first scene with everything in place: from here nothing has to move into the next one. */
+  const openSettled = async () => { await openFilm(); await until(`!document.querySelector('#tour .board.gliding')`, 'the first scene to stand'); };
+  /** Presses buttons in one go; returns every wait the scripts then start until the approval is asked for. */
+  const waitsAfter = async names => { await evaluate(`window.tourWaits = []`); await clicks(names); await tourAt('team', 'waiting'); return evaluate(`tourWaits`); };
+  await evaluate(`(() => {
+    window.tourErrors = []; window.tourWaits = [];
+    window.noteError = e => tourErrors.push(String(e.reason));
+    addEventListener('unhandledrejection', noteError);
+    window.realAnimate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) { if (this.matches('#tour .tour-stage')) tourWaits.push(options.duration); return realAnimate.call(this, frames, options); };
+  })()`);
+  try {
+    await openSettled();
+    await clicks(['steps', 'forward', 'forward', 'forward']);
+    const once = await waitsAfter(['steps']); // the film from the day plan on, with nothing before it
+    ok(once.length, 'no wait was seen');
+    await key('Escape'); await openSettled();
+    eq(await waitsAfter(['forward', 'forward', 'forward', 'forward', 'back', 'back', 'forward']), once, 'a skipped scene went on playing');
+    eq(await evaluate(`[document.querySelectorAll('#tour .board').length, document.querySelectorAll('#tour .task-card').length, document.querySelectorAll('#tour .column').length]`), [1, 1, 4]);
+    eq(await evaluate(`tourErrors`), []);
+    await clicks(['back', 'skip']);
+    await sleep(500);
+    eq([(await tour()).open, await clock(), await evaluate(`document.getElementById('tour').innerHTML`)], [false, '', '']);
+    await openSettled(); await evaluate(`window.tourWaits = []`); await clicks(['forward', 'skip']); await sleep(500);
+    eq([(await tour()).open, await clock(), await evaluate(`document.getElementById('tour').innerHTML`)], [false, '', '']);
+    eq(await evaluate(`[tourWaits, tourErrors]`), [[], []], 'a closed tour went on playing');
+  } finally {
+    await evaluate(`Element.prototype.animate = realAnimate; removeEventListener('unhandledrejection', noteError); Tour.close()`);
+  }
 });
 
 await test('UI-59 with reduced motion the tour starts step by step and nothing moves', async () => {
