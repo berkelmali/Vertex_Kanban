@@ -1,7 +1,7 @@
 {
   "name": "vertex-desktop",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Vertex for Windows (Tauri v2): the web app plus a Today / Tomorrow desktop widget.",
   "type": "module",
   "scripts": {
