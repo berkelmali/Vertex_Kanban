@@ -1,4 +1,4 @@
-// Smoke test for the built Windows app: starts it, drives both windows through the
+// Smoke test for the built Windows app: starts it, drives its windows through the
 // WebView2 DevTools protocol and checks the result with Windows itself.
 //
 //   npm run smoke                 builds the debug app under a test identity and runs it
@@ -134,14 +134,14 @@ public static class VertexWin {
   public struct POINT { public int X, Y; }
   public struct RECT { public int L, T, R, B; }
 
-  // The widget's place among the windows: on top, its z-order next to the app window's, its owner,
+  // The place among the windows of the widget with this in its title: on top, its z-order next to the app window's, its owner,
   // and whether it is what you see (and click) at its centre.
-  public static string Layer(uint pid) {
+  public static string Layer(uint pid, string name) {
     SetThreadDpiAwarenessContext(new IntPtr(-4));
     int i = 0, widget = -1, main = -1; bool top = false; IntPtr w = IntPtr.Zero;
     EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true; var s = new StringBuilder(256); GetWindowText(h, s, 256);
       if (s.Length == 0) return true; uint p; GetWindowThreadProcessId(h, out p); var t = s.ToString();
-      if (p == pid && t.StartsWith("Vertex ")) { widget = i; w = h; top = (GetWindowLong(h, -20) & 8) != 0; }
+      if (p == pid && t.StartsWith("Vertex ") && t.Contains(name)) { widget = i; w = h; top = (GetWindowLong(h, -20) & 8) != 0; }
       if (p == pid && t == "Vertex") main = i;
       i++; return true; }, IntPtr.Zero);
     var owner = new StringBuilder(64); bool shown = false;
@@ -154,12 +154,12 @@ public static class VertexWin {
       + ",\\"owner\\":\\"" + owner + "\\",\\"shown\\":" + (shown ? "true" : "false") + "}";
   }
 
-  // Walks the menu that is open in the app with these keys (sent to the app's window only). The number of menus seen.
-  public static string Menu(uint pid, string title, int[] keys) {
+  // Walks the menu that is open for the widget with this in its title, with these keys (sent to that window only). The number of menus seen.
+  public static string Menu(uint pid, string name, int[] keys) {
     IntPtr owner = IntPtr.Zero; int menus = 0;
     EnumProc look = (h, l) => { if (!IsWindowVisible(h)) return true; uint p; GetWindowThreadProcessId(h, out p); if (p != pid) return true;
       var c = new StringBuilder(64); GetClassName(h, c, 64); if (c.ToString() == "#32768") menus++;
-      var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.ToString().StartsWith(title)) owner = h; return true; };
+      var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.ToString().StartsWith("Vertex ") && s.ToString().Contains(name)) owner = h; return true; };
     for (int i = 0; i < 40 && menus == 0; i++) { Thread.Sleep(100); EnumWindows(look, IntPtr.Zero); }
     if (menus == 0 || owner == IntPtr.Zero) return "0";
     foreach (var k in keys) { PostMessage(owner, 0x0100, new IntPtr(k), IntPtr.Zero); PostMessage(owner, 0x0101, new IntPtr(k), IntPtr.Zero); Thread.Sleep(150); }
@@ -222,14 +222,15 @@ execFileSync('powershell', ['-NoProfile', '-Command', `& {${WIN32} -OutputAssemb
 const win32Args = call => ['-NoProfile', '-Command', `Add-Type -Path '${DLL}'; ${call}`];
 const win32 = call => execFileSync('powershell', win32Args(call)).toString().trim();
 /** Starts watching for the menu, opens it once the watcher is ready, and gives the number of menus seen. */
-const walkMenu = (pid, keys, open) => new Promise((done, fail) => {
-  const watcher = spawn('powershell', win32Args(`[Console]::Out.WriteLine('ready'); [VertexWin]::Menu(${pid}, 'Vertex ', @(${keys.join()}))`), { stdio: ['ignore', 'pipe', 'inherit'] });
+const walkMenu = (pid, name, keys, open) => new Promise((done, fail) => {
+  const watcher = spawn('powershell', win32Args(`[Console]::Out.WriteLine('ready'); [VertexWin]::Menu(${pid}, '${name}', @(${keys.join()}))`), { stdio: ['ignore', 'pipe', 'inherit'] });
   let out = '';
   watcher.stdout.on('data', d => { if (!out) open(); out += d; });
   watcher.on('exit', () => done(Number(out.trim().split(/\s+/)[1] || 0)));
   watcher.on('error', fail);
 });
-const layer = pid => JSON.parse(win32(`[VertexWin]::Layer(${pid})`));
+const DAY = 'Today', NEXT = 'Up next'; // in the titles of the two widgets used here
+const layer = (pid, name = DAY) => JSON.parse(win32(`[VertexWin]::Layer(${pid}, '${name}')`));
 const drag = (pid, a, b, scale) => win32(`[VertexWin]::Drag(${pid}, ${a.x}, ${a.y}, ${b.x}, ${b.y}, ${scale})`);
 let desktopShown = false;
 const showDesktop = () => { desktopShown = !desktopShown; win32('[VertexWin]::ShowDesktop()'); };
@@ -358,12 +359,17 @@ try {
   if (!(await main.evaluate('document.getElementById("widgetBtn").getAttribute("aria-pressed") === "true"'))) {
     await main.evaluate('document.getElementById("widgetBtn").click()');
   }
-  // The window is there before its page is: wait until the page's script has run.
-  const openWidget = async () => {
-    const w = await connect(await page(isWidget));
-    await until(() => w.evaluate('!!window.__TAURI__ && !!document.documentElement.dataset.layout'), 'the widget page did not start', 15000);
-    return w;
-  };
+  // The window is there before its page is: wait until the page's script has run and drawn. All widgets have the same address.
+  const widgetPages = async () => (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).filter(p => p.type === 'page' && isWidget(p.url));
+  const openWidget = (kind = 'day') => until(async () => {
+    for (const p of await widgetPages()) {
+      const w = await connect(p);
+      const is = await w.evaluate(`!!document.documentElement.dataset.view && window.__TAURI__.core.invoke('widget_settings').then(s => s.kind)`).catch(() => null);
+      if (is === kind) return w;
+      w.close();
+    }
+    return null;
+  }, `the ${kind} widget did not start`, 20000);
   let widget = await openWidget();
   const settings = () => widget.evaluate(`window.__TAURI__.core.invoke('widget_settings')`);
   const configure = change => widget.evaluate(`window.__TAURI__.core.invoke('widget_configure', { change: ${JSON.stringify(change)} })`);
@@ -418,8 +424,8 @@ try {
   await pressW();
   check(hidden && await until(isOpen, 'show', 4000).catch(() => false), 'W hides the widget and shows it again');
 
-  // Sizes from the menu, and the layout that goes with each; the widget stays on its screen.
-  for (const [size, w, h, look] of [['small', 170, 170, 'small'], ['medium', 356, 170, 'medium'], ['large', 356, 372, 'large']]) {
+  // The sizes a Day widget offers, and the layout that goes with each; the widget stays on its screen.
+  for (const [size, w, h, look] of [['medium', 356, 170, 'medium'], ['large', 356, 372, 'large']]) {
     await configure({ size });
     const now = () => widget.evaluate('({ w: innerWidth, h: innerHeight, look: document.documentElement.dataset.layout, inside: screenX >= screen.availLeft && screenX + outerWidth <= screen.availLeft + screen.availWidth + 1 })');
     const fits = await until(async () => { const n = await now(); return Math.abs(n.w - w) <= 1 && Math.abs(n.h - h) <= 1 && n.look === look && n.inside; }, 'size', 4000).then(() => true, () => false);
@@ -429,18 +435,49 @@ try {
   // The native menu: Colour (4th) → Purple (3rd), chosen with keys sent to the widget's own window.
   await configure({ colour: 'teal' });
   const [DOWN, RIGHT, ENTER] = [0x28, 0x27, 0x0D];
-  const menus = await walkMenu(app.pid, [DOWN, DOWN, DOWN, DOWN, RIGHT, DOWN, DOWN, ENTER],
-    () => widget.evaluate(`void window.__TAURI__.core.invoke('widget_menu', { x: 20, y: 20 })`));
+  const openMenu = w => () => w.evaluate(`void window.__TAURI__.core.invoke('widget_menu', { x: 20, y: 20 })`);
+  const menus = await walkMenu(app.pid, DAY, [DOWN, DOWN, DOWN, DOWN, RIGHT, DOWN, DOWN, ENTER], openMenu(widget));
   check(menus > 0, 'the widget has a native menu');
   check(await until(async () => (await settings()).colour === 'purple' && await widget.evaluate('document.documentElement.dataset.colour === "purple"'), 'colour', 4000).catch(() => false), 'a choice in it changes the widget', JSON.stringify(await settings()));
-  const refusedSetting = await widget.evaluate(`window.__TAURI__.core.invoke('widget_configure', { change: { opacity: 5 } }).then(() => false, () => true)`);
+  const refusedSetting = await widget.evaluate(`window.__TAURI__.core.invoke('widget_configure', { change: { size: 'small' } }).then(() => false, () => true)`);
   check(refusedSetting, 'Rust refuses a setting it does not offer');
+
+  // A second widget from the same menu: Add widget (7th) → Up next (1st). Not on another build, whose widgets are yours.
+  const lookOf = w => w.evaluate('[document.documentElement.dataset.view, document.documentElement.dataset.colour, innerWidth, innerHeight].join()');
+  /** To the pixel: a screen at 125% cannot show every size exactly. */
+  const looks = async (w, view, colour, width, height) => {
+    const [v, c, x, y] = (await lookOf(w)).split(',');
+    return v === view && c === colour && Math.abs(x - width) <= 1 && Math.abs(y - height) <= 1;
+  };
+  const placeOf = w => w.evaluate('({ x: screenX, y: screenY, w: outerWidth, h: outerHeight })');
+  const apart = (a, b) => a.x + a.w <= b.x + 1 || b.x + b.w <= a.x + 1 || a.y + a.h <= b.y + 1 || b.y + b.h <= a.y + 1;
+  const addSecond = async () => {
+    await walkMenu(app.pid, DAY, [...Array(7).fill(DOWN), RIGHT, ENTER], openMenu(widget));
+    return openWidget('next').catch(() => null);
+  };
+  const setSecond = change => second.evaluate(`window.__TAURI__.core.invoke('widget_configure', { change: ${JSON.stringify(change)} })`);
+  let second = OWN_BUILD ? await addSecond() : null;
+  if (OWN_BUILD) {
+    check(!!second, '"Add widget" in the menu adds a second widget');
+    check(await until(() => looks(second, 'next', 'purple', 170, 170), 'look', 5000).catch(() => false), 'it shows what is up next, small and in the colour of the first', await lookOf(second));
+    check(await until(() => second.evaluate('!!document.querySelector("#wBody .w-next")'), 'feed', 5000).catch(() => false), 'and gets the same feed', await second.evaluate('document.getElementById("widget").innerText'));
+    const [one, two] = [await placeOf(widget), await placeOf(second)];
+    check(apart(one, two), 'it does not cover the first one', JSON.stringify([one, two]));
+    await setSecond({ colour: 'blue' });
+    await until(async () => (await lookOf(second)).includes('blue'), 'blue', 4000).catch(() => {});
+    check((await lookOf(second)).includes('blue') && (await lookOf(widget)).includes('purple'), 'a colour chosen for one leaves the other alone', `${await lookOf(widget)} / ${await lookOf(second)}`);
+    const seen = () => [DAY, NEXT].map(name => layer(app.pid, name).widget >= 0).join();
+    await pressW();
+    const gone = await until(() => seen() === 'false,false', 'hide both', 5000).catch(() => false);
+    await pressW();
+    check(gone && await until(() => seen() === 'true,true', 'show both', 5000).catch(() => false), 'W hides both and shows both again', seen());
+  }
 
   // Positions (P), read back from Windows.
   const MODES = ['top', 'desktop', 'normal'];
   const after = (mode, n = 1) => MODES[(MODES.indexOf(mode) + n) % 3];
   const pressP = () => widget.evaluate('document.activeElement.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "p", bubbles: true }))');
-  const settled = async mode => until(() => LAYER_OK[mode](layer(app.pid)), `${mode} layer`, 4000).then(() => true, () => false);
+  const settled = async (mode, name = DAY) => until(() => LAYER_OK[mode](layer(app.pid, name)), `${mode} layer`, 4000).then(() => true, () => false);
   const isMode = mode => until(async () => (await settings()).mode === mode, mode, 4000).then(() => true, () => false);
   for (let i = 0; i < 6; i++) {
     const mode = after((await settings()).mode);
@@ -452,27 +489,43 @@ try {
   for (let i = 0; i < 5; i++) await pressP();
   check(await isMode(last) && await settled(last), `five quick presses end in "${last}"`, JSON.stringify(layer(app.pid)));
 
-  // On the desktop, the widget stays when Win+D shows the desktop, and goes back behind the windows after.
+  if (second) {
+    await setSecond({ mode: 'top' });
+    await configure({ mode: 'desktop' });
+    check(await settled('top', NEXT) && await settled('desktop'), 'one widget is on top while the other is on the desktop', JSON.stringify([layer(app.pid), layer(app.pid, NEXT)]));
+    await setSecond({ mode: 'desktop' });
+    check(await settled('desktop', NEXT) && await settled('desktop'), 'then both are on the desktop', JSON.stringify([layer(app.pid), layer(app.pid, NEXT)]));
+  }
+
+  // On the desktop, a widget stays when Win+D shows the desktop, and goes back behind the windows after.
   if (!QUIET) {
     await configure({ mode: 'desktop' });
     await settled('desktop');
     showDesktop();
-    const onDesktop = layer(app.pid);
-    check(onDesktop.shown, 'on the desktop, the widget stays visible on Win+D', JSON.stringify(onDesktop));
+    const layers = () => (second ? [DAY, NEXT] : [DAY]).map(name => layer(app.pid, name));
+    const onDesktop = layers();
+    check(onDesktop.every(z => z.shown), 'on the desktop, every widget stays visible on Win+D', JSON.stringify(onDesktop));
     showDesktop();
-    const back = await until(() => { const z = layer(app.pid); return LAYER_OK.desktop(z) && z; }, 'behind', 4000).catch(() => layer(app.pid));
-    check(LAYER_OK.desktop(back), 'and goes back behind the windows when they return', JSON.stringify(back));
+    const back = await until(() => layers().every(LAYER_OK.desktop), 'behind', 4000).catch(() => false);
+    check(back, 'and goes back behind the windows when they return', JSON.stringify(layers()));
   }
 
   // Opening Vertex again hands over to the running app and exits.
-  const second = spawn(EXE, [], { env: ENV, stdio: 'ignore' });
-  const exited = await Promise.race([new Promise(r => second.on('exit', code => r(code === 0))), sleep(8000).then(() => false)]);
-  if (!exited) try { execFileSync('taskkill', ['/PID', String(second.pid), '/F'], { stdio: 'ignore' }); } catch { /* gone */ }
+  const again = spawn(EXE, [], { env: ENV, stdio: 'ignore' });
+  const exited = await Promise.race([new Promise(r => again.on('exit', code => r(code === 0))), sleep(8000).then(() => false)]);
+  if (!exited) try { execFileSync('taskkill', ['/PID', String(again.pid), '/F'], { stdio: 'ignore' }); } catch { /* gone */ }
   check(exited, 'a second launch exits and leaves one Vertex running');
   check(app.exitCode === null, 'the first Vertex is still running');
 
-  // After a restart the widget is set up as you left it, in its place among the windows.
+  // After a restart each widget is set up as you left it, in its place among the windows.
   await configure({ mode: 'desktop', colour: 'amber', opacity: 85 });
+  let left = null;
+  if (second) {
+    await setSecond({ size: 'medium' });
+    await until(() => looks(second, 'next', 'blue', 356, 170), 'medium', 4000).catch(() => {});
+    left = await placeOf(second);
+    second.close();
+  }
   widget.close();
   main.close();
   await quit();
@@ -484,6 +537,26 @@ try {
   const look = () => widget.evaluate('[document.documentElement.dataset.colour, document.documentElement.dataset.opacity].join()');
   check(await until(async () => (await look()) === 'amber,85', 'look', 8000).catch(() => false), 'colour and opacity are kept after a restart', await look());
   check(await settled('desktop'), 'and so is the position', JSON.stringify(layer(app.pid)));
+
+  if (left) {
+    second = await openWidget('next').catch(() => null);
+    check(!!second, 'the second widget is back too');
+    const same = async () => await looks(second, 'next', 'blue', 356, 170) && JSON.stringify(await placeOf(second)) === JSON.stringify(left);
+    check(await until(same, 'same', 5000).catch(() => false), 'where it was, with its own size and colour', `${await lookOf(second)} ${JSON.stringify([left, await placeOf(second)])}`);
+    check(await settled('desktop', NEXT), 'and in its position', JSON.stringify(layer(app.pid, NEXT)));
+
+    // Remove this widget (7th in the menu of an Up next widget). One added later starts afresh, though it gets the same window name.
+    const remove = () => walkMenu(app.pid, NEXT, [...Array(7).fill(DOWN), ENTER], openMenu(second));
+    const only = async () => (await widgetPages()).length === 1 && layer(app.pid, NEXT).widget < 0;
+    await remove();
+    check(await until(only, 'removed', 6000).catch(() => false), '"Remove this widget" closes it and leaves the other', JSON.stringify(layer(app.pid, NEXT)));
+    const kept = await widget.evaluate(`window.__TAURI__.core.invoke('widget_settings').then(s => s.kind + s.colour)`);
+    check(kept === 'dayamber' && layer(app.pid).widget >= 0, 'the first one is as it was', kept);
+    second = await addSecond();
+    check(second && await until(async () => await looks(second, 'next', 'amber', 170, 170) && apart(await placeOf(widget), await placeOf(second)), 'afresh', 5000).catch(() => false),
+      'one added again starts small, next to the first', second ? `${await lookOf(second)} ${JSON.stringify([await placeOf(widget), await placeOf(second)])}` : 'it did not open');
+    if (second) second.close();
+  }
 
   await configure({ mode: before.mode, colour: before.colour, opacity: before.opacity, board: before.board || '', show: before.show });
   widget.close();

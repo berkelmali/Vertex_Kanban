@@ -814,15 +814,17 @@ group('U7. Desktop widget page');
 /**
  * Opens the widget page with a stand-in for Tauri. The feed: today has a Top 3 item (done), a block of this
  * hour, one at 23:00 (done), two due tasks and `extra` more; tomorrow is empty.
- * settings and old (the position an earlier version kept) are what the widget starts with.
+ * label is the widget's window; like Tauri, the stand-in gives a page the events sent to that window, and all of them when it
+ * listens without a target. settings and old (the position an earlier version kept) are what the widget starts with.
  */
-async function withWidget({ width = 356, height = 372, settings = {}, old = null, extra = 0 }, fn) {
-  const all = { mode: 'top', board: null, colour: 'teal', opacity: 100, show: { focus: true, schedule: true, due: true }, ...settings };
-  const frame = `window.Tauri = { calls: [], on: {}, settings: ${JSON.stringify(all)} }; window.__TAURI__ = {
+async function withWidget({ width = 356, height = 372, settings = {}, old = null, extra = 0, label = 'widget' }, fn) {
+  const all = { kind: 'day', mode: 'top', board: null, colour: 'teal', opacity: 100, show: { focus: true, schedule: true, due: true }, ...settings };
+  const frame = `window.Tauri = { calls: [], on: {}, to: {}, settings: ${JSON.stringify(all)} }; window.__TAURI__ = {
     core: { invoke: (cmd, args) => { Tauri.calls.push([cmd, args]);
       if (cmd === 'widget_configure') { Object.assign(Tauri.settings, args.change); const s = { ...Tauri.settings }; setTimeout(() => Tauri.on['widget://settings']({ payload: s })); return Promise.resolve(s); }
       return Promise.resolve(cmd === 'widget_feed' ? Tauri.feed : cmd === 'widget_settings' ? { ...Tauri.settings } : null); } },
-    event: { listen: (name, fn) => { Tauri.on[name] = fn; return Promise.resolve(() => {}); } } };
+    window: { getCurrentWindow: () => ({ label: '${label}' }) },
+    event: { listen: (name, fn, options) => { Tauri.on[name] = fn; Tauri.to[name] = options && options.target; return Promise.resolve(() => {}); } } };
     localStorage.removeItem('vertex_widget_tab');
     ${old ? `if (!sessionStorage.moved) { sessionStorage.moved = 1; localStorage.setItem('vertex_widget_mode', '${old}'); }` : ''}
     const day = (date, label, blocks, due) => ({ date, label, blocks, due, focus: label === 'Today' ? [{ slot: 1, title: 'Ship it', done: true, taskId: 't9', board: 'home' }] : [] });
@@ -898,7 +900,7 @@ await test('UI-22 the widget works by keyboard, ticks blocks and the Top 3, and 
   ok(await evaluate(`document.getElementById('wHelp').checkVisibility()`), '? did not show the keys');
 }));
 
-await test('UI-33 at every size the widget shows whole rows only, and "+N more" opens the rest', () => withWidget({ extra: 20 }, async w => {
+await test('UI-38 at every size the widget shows whole rows only, and "+N more" opens the rest', () => withWidget({ extra: 20 }, async w => {
   const state = () => evaluate(`(() => {
     const room = document.getElementById('wBody').getBoundingClientRect(), page = document.documentElement;
     const seen = [...document.querySelectorAll('#wBody .w-item, #wBody .w-more, #wBody .w-section')].filter(e => e.checkVisibility());
@@ -946,7 +948,7 @@ await test('UI-33 at every size the widget shows whole rows only, and "+N more" 
   eq([await covered(), await evaluate(`document.getElementById('wText').value`)], [false, 'Call the bank']);
 }));
 
-await test('UI-34 every colour, opacity and theme is readable, whatever is behind the widget', () => withWidget({}, async w => {
+await test('UI-39 every colour, opacity and theme is readable, whatever is behind the widget', () => withWidget({}, async w => {
   const bad = new Set();
   await evaluate(`document.getElementById('wNote').textContent = 'Added to Home'`);
   for (const theme of ['light', 'dark']) for (const colour of ['teal', 'blue', 'purple', 'amber']) for (const opacity of [100, 85, 70]) {
@@ -962,7 +964,7 @@ await test('UI-34 every colour, opacity and theme is readable, whatever is behin
   eq([...bad], [], 'hard to read');
 }));
 
-await test('UI-35 the widget is set up from its menu: right-click or ⋯; a change shows at once', () => withWidget({ old: 'desktop' }, async w => {
+await test('UI-40 the widget is set up from its menu: right-click or ⋯; a change shows at once', () => withWidget({ old: 'desktop' }, async w => {
   // The position kept by an earlier version moves to the settings, once.
   await until(`localStorage.getItem('vertex_widget_mode') === null`, 'the old position to be handed over');
   eq((await w.calls('widget_configure')).map(c => c.change), [{ mode: 'desktop' }]);
@@ -990,6 +992,56 @@ await test('UI-35 the widget is set up from its menu: right-click or ⋯; a chan
   eq([await w.titles(), await evaluate('document.documentElement.dataset.colour')], [['Late', 'Soon'], 'purple']);
   await evaluate(`Tauri.on['widget://keys']({})`);
   ok(await evaluate(`document.getElementById('wHelp').checkVisibility()`), 'the menu did not show the keys');
+}));
+
+await test('UI-41 Up next, Top 3 and Due each show their one thing, whole, at every size and in every look', () => withWidget({ settings: { kind: 'next' }, extra: 9 }, async w => {
+  const state = () => evaluate(`(() => {
+    const card = document.getElementById('widget'), room = document.getElementById('wBody').getBoundingClientRect();
+    const seen = [...document.querySelectorAll('#wBody .w-item, #wBody .w-more, #wBody .w-then, #wBody .w-next-time, #wBody .w-title, #wBody input')].filter(e => e.checkVisibility());
+    return { title: document.getElementById('wTitle').textContent, side: document.getElementById('wDone').textContent.replace(/\\d+ min/, 'N min'),
+      cut: seen.filter(e => { const r = e.getBoundingClientRect(); return r.bottom > room.bottom + .5 || r.right > room.right + .5 || r.top < room.top - .5; }).map(e => e.className || e.tagName),
+      wide: card.scrollWidth > card.clientWidth, extras: [...document.querySelectorAll('.w-tabs, .w-add')].filter(e => e.checkVisibility()).length };
+  })()`);
+  const sizes = [[170, 170], [356, 170], [260, 260], [356, 372], [700, 420]];
+  const expected = { next: ['Now', ['', 'N min left', 'N min left', 'N min left', 'N min left']], focus: ['Top 3', Array(5).fill('1/1')], due: ['Due', Array(5).fill('11 open')] };
+  const bad = new Set();
+  for (const [kind, [title, sides]] of Object.entries(expected)) {
+    await w.set({ kind, colour: 'teal', opacity: 100 });
+    for (const [i, [width, height]] of sizes.entries()) {
+      await w.size(width, height);
+      eq(await state(), { title, side: sides[i], cut: [], wide: false, extras: 0 }, `${kind} at ${width}×${height}`);
+    }
+    for (const theme of ['light', 'dark']) for (const opacity of [100, 70]) {
+      await evaluate(`document.documentElement.dataset.theme = '${theme}'; document.documentElement.style.background = '${theme === 'light' ? 'black' : 'white'}'`);
+      await w.set({ colour: 'amber', opacity });
+      for (const line of await lowContrast('#widget')) bad.add(`${kind} ${theme} ${opacity}%: ${line}`);
+    }
+  }
+  eq([...bad], [], 'hard to read');
+  // Due is today's list, overdue first; the rest is counted, and opens.
+  await w.size(356, 170);
+  const few = await w.titles();
+  ok(few[0] === 'Late' && few.length >= 3 && few.length < 11, `Due lists ${few}`);
+  eq(await evaluate(`document.querySelector('.w-more').textContent`), `+${11 - few.length} more`);
+  await evaluate(`document.querySelector('[data-more]').click()`);
+  eq((await w.titles()).length, 11);
+  // The days are for a Day widget; N adds a task anywhere, for today.
+  await w.set({ kind: 'focus' });
+  await key('2');
+  eq(await w.titles(), ['Ship it']);
+  await key('n');
+  await type('Call the bank');
+  await key('Enter');
+  const { action } = (await w.calls('widget_action')).at(-1);
+  eq([action.kind, action.day], ['quick-add', (await evaluate('Tauri.feed')).today]);
+}));
+
+await test('UI-42 a second widget keeps to itself: its own events, its own tab, and not the first one\'s old position', () => withWidget({ label: 'widget-2', old: 'desktop' }, async w => {
+  eq([...new Set(await evaluate('Object.values(Tauri.to)'))], ['widget-2'], 'it hears what is sent to the others');
+  eq(await w.calls('widget_configure'), [], 'it took the position that belongs to the first widget');
+  await key('3');
+  eq(await evaluate(`[localStorage.getItem('vertex_widget_tab'), localStorage.getItem('vertex_widget_tab:widget-2')]`), [null, 'both']);
+  await evaluate(`localStorage.removeItem('vertex_widget_tab:widget-2'); localStorage.removeItem('vertex_widget_mode')`);
 }));
 
 /* ═════════ U10. Backup ═════════ */
