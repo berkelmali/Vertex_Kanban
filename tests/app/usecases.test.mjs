@@ -2061,6 +2061,21 @@ await test('UC-R8 shared board: the same people get the next one; after a viewer
   eq(openOnes(w, 'Bins')[0].assigneeIds, [can]);
 });
 
+await test('UC-R9 Undo leaves a next task alone that was there before', async () => {
+  const { w, T, add } = await alone();
+  const first = add().task;
+  T.moveTask(first.id, 'done');
+  const next = openOnes(w, 'Report')[0];
+  T.update(next.id, { description: 'my own notes' });
+  T.moveTask(first.id, 'todo');
+  T.update(first.id, { repeat: 'weekly' });
+  const again = T.moveTask(first.id, 'done');
+  eq(openOnes(w, 'Report').map(t => t.id), [next.id], 'a second next one');
+  ok(again.undo().ok);
+  eq(T.getById(next.id)?.description, 'my own notes', 'Undo deleted a task it did not make');
+  eq([T.getById(first.id).status, T.getById(first.id).repeat], ['todo', 'weekly'], 'not as it was before');
+});
+
 /* ═════════ T. How to Use tour ═════════ */
 group('T. How to Use tour');
 const MONDAY = '2026-12-28';
