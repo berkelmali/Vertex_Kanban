@@ -199,6 +199,7 @@ const BoardRenderer = (() => {
     if (task.revisionCount && task.status !== 'done') flags.push(`<span class="card-flag flag-revision">↻ Revision ${task.revisionCount}</span>`);
     if (team && mine && task.assignedBy && task.assignedBy !== u) flags.push(`<span class="card-flag flag-from">From ${esc(OrgManager.userName(task.assignedBy).split(' ')[0])}</span>`);
     if (planned) flags.push(`<button type="button" class="card-flag flag-today flag-toggle" data-card-action="unplan" title="${esc(PersonalPlanner.describePlacement(task.id))} · click to remove from your plan" aria-label="Remove from your plan">☀ Planned <span aria-hidden="true">×</span></button>`);
+    if (TaskManager.repeatOf(task)) flags.push(`<span class="card-flag flag-repeat">🔁 ${TaskManager.REPEATS[TaskManager.repeatOf(task)]}</span>`);
     if (commentCount) flags.push(`<span class="card-flag flag-comments">💬 ${commentCount}</span>`);
 
     const chainHtml = stats && stats.total > 0 ? `
