@@ -51,6 +51,11 @@ async function seed() {
       id: 'hack', scope: 'shared', ownerId: 'emp', name: 'Hack', color: '#ec4899',
       members: [{ userId: 'emp2', role: 'viewer', addedAt: '2026-01-01' }], memberIds: ['emp2'], editorIds: []
     });
+    for (const [id, assigneeIds] of [['s-alone', ['emp2']], ['s-both', ['mgr', 'emp2']], ['s-other', ['mgr']]]) {
+      await setDoc(doc(d, 'projects', 'hack', 'tasks', id), {
+        id, projectId: 'hack', scope: 'shared', title: id, status: 'todo', assigneeIds, createdBy: 'emp', assignedBy: 'emp'
+      });
+    }
     const link = (id, role) => setDoc(doc(d, 'invites', id), {
       id, code: id, type: 'project', projectId: 'hack', orgId: null, role, targetUserId: null, createdBy: 'emp',
       revoked: false, expiresAtMs: future, uses: 0, targetName: 'Hack', inviterName: NAMES.emp, ownerId: 'emp'
@@ -124,6 +129,15 @@ await check('H7 a joiner cannot rewrite other members’ roles', () => assertFai
 await check('H6 joining with a viewer link as viewer works', () => assertSucceeds(updateDoc(doc(db('out'), 'projects', 'hack'), {
   scope: 'shared', members: arrayUnion({ userId: 'out', role: 'viewer', addedAt: 'x' }), memberIds: arrayUnion('out'), joinInviteId: 'PJ-VIEW-VIEW'
 })));
+const handBack = (task, assigneeIds, extra = {}) => updateDoc(doc(db('emp2'), 'projects', 'hack', 'tasks', task), { assigneeIds, ...extra });
+await check('H30 a viewer cannot pass their task to someone else', () => assertFails(handBack('s-alone', ['mgr'])));
+await check('H30 a viewer cannot leave their task with nobody', () => assertFails(handBack('s-alone', [])));
+await check('H30 a viewer cannot add people while handing back', () => assertFails(handBack('s-alone', ['emp', 'mgr'])));
+await check('H30 a viewer cannot take the others off a task', () => assertFails(handBack('s-both', ['emp'])));
+await check('H30 a viewer cannot change anything else while handing back', () => assertFails(handBack('s-alone', ['emp'], { title: 'Mine' })));
+await check('H30 a viewer cannot touch who works on someone else’s task', () => assertFails(handBack('s-other', ['emp'])));
+await check('H31 a leaving viewer hands their task back to the board owner', () => assertSucceeds(handBack('s-alone', ['emp'])));
+await check('H31 a leaving viewer comes off a task others still work on', () => assertSucceeds(handBack('s-both', ['mgr'])));
 await check('H8 a leaver cannot promote someone else on the way out', () => assertFails(updateDoc(doc(db('emp2'), 'projects', 'hack'), {
   members: [{ userId: 'out', role: 'editor', addedAt: 'x' }], memberIds: ['out'], editorIds: ['out']
 })));
@@ -198,4 +212,4 @@ await check('H25 a leaving manager passes their team up to their own manager', (
 await env.clearFirestore();
 await env.cleanup();
 console.log(`\n${passed} passed, ${failures.length} failed`);
-process.exit(failures.length ? 1 : 0);
+process.exitCode = failures.length ? 1 : 0; // no process.exit: on Windows it can crash Node while connections close, and npm test stops there

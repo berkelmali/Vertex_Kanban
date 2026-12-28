@@ -56,8 +56,10 @@ node tests/app/usecases.test.mjs
 | UC-E4 | Only the board owner manages people and links |
 | UC-E5 | A board made private again keeps the tasks its editors added: the owner sees, edits, plans and is reminded of them; the removed editor is not |
 | UC-E6 | On a shared board a task is deleted only by who added it or the board owner; a refused delete leaves comments, sub-tasks and notifications alone |
+| UC-E7 | Whoever left or was removed from a shared board hears nothing more about its tasks; those still on it do |
 | UC-F1 | Day plans are private, even from the owner |
 | UC-F2 | Notifications reach only their recipient |
+| UC-F3 | A removed manager hears nothing more about the tasks they assigned; reviews and requests go to who is in charge now |
 | UC-G1 | Sample company "Örnek Yazılım": invite → project → tasks → approval / revision |
 | UC-H1 | Manager delegates an owner task; owner/manager see chain, employee sees piece + parentTitle |
 | UC-H2 | Hierarchy, 1-level depth, and done guards on task delegation |
@@ -377,7 +379,7 @@ $env:JAVA_TOOL_OPTIONS = '-Duser.language=en -Duser.country=US'
 
 `rules.test.mjs` also covers quiet hours: your settings (`prefs/{uid}`) are readable and writable only by you, with only the listed fields and valid times.
 
-`hardening.test.mjs` (H1–H29) attacks the rules the way a modified client could: forged invite joins, self-approval,
+`hardening.test.mjs` (H1–H31) attacks the rules the way a modified client could: forged invite joins, self-approval,
 cross-company task moves, fake notification senders, oversized or markup-carrying fields, and profile photos that are
 someone else's, too large, or not a base64 JPEG / PNG / WebP `data:` URL (SVG, links, `javascript:`). Every attack must fail and
 every legitimate action next to it must still succeed.
@@ -387,5 +389,6 @@ earlier, a removed manager turning a company board into a personal one, and reop
 fail and the legitimate action next to it must work. `node takeover.test.mjs company` runs one group (`company`, `board`,
 `removedManager`, `reopening`).
 
-`client.test.mjs` (C1–C8) runs the real app code in cloud mode against the rules: four people found a company, invite, join,
-accept, decline, cancel, share, leave, delete, hand over and finish repeating tasks. No write may be refused, so a rule change cannot break the live app unnoticed.
+`client.test.mjs` (C1–C10) runs the real app code in cloud mode against the rules: four people found a company, invite, join,
+accept, decline, cancel, share, leave, delete, hand over and finish repeating tasks; a viewer
+leaves with open tasks, and removed people hear nothing more. No write may be refused, so a rule change cannot break the live app unnoticed.

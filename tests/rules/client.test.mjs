@@ -225,7 +225,71 @@ await check('C8 two people finish a repeating task at the same moment: one next 
   ok(open(olga)[0].id === open(can)[0].id && open(olga)[0].id !== last && open(olga)[0].repeat === 'weekly', 'the series stopped or split');
 });
 
+/** Titles and details of what someone was told about a task, as stored on the server. */
+const told = async (uid, title) => {
+  let list;
+  await env.withSecurityRulesDisabled(async ctx => {
+    list = (await firestore.getDocs(firestore.query(firestore.collection(ctx.firestore(), 'notifications'), firestore.where('recipientId', '==', uid)))).docs.map(d => d.data());
+  });
+  return list.filter(n => n.taskTitle === title).map(n => `${n.type} ${n.detail}`);
+};
+
+await check('C9 an assigned viewer leaves a shared board: their open tasks go back, finished ones keep their name', async () => {
+  const board = worked(olga.ProjectManager.create({ name: 'Garden' }), 'board').project.id;
+  const codes = ['editor', 'viewer'].map(role => worked(olga.InviteManager.createProjectLink(board, role), 'link').invite.code);
+  await olga.saved();
+  worked(await can.InviteManager.acceptCode(codes[0]), 'join');
+  worked(await vera.InviteManager.acceptCode(codes[1]), 'join');
+  await Promise.all([can.saved(), vera.saved()]);
+  await until(() => olga.ProjectManager.getById(board).members.length === 2, 'both members');
+  const make = (title, assigneeIds) => worked(olga.TaskManager.create({ projectId: board, title, assigneeIds }), 'task').task.id;
+  const [alone, both, finished] = [make('Alone', ['vera']), make('Both', ['can', 'vera']), make('Finished', ['vera'])];
+  await olga.saved();
+  await until(() => [alone, both, finished].every(t => vera.TaskManager.getById(t)), 'the tasks');
+  worked(vera.TaskManager.moveTask(finished, 'done'), 'finish');
+  worked(vera.ProjectManager.leave(board), 'leave');
+  await vera.saved();
+  const who = async t => (await stored('projects', board, 'tasks', t)).assigneeIds.join();
+  ok(await who(alone) === 'olga' && await who(both) === 'can' && await who(finished) === 'vera', 'still assigned to the person who left');
+  ok(!(await stored('projects', board)).memberIds.includes('vera'), 'still on the board');
+});
+
+await check('C10 nothing about a task reaches someone who was removed, from a shared board or from the company', async () => {
+  const board = olga.ProjectManager.getAll().find(p => p.name === 'Garden').id;
+  const fence = worked(can.TaskManager.create({ projectId: board, title: 'Fence', assigneeIds: ['olga'] }), 'task').task.id;
+  await can.saved();
+  await until(() => olga.TaskManager.getById(fence), 'the task');
+  worked(olga.ProjectManager.removeMember(board, 'can'), 'remove');
+  await worked(olga.TaskManager.addComment(fence, 'after the removal'), 'comment').saved;
+  worked(olga.TaskManager.moveTask(fence, 'inprogress'), 'move');
+  await olga.saved();
+  ok(!(await told('can', 'Fence')).length, `the removed editor was told: ${(await told('can', 'Fence')).join(' | ')}`);
+
+  const nina = await person('nina', 'Nina Manager');
+  const link = worked(olga.OrgManager.createInvite(org, { role: 'manager' }), 'link').invite.code;
+  await olga.saved();
+  worked(await nina.InviteManager.acceptCode(link), 'join');
+  await nina.saved();
+  await until(() => olga.OrgManager.getMember(org, 'nina'), 'the manager');
+  worked(olga.OrgManager.setManager(org, 'can', 'nina'), 'report to the manager');
+  await olga.saved();
+  nina.AuthManager.setActiveOrg(org);
+  await until(() => nina.OrgManager.getMember(org, 'can')?.managerId === 'nina' && nina.ProjectManager.getAll().some(p => p.name === 'Website'), 'the team');
+  const site = nina.ProjectManager.getAll().find(p => p.name === 'Website').id;
+  const plan = worked(nina.TaskManager.create({ projectId: site, title: 'Plan', assigneeIds: ['can'] }), 'task').task.id;
+  await nina.saved();
+  await until(() => can.TaskManager.getById(plan) && olga.TaskManager.getById(plan), 'the task');
+  worked(olga.OrgManager.removeMember(org, 'nina'), 'remove from the company');
+  await olga.saved();
+  await until(() => !can.OrgManager.getMember(org, 'nina'), 'the removal');
+  const r = await can.PersonalPlanner.leaveNotes([{ taskId: plan, text: 'internal note' }]);
+  ok(r.sent === 1, 'the note was not saved');
+  await can.saved();
+  ok(!(await told('nina', 'Plan')).length, `the removed manager was told: ${(await told('nina', 'Plan')).join(' | ')}`);
+  nina.run('CloudBackend').adapter.disconnect();
+});
+
 [olga, mert, can, vera].forEach(w => w.run('CloudBackend').adapter.disconnect());
 await env.cleanup();
 console.log(`\n${passed} passed, ${failures.length} failed`);
-process.exit(failures.length ? 1 : 0);
+process.exitCode = failures.length ? 1 : 0; // no process.exit: on Windows it can crash Node while connections close, and npm test stops there
