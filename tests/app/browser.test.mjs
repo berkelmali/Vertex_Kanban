@@ -1172,6 +1172,70 @@ await test('UI-37 editing keeps the repetition, deleting says it ends, a missed 
   await key('Escape');
 });
 
+/* ═════════ U20. How to Use tour ═════════ */
+group('U20. How to Use tour');
+const tour = () => evaluate(`(() => { const t = document.getElementById('tour'); return { open: !t.hidden, scene: t.dataset.scene, phase: t.dataset.phase, paused: t.dataset.paused === 'true' }; })()`);
+const T = name => `#tour [data-tour="${name}"]`;
+const press1 = async name => { ok(await onPage(T(name)), `no ${name} button`); await click(await centre(T(name))); };
+/** Runs animations to their end until the tour stands at this scene and phase. */
+async function tourAt(scene, phase) {
+  let now;
+  for (const end = Date.now() + 15000; Date.now() < end; await sleep(20)) {
+    await settle();
+    now = await tour();
+    if (now.scene === scene && now.phase === phase) return;
+  }
+  throw new Error(`the tour is at ${JSON.stringify(now)}, not at ${scene} / ${phase}`);
+}
+const focused = () => evaluate(`document.activeElement.id || document.activeElement.dataset.tour || document.activeElement.className`);
+async function signOut() { await evaluate(`document.getElementById('logoutBtn').click()`); await until(`document.getElementById('authView').classList.contains('active')`, 'the sign-in page'); await settle(); }
+async function signInDemo() { await evaluate(`document.getElementById('demoBtn').click()`); await until(`document.getElementById('appView').classList.contains('active')`, 'the demo sign-in'); await settle(); }
+
+await test('UI-50 the tour opens from the sidebar, H, Ctrl+K and the sign-in page; Escape closes it and gives focus back', async () => {
+  await freshBoard();
+  await evaluate(`document.getElementById('tourBtn').focus()`);
+  await key('Enter');
+  eq((await tour()).open, true, 'the sidebar button');
+  eq(await evaluate(`document.getElementById('sidebarGuide').classList.contains('open')`), false, 'the text guide opened too');
+  await key('Escape');
+  eq([(await tour()).open, await focused()], [false, 'tourBtn']);
+  await evaluate(`document.querySelector('${card('Alpha')}').focus()`);
+  await key('h');
+  eq((await tour()).open, true, 'H');
+  await press1('skip');
+  eq(await evaluate(`document.activeElement.dataset.titleTest`), 'Alpha', 'focus did not return to the card');
+  await click(await centre('#searchInput')); await key('h');
+  eq((await tour()).open, false, 'typing h opened it');
+  await evaluate(`BoardRenderer.clearFilters(); document.getElementById('paletteBtn').focus()`);
+  await key('k', 2); await type('watch the tour'); await key('Enter');
+  eq((await tour()).open, true, 'Ctrl+K');
+  await key('Escape');
+  eq(await focused(), 'paletteBtn');
+  await signOut();
+  try {
+    await scrollTo('#authTourBtn'); await click(await centre('#authTourBtn'));
+    eq((await tour()).open, true, 'the sign-in page');
+    await key('Escape');
+    eq([(await tour()).open, await focused()], [false, 'authTourBtn']);
+  } finally { await signInDemo(); }
+});
+
+await test('UI-51 while the tour is open the app behind it takes no keys and no focus', async () => {
+  await freshBoard();
+  await key('h');
+  eq(await evaluate(`[document.getElementById('appView').inert, document.getElementById('authView').inert]`), [true, true]);
+  eq(await evaluate(`[document.getElementById('notifPanel').inert, document.getElementById('toastContainer').inert]`), [true, false], 'the closed notification panel can be tabbed to, or messages cannot be answered');
+  await key('b'); await key('n'); await key('?'); await key('k', 2); await key('h');
+  eq(await evaluate(`[document.getElementById('sidebar').checkVisibility(), document.querySelectorAll('.modal-overlay.active').length]`), [true, 0], 'a shortcut ran behind the tour');
+  await key('Escape');
+  eq(await evaluate(`[document.getElementById('appView').inert, document.getElementById('authView').inert, document.getElementById('notifPanel').inert, document.getElementById('tour').innerHTML]`), [false, false, false, '']);
+  await key('?');
+  ok(await evaluate(`document.querySelector('#helpModal .key-list').textContent.includes('Watch the tour')`), 'H is not listed');
+  await key('h');
+  eq((await tour()).open, false, 'the tour opened over a window');
+  await key('Escape');
+});
+
 /* ═════════ U4. App Check under the site's CSP ═════════ */
 group('U4. App Check');
 

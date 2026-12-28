@@ -90,5 +90,99 @@ const Tour = (() => {
       </div>`;
   }
 
-  return { SCENES, EXAMPLE, readTask, describe, stateAt, cardHtml };
+  /* ── Stage ──
+     The frame is built once per opening, so the caption's live region stays in place
+     while scenes change inside it. */
+  const $ = id => document.getElementById(id);
+  const COLUMN_TITLES = { todo: 'To Do', inprogress: 'In Progress', inreview: 'In Review', done: 'Done' };
+  // Everything behind the tour that could still be tabbed to. Messages stay usable.
+  const BEHIND = ['appView', 'authView', 'notifPanel'];
+  let opener = null;
+
+  const isOpen = () => !$('tour').hidden;
+
+  const FRAME = `
+    <header class="tour-top">
+      <div class="tour-brand"><img src="logokanban.png" alt="" width="28" height="28"><strong>VERTEX</strong></div>
+      <span class="tour-count"></span>
+      <h2 class="tour-title"></h2>
+      <div class="tour-actions"><button type="button" class="btn btn-ghost btn-sm" data-tour="skip">Skip</button></div>
+    </header>
+    <div class="tour-stage"><div class="tour-camera"><div class="board"></div></div></div>
+    <footer class="tour-foot">
+      <p class="tour-caption" aria-live="polite"></p>
+      <p class="tour-hint"></p>
+    </footer>`;
+
+  function columnHtml(status, cards) {
+    return `
+      <div class="column" data-status="${status}">
+        <div class="column-header">
+          <div class="column-status" style="background:var(--status-${status === 'inprogress' ? 'progress' : status === 'inreview' ? 'review' : status})"></div>
+          <div class="column-title">${COLUMN_TITLES[status]}</div>
+          <div class="column-count">${cards.length}</div>
+        </div>
+        <div class="column-body">${cards.join('')}</div>
+      </div>`;
+  }
+
+  /** Puts one scene on the stage as it stands, without motion. */
+  function draw(index, phase) {
+    const root = $('tour');
+    const scene = SCENES[index];
+    const state = stateAt(index, phase === 'rest' ? 'rest' : 'start');
+    const task = state.card && readTask(EXAMPLE);
+    root.dataset.scene = scene.id;
+    root.dataset.phase = phase;
+    root.querySelector('.tour-count').textContent = `${index + 1} / ${SCENES.length}`;
+    root.querySelector('.tour-title').textContent = scene.title;
+    root.querySelector('.tour-caption').textContent = scene.caption;
+    root.querySelector('.board').innerHTML = state.columns
+      .map(status => columnHtml(status, state.card?.status === status ? [cardHtml(task, state.card)] : []))
+      .join('');
+  }
+
+  /* ── Opening and closing ── */
+  function start(from = document.activeElement) {
+    if (isOpen() || document.querySelector('.modal-overlay.active, .confirm-overlay.active, .boot-overlay.active')) return;
+    const root = $('tour');
+    opener = from;
+    root.innerHTML = FRAME;
+    root.hidden = false;
+    BEHIND.forEach(id => { $(id).inert = true; });
+    draw(0, 'rest');
+    root.focus({ preventScroll: true });
+  }
+
+  /** restore: give focus back to what opened the tour, or to the sidebar button if that is gone. */
+  function close({ restore = true } = {}) {
+    if (!isOpen()) return;
+    const root = $('tour');
+    root.hidden = true;
+    root.innerHTML = '';
+    BEHIND.forEach(id => { $(id).inert = false; });
+    const from = opener;
+    opener = null;
+    if (!restore) return;
+    const visible = from?.isConnected && from.checkVisibility({ visibilityProperty: true });
+    (visible ? from : $('tourBtn')).focus({ preventScroll: true });
+  }
+
+  /* While the tour is open no key reaches the app: this listens first (capture) and stops
+     every one, which covers each shortcut and each window's Escape in one place. */
+  function onKey(e) {
+    if (!isOpen()) return;
+    e.stopPropagation();
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') e.preventDefault(); // the browser's own search bar
+    else if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); close(); }
+  }
+
+  function init() {
+    document.addEventListener('keydown', onKey, true);
+    // The button itself is the opener: not every browser focuses a clicked button.
+    ['tourBtn', 'authTourBtn'].forEach(id => $(id).addEventListener('click', e => start(e.currentTarget)));
+    $('tour').addEventListener('click', e => { if (e.target.closest('[data-tour="skip"]')) close(); });
+  }
+
+  return { SCENES, EXAMPLE, readTask, describe, stateAt, cardHtml, init, start, close, isOpen };
 })();

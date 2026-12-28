@@ -72,10 +72,13 @@ export function newWorld({ extra = [], storage = memoryStorage() } = {}) {
 /* ── Tiny test runner ── */
 const results = [];
 let currentGroup = '';
+/* VERTEX_ONLY=<regex> runs only the tests whose name matches, to split the slow suites. */
+const ONLY = process.env.VERTEX_ONLY ? new RegExp(process.env.VERTEX_ONLY) : null;
 
 export function group(name) { currentGroup = name; console.log(`\n${name}`); }
 
 export async function test(name, fn) {
+  if (ONLY && !ONLY.test(name)) return;
   try {
     await fn();
     results.push({ group: currentGroup, name, ok: true });
@@ -99,6 +102,7 @@ export function summary() {
   const failed = results.filter(r => !r.ok);
   console.log(`\n${results.length - failed.length} passed, ${failed.length} failed`);
   if (failed.length) failed.forEach(f => console.log(`  ✗ [${f.group}] ${f.name}`));
+  if (ONLY && !results.length) { console.log(`VERTEX_ONLY=${process.env.VERTEX_ONLY} matches no test`); return 1; }
   return failed.length;
 }
 

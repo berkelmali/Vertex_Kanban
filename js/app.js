@@ -36,6 +36,7 @@ const App = (() => {
     bindAuth();
     bindShell();
     Palette.init();
+    Tour.init();
     SignInScene.init($('authScene'));
     Router.init(renderView);
 
@@ -492,6 +493,7 @@ const App = (() => {
 
   /* ═════════ VIEWS ═════════ */
   function showAuthView() {
+    Tour.close({ restore: false });
     document.title = 'Vertex KANBAN System';
     $('authView').classList.add('active');
     $('appView').classList.remove('active');
@@ -508,6 +510,7 @@ const App = (() => {
   }
 
   function showAppView(fromLogin) {
+    Tour.close({ restore: false });
     $('authView').classList.remove('active');
     $('appView').classList.add('active');
     if (fromLogin) history.replaceState(null, '', location.pathname + location.search);
