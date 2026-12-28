@@ -1646,6 +1646,31 @@ await test('UC-N12 a new personal account starts with a board about Vertex itsel
   ok(tasks.every(t => w.PermissionGuard.canEditTask(t) && t.description), 'a card cannot be edited or explains nothing');
 });
 
+await test('UC-N13 the tasks behind a workload number are exactly as many as the number says', async () => {
+  const w = newWorld();
+  const V = w.run('WorkspaceViews');
+  const noon = day => new Date(w.Utils.parseDay(day).getTime() + 12 * 3600000).toISOString();
+  const due = (id, dueDate, status = 'todo') => ({ id, dueDate, status });
+  const done = (id, day) => ({ id, status: 'done', dueDate: '2026-12-20', completedAt: noon(day) });
+  const tasks = [due('late', '2026-12-20'), due('later', '2026-12-22', 'inreview'), due('today', THURSDAY, 'inprogress'), due('none', ''),
+    due('nye', '2026-12-31'), due('far', '2027-01-20'), done('d0', THURSDAY), done('d5', '2026-12-19'), done('d13', '2026-12-11'), done('old', '2026-12-10')];
+  const ids = show => V.behind(tasks, show, THURSDAY).map(t => t.id).sort();
+  eq(ids('open'), ['far', 'late', 'later', 'none', 'nye', 'today']);
+  eq(ids('active'), ['far', 'late', 'none', 'nye', 'today']);
+  eq(ids('todo'), ['far', 'late', 'none', 'nye']);
+  eq(ids('inprogress'), ['today']);
+  eq(ids('review'), ['later']);
+  eq(ids('overdue'), ['late', 'later'], 'finished work is never overdue');
+  eq(ids('due:2026-12-31'), ['nye']);
+  eq(ids('finished:2026-12-19'), ['d5']);
+  eq(ids('nonsense'), [], 'an unknown number shows nothing');
+  for (const d of V.finishedPerDay(tasks, 14, THURSDAY)) eq(ids(`finished:${d.day}`).length, d.count, d.day);
+  for (const d of V.comingUp(tasks, 7, THURSDAY)) eq(ids(d.day ? `due:${d.day}` : 'overdue').length, d.count, String(d.day));
+
+  const recent = [{ id: 'now', status: 'done', completedAt: new Date().toISOString() }, { id: 'eight', status: 'done', completedAt: new Date(Date.now() - 8 * 86400000).toISOString() }];
+  eq(V.behind(recent, 'done7').map(t => t.id), ['now']);
+});
+
 /* ═════════ P. Backup ═════════ */
 group('P. Backup');
 

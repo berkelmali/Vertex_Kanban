@@ -117,6 +117,7 @@ node tests/app/usecases.test.mjs
 | UC-N10 | The theme follows the device until you choose; unknown themes are refused |
 | UC-N11 | Quick add's fallback date is used only when the text names none |
 | UC-N12 | A new personal account starts with a short board about Vertex itself, with nothing overdue |
+| UC-N13 | The tasks behind each workload number are exactly as many as the number says |
 | UC-P1…2 | The backup holds every board you are on, with tasks, comments and day plans; a task you can still undo deleting is left out |
 | UC-P3 | While a board is still loading nothing is saved, instead of a backup with holes |
 | UC-P4…5 | One board as a table: column order, names, line breaks, quotes and Turkish letters; written as UTF-16 for Excel |
@@ -257,6 +258,7 @@ keyboard are not used, and nothing appears on screen.
 | UI-33…34 | Close the day asks for handover notes by keyboard; cancelling keeps the text and the day; a note that was not saved waits in the task's comment box |
 | UI-35 | Company badges, avatars and the task form's name tags are readable (WCAG AA) on each of the 8 avatar colours, light and dark; UI-12 sees only the colours the random ids pick |
 | UI-36…37 | A repeating task from the form to its next one and back with Undo; company tasks do not offer it; readable in both themes |
+| UI-38…40 | Workload numbers and bars open their tasks: one opens at once, more are listed; person, live update, keyboard, way back; both themes, phone width |
 | UI-50 | The How to Use tour opens from the sidebar button, `H`, Ctrl+K and the sign-in page; Escape closes it and gives focus back |
 | UI-51 | While the tour is open the app behind it takes no keys and no focus, not even in a card menu left open; what was inert before stays so; `H` is in the shortcuts window |
 | UI-52 | Step by step, Next and "Do it for me" alone lead to the end; back and forward show the same scenes |
