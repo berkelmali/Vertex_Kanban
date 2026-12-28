@@ -387,6 +387,37 @@ await test('UC-E5 private again: what an editor added stays with the board owner
   ok(w.TaskManager.deleteTask(t.id).ok, 'the owner could not delete it');
 });
 
+await test('UC-E6 on a shared board a task is deleted only by who added it or the board owner; a refused delete touches nothing', async () => {
+  const { w, board, seed } = await sharedBoard();
+  const [bora, emre] = [id(w, 'bora.owner'), id(w, 'emre.editor')];
+  const add = title => w.TaskManager.create({ projectId: board.id, title, dueDate: '2026-12-20', assigneeIds: [bora] }).task;
+  const piece = w.TaskManager.create({ projectId: board.id, title: 'Piece', dueDate: '2026-12-20', parentTaskId: seed.id, assigneeIds: [bora] }).task;
+  const extra = add('Added by Bora');
+  await as(w, 'emre@t.io');
+  const mine = add('Added by Emre');
+  const second = add('Emre again');
+  const third = add('Emre once more');
+  ok(w.TaskManager.addComment(seed.id, 'My own comment').ok, 'an editor could not comment');
+  const told = () => w.DataStore.find('notifications', n => n.type === 'deleted').length;
+
+  const seedTask = w.TaskManager.getById(seed.id);
+  ok(w.PermissionGuard.canEditTask(seedTask) && !w.PermissionGuard.canDeleteTask(seedTask), 'an editor should edit it but not delete it');
+  const refused = w.TaskManager.deleteTask(seed.id);
+  ok(!refused.ok && /added this task or the board owner/.test(refused.msg), refused.msg);
+  ok(w.TaskManager.getById(seed.id), 'the task is gone');
+  eq(w.TaskManager.getComments(seed.id).filter(c => c.text === 'My own comment').length, 1, 'the refused delete took a comment');
+  eq(w.TaskManager.getById(piece.id).parentTaskId, seed.id, 'the refused delete unlinked a sub-task');
+  eq(told(), 0, 'people were told about a delete that did not happen');
+
+  ok(w.TaskManager.deleteTask(mine.id).ok && !w.TaskManager.getById(mine.id), 'an editor could not delete their own task');
+  await as(w, 'bora@t.io');
+  ok(w.TaskManager.deleteTask(second.id).ok && !w.TaskManager.getById(second.id), 'the board owner could not delete an editor\'s task');
+  ok(w.TaskManager.deleteTask(extra.id).ok, 'the board owner could not delete their own task');
+  ok(w.ProjectManager.setMemberRole(board.id, emre, 'viewer').ok);
+  await as(w, 'emre@t.io');
+  ok(!w.TaskManager.deleteTask(third.id).ok && w.TaskManager.getById(third.id), 'a viewer deleted a task');
+});
+
 await test('UC-E4 only the board owner manages people', async () => {
   const { w, board } = await sharedBoard();
   await as(w, 'emre@t.io');
@@ -1955,6 +1986,42 @@ await test('UC-R8 shared board: the same people get the next one; after a viewer
   w.ProjectManager.removeMember(board, vera);
   T.moveTask(openOnes(w, 'Bins')[0].id, 'done');
   eq(openOnes(w, 'Bins')[0].assigneeIds, [can]);
+});
+
+/* ═════════ T. How to Use tour ═════════ */
+group('T. How to Use tour');
+const MONDAY = '2026-12-28';
+
+await test('UC-T1 the tour reads a line like quick add does; an empty one is no task', async () => {
+  const T = newWorld().run('Tour');
+  eq(T.readTask(T.EXAMPLE, MONDAY), { title: 'Send the offer', priority: 'high', dueDate: '2027-01-01' });
+  eq(T.describe(T.readTask(T.EXAMPLE, MONDAY)), 'Due Fri, Jan 1 · High');
+  eq(T.describe(T.readTask('Call the bank', MONDAY)), 'No due date · Medium');
+  for (const empty of ['', '   ', '!high']) eq(T.readTask(empty, MONDAY), null);
+});
+
+await test('UC-T2 every scene has one start and one end; In Review comes only with the company', async () => {
+  const T = newWorld().run('Tour');
+  eq(T.SCENES.map(s => [s.id, s.move]), [['open', null], ['type', 'type'], ['move', 'move'], ['day', null], ['team', 'approve'], ['end', null]]);
+  const at = (i, phase) => { const s = T.stateAt(i, phase); return [s.columns.length, s.card && [s.card.status, s.card.planned, s.card.team, s.card.approved], s.planner]; };
+  eq([at(0, 'start'), at(0, 'rest')], [[3, null, false], [3, null, false]]);
+  eq([at(1, 'start'), at(1, 'rest')], [[3, null, false], [3, null, false]]);
+  eq([at(2, 'start'), at(2, 'rest')], [[3, ['todo', false, false, false], false], [3, ['todo', false, false, false], false]]);
+  eq([at(3, 'start'), at(3, 'rest')], [[3, ['inprogress', false, false, false], false], [3, ['inprogress', true, false, false], true]]);
+  eq([at(4, 'start'), at(4, 'rest')], [[3, ['inprogress', true, false, false], false], [4, ['inreview', false, true, false], false]]);
+  eq([at(5, 'start'), at(5, 'rest')], [[4, ['inreview', false, true, false], false], [4, ['done', false, true, true], false]]);
+  eq(T.stateAt(4, 'rest').columns, ['todo', 'inprogress', 'inreview', 'done']);
+});
+
+await test('UC-T3 what you typed is shown as text, never as markup', async () => {
+  const T = newWorld().run('Tour');
+  const html = T.cardHtml(T.readTask('<img src=x onerror=alert(1)> "a"', MONDAY), T.stateAt(2).card);
+  ok(!html.includes('<img') && html.includes('&lt;img'), html);
+});
+
+await test('UC-T4 the tour cannot reach your data: its code names no store, task or storage', async () => {
+  const code = readFileSync(new URL('../../js/tour.js', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  eq(code.match(/\b(DataStore|LocalAdapter|CloudBackend|TaskManager|ProjectManager|PersonalPlanner|NotificationManager|BoardRenderer|OrgManager|localStorage|sessionStorage|indexedDB|fetch)\b/g) || [], []);
 });
 
 process.exit(summary() ? 1 : 0);

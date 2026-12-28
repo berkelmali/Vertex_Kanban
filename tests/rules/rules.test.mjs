@@ -126,6 +126,9 @@ await check('a valid link lets you join a board', () => assertSucceeds(updateDoc
 })));
 await check('after joining as editor you can add tasks', () => assertSucceeds(setDoc(doc(db('mgr'), 'projects', 'hack', 'tasks', 'h3'),
   { id: 'h3', projectId: 'hack', scope: 'shared', title: 'by mgr', assigneeIds: ['mgr'], createdBy: 'mgr' })));
+await check('an editor cannot delete a task someone else added', () => assertFails(deleteDoc(doc(db('mgr'), 'projects', 'hack', 'tasks', 'h1'))));
+await check('an editor can delete a task they added', () => assertSucceeds(deleteDoc(doc(db('mgr'), 'projects', 'hack', 'tasks', 'h3'))));
+await check('the board owner can delete any task on it', () => assertSucceeds(deleteDoc(doc(db('emp'), 'projects', 'hack', 'tasks', 'h1'))));
 await check('a private board stays private', () => assertFails(getDoc(doc(db('emp'), 'projects', 'diary'))));
 
 console.log('Invites, plans, notifications');

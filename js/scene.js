@@ -14,14 +14,17 @@ const SignInScene = (() => {
   const lines = '<b></b><b class="short"></b>';
   const column = (name, cards) => box(`col ${name}`) + cards.map(c => box(`card ${name} ${c}`, lines)).join('');
 
-  function init(el) {
-    if (!el) return;
-    el.innerHTML = `<div class="scene-world">
+  /** The board itself; the How to Use tour opens and closes on it too. */
+  const markup = () => `<div class="scene-world">
       ${box('slab')}
       ${column('c1', ['r1', 'r2'])}${column('c2', ['r1'])}${column('c3', ['r1', 'r2'])}
       ${solid('card mover', lines)}
       ${solid('token', '✓')}
     </div>`;
+
+  function init(el) {
+    if (!el) return;
+    el.innerHTML = markup();
     const calm = matchMedia('(prefers-reduced-motion: reduce)');
     const world = el.firstElementChild;
     let frame = null;
@@ -35,5 +38,5 @@ const SignInScene = (() => {
     }, { passive: true });
   }
 
-  return { init };
+  return { init, markup };
 })();
