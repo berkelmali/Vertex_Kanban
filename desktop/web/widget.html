@@ -9,26 +9,20 @@
   <link rel="stylesheet" href="widget.css">
 </head>
 <body>
-  <div class="widget" id="widget">
-    <header class="w-head" data-tauri-drag-region>
-      <span class="w-ring" id="wRing" role="img" data-tauri-drag-region hidden></span>
-      <img id="wLogo" src="../logokanban.png" alt="" class="w-logo" width="26" height="26" data-tauri-drag-region>
-      <div class="w-heading" data-tauri-drag-region>
-        <strong data-tauri-drag-region>Vertex</strong>
-        <span id="wDate" data-tauri-drag-region></span>
+  <!-- Drag it by anything that is not a control. -->
+  <div class="widget" id="widget" data-tauri-drag-region="deep">
+    <header class="w-head">
+      <strong class="w-heading" id="wTitle"></strong>
+      <div class="w-tabs" role="tablist" aria-label="Which day">
+        <button type="button" role="tab" data-tab="today" id="tab-today">Today <span class="w-count" id="cToday"></span></button>
+        <button type="button" role="tab" data-tab="tomorrow" id="tab-tomorrow">Tomorrow <span class="w-count" id="cTomorrow"></span></button>
+        <button type="button" role="tab" data-tab="both" id="tab-both">Both</button>
       </div>
-      <button type="button" class="w-icon" id="wHelpBtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-expanded="false" aria-controls="wHelp">⌨</button>
-      <button type="button" class="w-icon" id="wMode"></button>
-      <button type="button" class="w-icon" id="wClose" title="Hide the widget (Vertex keeps running in the tray)" aria-label="Hide the widget">×</button>
+      <span class="w-done" id="wDone" role="img"></span>
+      <button type="button" class="w-menu" id="wMenu" title="Widget settings (right-click)" aria-label="Widget settings" aria-haspopup="menu">⋯</button>
     </header>
 
-    <div class="w-tabs" role="tablist" aria-label="Which day">
-      <button type="button" role="tab" data-tab="today" id="tab-today">Today <span class="w-count" id="cToday"></span></button>
-      <button type="button" role="tab" data-tab="tomorrow" id="tab-tomorrow">Tomorrow <span class="w-count" id="cTomorrow"></span></button>
-      <button type="button" role="tab" data-tab="both" id="tab-both">Both</button>
-    </div>
-
-    <main class="w-body" id="wBody" role="tabpanel"></main>
+    <main class="w-body" id="wBody"></main>
 
     <form class="w-add" id="wAdd" autocomplete="off" hidden>
       <input type="text" id="wText" maxlength="240" aria-label="Add a task to your own board" title="Try: Call the bank tomorrow !high">
@@ -36,23 +30,19 @@
     </form>
     <div class="w-note" id="wNote" role="status"></div>
 
-    <div class="w-help" id="wHelp" hidden>
+    <div class="w-help" id="wHelp" data-tauri-drag-region="false" role="dialog" aria-label="Keyboard shortcuts" tabindex="-1" hidden>
       <dl>
         <dt><kbd>N</kbd></dt><dd>Add a task</dd>
         <dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Today, Tomorrow, Both</dd>
         <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Walk the list</dd>
-        <dt><kbd>Space</kbd></dt><dd>Tick a time block</dd>
+        <dt><kbd>Space</kbd></dt><dd>Tick it</dd>
         <dt><kbd>Enter</kbd></dt><dd>Open a task in Vertex</dd>
         <dt><kbd>P</kbd></dt><dd>On top, on the desktop, normal</dd>
+        <dt><kbd>Shift</kbd> <kbd>F10</kbd></dt><dd>Widget settings</dd>
         <dt><kbd>O</kbd></dt><dd>Open Vertex</dd>
         <dt><kbd>?</kbd></dt><dd>Show or hide this list</dd>
       </dl>
     </div>
-
-    <footer class="w-foot">
-      <button type="button" class="w-link" id="wOpen">Open Vertex</button>
-      <span class="w-status" id="wStatus"></span>
-    </footer>
   </div>
   <script src="widget.js"></script>
 </body>

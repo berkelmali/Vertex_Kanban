@@ -2,14 +2,18 @@
 
 The Vertex web app in a native window, plus things only the desktop app has:
 
-- **Desktop widget**: today and tomorrow at a glance, with *Today / Tomorrow / Both* tabs. It can be pinned
-  above other windows, sit on the desktop like a gadget, or behave like a normal window, and it remembers
-  its tab, size and position. On the desktop it belongs to the desktop itself: it stays behind your windows,
-  stays visible and clickable when Win+D (Show desktop) hides them, and is left out of the taskbar and Alt+Tab. Tick a time block and it is ticked in your day plan; click a task to open it in Vertex.
-  A line at the bottom adds a task to your own personal board, due on the day shown (`Call the bank !high`), without opening
-  Vertex. A ring shows how much of the plan is done, *Now* / *Next* mark the time block that matters, and it follows the
-  app's light or dark theme. Keys: `N` add, `1` `2` `3` tabs, arrows and Space, `P` pin mode, `O` open Vertex, `?` all of them;
-  `W` in Vertex shows or hides it.
+- **Desktop widget**: your day at a glance, laid out for the size you give it. Small shows the one thing up next and how
+  long until it; medium a short list; large and wide the *Today / Tomorrow / Both* tabs with the Top 3, the schedule and
+  what is due. Rows are never cut in half: *+N more* shows the rest. Tick a time block or a Top 3 item and it is ticked in
+  your day plan; click a task to open it in Vertex (due tasks have no tick box, because company tasks go through approval).
+  A line at the bottom adds a task to your own personal board, due on the day shown (`Call the bank !high`).
+  - **Set it up** with a right-click, the `⋯` that appears when you point at it, or Shift+F10: size, what it shows, one
+    board or all, colour, opacity and position. It keeps all of this, and follows the app's light or dark theme.
+  - **Position**: on top of other windows, on the desktop, or like a normal window. On the desktop it belongs to the desktop
+    itself: it stays behind your windows, stays visible and clickable when Win+D (Show desktop) hides them, and is left out
+    of the taskbar and Alt+Tab.
+  - **Keys**: `N` add, `1` `2` `3` tabs, arrows and Space, `P` position, `O` open Vertex, `?` all of them; `W` in Vertex
+    shows or hides it.
 - **Tray icon**: closing the window keeps Vertex running. The tray menu has *Open Vertex*, *Show / hide desktop widget*,
   *Start with Windows* and *Quit*.
 - **Start with Windows**: starts in the tray, and reopens the widget if it was open.
@@ -24,13 +28,15 @@ desktop/
   web/widget-feed.js   builds the widget's data in the app window (your own plan and tasks only)
   web/bridge.js        app window ⇄ Rust: publishes the feed, runs widget actions, notifications, widget button
   web/widget.*         the widget window (renders the feed; holds no data of its own)
-  src-tauri/           Rust: windows, tray, autostart, commands and their permissions
+  src-tauri/           Rust: windows, tray, autostart, the widget's menu and settings, commands and their permissions
 ```
 
 The website (Vercel / Firebase Hosting) never contains the desktop files. The app window has the same Content
 Security Policy as the website plus Tauri's IPC. Each window may call only the commands its file in
-`src-tauri/capabilities/` grants: the widget can read the feed, send one of four checked actions
-(tick a block, add a task, open a task, open the app) and move or hide itself, and nothing else.
+`src-tauri/capabilities/` grants: the widget can read the feed, send one of five checked actions
+(tick a block, tick a Top 3 item, add a task, open a task, open the app), open its own menu and change its own settings,
+and nothing else. The settings are in `widgets.json` in the app's config folder; a damaged file is kept as
+`widgets.json.bad` and the defaults apply.
 
 ## Build
 
@@ -49,8 +55,8 @@ The Rust side builds with either Windows toolchain. On `x86_64-pc-windows-gnu` i
 
 ```bash
 node tests/app/desktop.test.mjs      # feed, widget view, desktop build, permission contract (from the project root)
-cd desktop/src-tauri && cargo test   # Rust: feed and action validation, widget modes
-cd desktop && npm run smoke          # the built app on Windows: drag and drop, widget, ticks, pin modes, Win+D, single instance
+cd desktop/src-tauri && cargo test   # Rust: feed and action validation, widget settings and menu
+cd desktop && npm run smoke          # the built app on Windows: drag and drop, widget, ticks, menu, sizes, positions, Win+D, restart, single instance
 ```
 
 The smoke test drives the real app through WebView2's DevTools protocol, drags a card with the real

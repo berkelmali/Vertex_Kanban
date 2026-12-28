@@ -68,7 +68,7 @@ await test('DESK-3 due tasks: today lists overdue first, no duplicates of planne
 });
 
 await test('DESK-4 Top 3 and ticks come from the person\'s own plan', async () => {
-  const { w, today, task, feed } = await person();
+  const { w, board, today, task, feed } = await person();
   const t = task('Ship it', today);
   const r = w.PersonalPlanner.addTaskToDay(t.id, today, 10, { silent: true });
   const plan = w.PersonalPlanner.getPlan(today);
@@ -78,7 +78,7 @@ await test('DESK-4 Top 3 and ticks come from the person\'s own plan', async () =
   ok(!w.PersonalPlanner.setBlockDone(today, blockId, true).ok, 'ticking twice reported a change');
   ok(!w.PersonalPlanner.setBlockDone(today, 'missing', true).ok, 'unknown block accepted');
   const d0 = feed().days[0];
-  eq(d0.focus, [{ title: 'Ship it', done: false, taskId: t.id }, { title: 'Gym', done: true, taskId: null }]);
+  eq(d0.focus, [{ slot: 0, title: 'Ship it', done: false, taskId: t.id, board: board.id }, { slot: 1, title: 'Gym', done: true, taskId: null, board: null }]);
   eq([d0.blocks[0].done, d0.counts.done], [true, 1]);
   ok(r.ok, 'plan failed');
 });
@@ -113,13 +113,48 @@ await test('DESK-6 the feed is stable and bounded (nothing to re-send, never hug
   ok(a.length < 256 * 1024, `feed is ${a.length} bytes`);
 });
 
+await test('DESK-21 ticking a Top 3 item: only the item the widget showed, only in your own plan', async () => {
+  const { w, today, task } = await person();
+  const t = task('Ship it', today);
+  const setTop = top => w.DataStore.put('plans', { ...w.PersonalPlanner.getPlan(today), top });
+  const tick = (slot, title, done = true) => w.PersonalPlanner.setFocusDone(today, slot, title, done).ok;
+  const ticks = () => w.PersonalPlanner.getPlan(today).top.map(s => !!(s && s.done));
+  setTop([null, { taskId: t.id, text: 'Old name', done: false }, { taskId: null, text: 'Gym', done: false }]);
+  ok(tick(1, 'Ship it') && tick(2, 'Gym'), 'a tick was refused');
+  eq(ticks(), [false, true, true]);
+  ok(!tick(1, 'Ship it'), 'ticking twice reported a change');
+  ok(tick(1, 'Ship it', false), 'untick refused');
+  setTop([null, { taskId: null, text: 'Something else', done: false }, null]);
+  ok(!tick(1, 'Ship it') && !tick(0, '') && !tick(2, 'Gym') && !tick(9, 'Gym'), 'a tick landed on another item');
+  eq(ticks(), [false, false, false]);
+  const plans = w.DataStore.all('plans').length;
+  await w.AuthManager.logout();
+  ok(!tick(1, 'Something else') && w.DataStore.all('plans').length === plans, 'ticked while signed out');
+});
+
+await test('DESK-22 the feed names your boards, and says which board each item is from', async () => {
+  const { w, board, today, task, feed } = await person();
+  const planned = task('Call bank', today);
+  w.PersonalPlanner.addTaskToDay(planned.id, today, 9, { silent: true });
+  w.DataStore.put('plans', { ...w.PersonalPlanner.getPlan(today), blocks: [...w.PersonalPlanner.getPlan(today).blocks, { id: 'free', hour: 10, title: 'Lunch', taskId: null, done: false }] });
+  task('Pay rent', today);
+  const f = feed();
+  eq(f.boards.map(b => [b.id, b.name]), w.ProjectManager.getVisible().map(p => [p.id, p.name]));
+  ok(f.boards.some(b => b.id === board.id && b.name === 'Mine'), 'my board is not listed');
+  eq(f.days[0].blocks.map(b => b.board), [board.id, null], 'blocks have the wrong board');
+  eq(f.days[0].due.map(t => t.board), [board.id], 'due tasks have the wrong board');
+  // Someone else's boards are not named.
+  await signUp(w, 'Zoe Other', 'zoe@t.io');
+  ok(!JSON.stringify(feed()).includes(board.id), 'another person\'s board is in the feed');
+});
+
 /* ═════════ W2. Widget view ═════════ */
 group('W2. Widget view');
 
 const sampleFeed = {
   version: 1, signedIn: true, user: { name: 'Pia' }, today: '2026-12-07',
   days: [
-    { date: '2026-12-07', label: 'Today', focus: [{ title: 'Ship <b>it</b>', done: false, taskId: 't1' }],
+    { date: '2026-12-07', label: 'Today', focus: [{ slot: 0, title: 'Ship <b>it</b> "now"', done: false, taskId: 't1' }],
       blocks: [{ id: 'b1', hour: 9, time: '09:00', title: '<img src=x onerror=alert(1)>', done: false, taskId: 't2', color: 'red;background:url(//evil)' }],
       due: [{ taskId: 't3', title: 'Late', status: 'todo', priority: 'high', overdue: true, color: '#22c55e', project: 'Mine' }],
       counts: { blocks: 1, done: 0, due: 1 } },
@@ -131,7 +166,7 @@ await test('DESK-7 titles and colours cannot inject markup', async () => {
   const w = newWorld(DESKTOP);
   const html = w.run(`WidgetView.body(${JSON.stringify(sampleFeed)}, 'today')`);
   ok(!html.includes('<img') && html.includes('&lt;img'), 'title not escaped');
-  ok(!html.includes('<b>'), 'focus title not escaped');
+  ok(!html.includes('<b>') && html.includes('data-title="Ship &lt;b&gt;it&lt;/b&gt; &quot;now&quot;"'), 'focus title not escaped');
   ok(!html.includes('evil') && html.includes('background:#9a8b7a'), 'colour not validated');
   ok(html.includes('data-open-task="t2"') && html.includes('data-block="b1"'), 'actions missing');
   ok(html.includes('Overdue'), 'overdue tag missing');
@@ -147,7 +182,7 @@ await test('DESK-8 tabs: today, tomorrow, both; empty days and signed-out text',
   ok(w.run('WidgetView.body(null, "today")').includes('Waiting'), 'loading text missing');
   eq(w.run(`WidgetView.openCount(${JSON.stringify(sampleFeed.days[0])})`), 2);
   eq(w.run('["top","desktop","normal"].map(WidgetView.nextMode)'), ['desktop', 'normal', 'top']);
-  eq(w.run('[WidgetView.validTab("evil"), WidgetView.validMode("fullscreen")]'), ['today', 'top']);
+  eq(w.run('WidgetView.validTab("evil")'), 'today');
 });
 
 await test('DESK-17 "Now" marks this hour\'s open blocks, otherwise "Next" the first one after; only today', async () => {
@@ -159,6 +194,69 @@ await test('DESK-17 "Now" marks this hour\'s open blocks, otherwise "Next" the f
     [{ b: 'Now' }, { b: 'Next' }, { c: 'Next' }, {}, {}]);
   eq(w.run(`WidgetView.progress(${JSON.stringify(day)})`), { done: 2, total: 4 });
   eq(w.run('WidgetView.progress({ blocks: [], focus: [] })'), null);
+});
+
+/** A feed of two days: blocks as [id, hour, done, board], Top 3 as [title, done, board], due as [title, board]. */
+const makeFeed = ({ blocks = [], focus = [], due = [], tomorrow = [] }) => {
+  const list = rows => rows.map(([id, hour, done = false, board = null]) => ({ id, hour, time: `${String(hour).padStart(2, '0')}:00`, title: id, done, taskId: null, color: null, board }));
+  return {
+    version: 1, signedIn: true, user: { name: 'Pia' }, today: '2026-12-24', boards: [{ id: 'b1', name: 'Finance' }, { id: 'b2', name: 'Home' }],
+    days: [
+      { date: '2026-12-24', label: 'Today', blocks: list(blocks), focus: focus.map(([title, done = false, board = null], slot) => ({ slot, title, done, board, taskId: null })),
+        due: due.map(([title, board = 'b1']) => ({ taskId: title, title, priority: 'high', overdue: false, color: '#22c55e', board })) },
+      { date: '2026-12-25', label: 'Tomorrow', blocks: list(tomorrow), focus: [], due: [] }]
+  };
+};
+const settings = extra => ({ mode: 'top', board: null, colour: 'teal', opacity: 100, show: { focus: true, schedule: true, due: true }, ...extra });
+
+await test('DESK-23 the layout follows the real size of the window, not a name', async () => {
+  const w = newWorld(DESKTOP);
+  const layout = (width, height) => w.run(`WidgetView.layout(${width}, ${height})`);
+  eq([layout(170, 170), layout(356, 170), layout(356, 372), layout(340, 470), layout(700, 420), layout(200, 600), layout(900, 200)],
+    ['small', 'medium', 'large', 'large', 'wide', 'small', 'medium']);
+});
+
+await test('DESK-24 what does not fit goes in this order: done, then the last open ones; "Now" and "Next" stay longest', async () => {
+  const w = newWorld(DESKTOP);
+  const rows = [{ done: false }, { done: true }, { done: false, mark: true }, { done: true }, { done: false }];
+  eq(w.run(`WidgetView.dropOrder(${JSON.stringify(rows)})`), [1, 3, 4, 0, 2]);
+});
+
+await test('DESK-25 board and parts: only what was chosen; a board that is gone means every board', async () => {
+  const w = newWorld(DESKTOP);
+  const feed = makeFeed({ blocks: [['Budget', 9, false, 'b1'], ['Lunch', 12], ['Tidy', 18, false, 'b2']], focus: [['Gym'], ['Report', false, 'b1']], due: [['Tax', 'b1'], ['Rent', 'b2']] });
+  const seen = s => { const [d] = w.run(`WidgetView.filterFeed(${JSON.stringify(feed)}, ${JSON.stringify(settings(s))})`).days; return [d.blocks, d.focus, d.due].map(l => l.map(x => x.title)); };
+  const all = [['Budget', 'Lunch', 'Tidy'], ['Gym', 'Report'], ['Tax', 'Rent']];
+  eq(seen({}), all);
+  eq(seen({ board: 'b1' }), [['Budget'], ['Report'], ['Tax']]);
+  eq(seen({ board: 'deleted' }), all);
+  eq(seen({ show: { focus: false, schedule: true, due: false } }), [all[0], [], []]);
+  eq(w.run(`[WidgetView.boardName(${JSON.stringify(feed)}, 'b2'), WidgetView.boardName(${JSON.stringify(feed)}, 'deleted'), WidgetView.boardName(null, 'b2')]`), ['Home', '', '']);
+  eq(w.run(`WidgetView.filterFeed({ version: 1, signedIn: false, days: [] }, ${JSON.stringify(settings())}).days`), [], 'signed out');
+});
+
+await test('DESK-26 Up next: now, next, still open, Top 3, due, and tomorrow once today is done', async () => {
+  const w = newWorld(DESKTOP);
+  const next = (parts, hour, minute = 0) => {
+    const n = w.run(`WidgetView.upNext(${JSON.stringify(makeFeed(parts))}, { date: '2026-12-24', hour: ${hour}, minute: ${minute} })`);
+    return n && [n.label, n.item.title, n.when];
+  };
+  const day = { blocks: [['A', 9, true], ['B', 10], ['C', 14]], focus: [['Done', true], ['F']], due: [['D']], tomorrow: [['T', 8]] };
+  eq(next(day, 10, 35), ['Now', 'B', '25 min left']);
+  eq(next(day, 9, 35), ['Up next', 'B', 'in 25 min']);
+  eq(next(day, 11, 55), ['Up next', 'C', 'in 2 h 5 min']);
+  eq(next(day, 12, 0), ['Up next', 'C', 'in 2 h']);
+  eq(next(day, 15), ['Still open', 'C', '']);
+  eq(next({ ...day, blocks: [['A', 9, true]] }, 15), ['Top 3', 'F', '']);
+  eq(next({ due: [['D']], tomorrow: [['T', 8]] }, 15), ['Due today', 'D', '']);
+  eq(next({ blocks: [['A', 9, true]], tomorrow: [['T', 8]] }, 15), ['Tomorrow', 'T', '']);
+  eq(next({}, 15), null);
+  const html = parts => w.run(`WidgetView.nextHtml(${JSON.stringify(makeFeed(parts))}, { date: '2026-12-24', hour: 15, minute: 0 })`);
+  ok(html({ due: [['D']] }).includes('data-open-task="D"') && !html({ due: [['D']] }).includes('checkbox'), 'a company task could be ticked past its approval');
+  ok(!html({ tomorrow: [['T', 8]] }).includes('checkbox'), 'tomorrow can be ticked today');
+  ok(html({ focus: [['F']] }).includes('data-focus="0"') && html({ blocks: [['B', 15]] }).includes('data-block="B"'), 'no tick box');
+  ok(html({ blocks: [['<img src=x>', 15]] }).includes('&lt;img') , 'title not escaped');
+  ok(html({}).includes('Nothing planned') && html({ blocks: [['A', 9, true]] }).includes('All done'), 'empty texts missing');
 });
 
 await test('DESK-18 quick add goes on your own board, due on the day shown unless the text says otherwise', async () => {
@@ -253,12 +351,12 @@ await test('DESK-11 the app window uses the same CSP as the website, plus Tauri 
 await test('DESK-12 window work never runs in a synchronous command or on the tray\'s main thread', async () => {
   // A sync command runs on the main thread; creating a WebView2 window there freezes the app on Windows.
   const lib = read('desktop/src-tauri/src/lib.rs');
-  const touchesWindows = /show_main_window|toggle_widget|set_widget_visible|widget_window|get_webview_window|set_always_on/;
+  const touchesWindows = /show_main_window|toggle_widget|set_widget_visible|widget_window|get_webview_window|set_always_on|set_layer|configure\(|popup_menu/;
   const commands = lib.split('#[tauri::command]').slice(1).map(chunk => {
     const head = chunk.match(/^\s*(async\s+)?fn\s+(\w+)/);
     return { name: head[2], async: !!head[1], body: chunk.slice(0, chunk.indexOf('\n}\n')) };
   });
-  ok(commands.length >= 5, 'commands not found in lib.rs');
+  ok(commands.length >= 7, 'commands not found in lib.rs');
   commands.filter(c => touchesWindows.test(c.body))
     .forEach(c => ok(c.async, `${c.name} works with windows but is not async`));
   ok(commands.some(c => c.name === 'widget_toggle' && c.async), 'widget_toggle must be async');
@@ -266,21 +364,43 @@ await test('DESK-12 window work never runs in a synchronous command or on the tr
   ok(trayArm && /async_runtime::spawn/.test(trayArm[1]), 'the tray toggles the widget on the main thread');
 });
 
-await test('DESK-13 pin modes: one change at a time, in click order, settled synchronously', async () => {
+/** The body of a Rust function in lib.rs. */
+const rustFn = (lib, name) => { const at = lib.indexOf(`fn ${name}(`); return at < 0 ? '' : lib.slice(at, lib.indexOf('\n}\n', at)); };
+
+await test('DESK-13 positions: one change at a time, in click order, settled synchronously', async () => {
   // tao's z-order calls are asynchronous and Windows can drop one; parallel changes can interleave.
   const lib = read('desktop/src-tauri/src/lib.rs');
-  const setMode = lib.slice(lib.indexOf('async fn widget_set_mode'), lib.indexOf('\n}\n', lib.indexOf('async fn widget_set_mode')));
-  ok(/LAYER_LOCK\.lock\(\)/.test(setMode), 'widget_set_mode does not take the layer lock');
-  ok(/settle_layer\(&w, mode\)\s*$/.test(setMode.trim()), 'widget_set_mode does not end by settling the layer');
-  ok(setMode.indexOf('set_always_on_bottom(false)') < setMode.indexOf('set_always_on_top(true)'), 'the desktop layer is not cleared before pinning');
+  const setLayer = rustFn(lib, 'set_layer');
+  ok(/settle_layer\(w, mode\)\s*$/.test(setLayer.trim()), 'set_layer does not end by settling the layer');
+  ok(setLayer.indexOf('set_always_on_bottom(false)') < setLayer.indexOf('set_always_on_top(true)'), 'the desktop layer is not cleared before pinning');
+  for (const caller of ['configure', 'set_widget_visible']) {
+    const body = rustFn(lib, caller);
+    ok(body.indexOf('LAYER_LOCK.lock()') >= 0 && body.indexOf('LAYER_LOCK.lock()') < body.indexOf('set_layer('), `${caller} does not take the layer lock first`);
+  }
+  ok(/if new && !visible \{\s*return Ok\(false\)/.test(rustFn(lib, 'set_widget_visible')), 'a widget made hidden would never get its saved position');
+  eq([...lib.matchAll(/(?<!fn )set_layer\(/g)].length, 2, 'set_layer has a caller this test does not check');
   ok(/fn settle_layer[\s\S]*?SetWindowPos\(hwnd, mode\.insert_after\(\)/.test(lib), 'settle_layer does not call SetWindowPos');
   const flags = lib.match(/let flags = ([^;]+);/);
   ok(flags && !/ASYNC|0x4000/.test(flags[1]), 'settle_layer must be synchronous');
 
   const js = read('desktop/web/widget.js');
-  eq([...js.matchAll(/invoke\('widget_set_mode'/g)].length, 1, 'widget_set_mode is called outside the queue');
-  ok(/layerQueue = layerQueue\.then\(\(\) => invoke\('widget_set_mode'/.test(js), 'mode changes are not queued');
-  eq([...js.matchAll(/applyMode\(mode\)/g)].length, 2, 'start-up and the mode button should both use the queue');
+  eq([...js.matchAll(/invoke\('widget_configure'/g)].length, 1, 'widget_configure is called outside the queue');
+  ok(/changes = changes\.then\(\(\) => invoke\('widget_configure'/.test(js), 'changes are not queued');
+});
+
+await test('DESK-27 the widget menu and the page change settings through one checked place, off the main thread', async () => {
+  const lib = read('desktop/src-tauri/src/lib.rs');
+  ok(/configure\(&window, &change\)/.test(rustFn(lib, 'widget_configure')) && /configure\(&w, &change\)/.test(rustFn(lib, 'menu_choice')), 'two ways to change the settings');
+  ok(/async_runtime::spawn/.test(rustFn(lib, 'menu_choice')), 'a menu choice works with windows on the main thread');
+  const rust = read('desktop/src-tauri/src/settings.rs');
+  ok(/deny_unknown_fields\)\]\npub struct Change/.test(rust), 'unknown settings are let through');
+  // Every colour and opacity Rust accepts has its look in the stylesheet.
+  const css = read('desktop/web/widget.css');
+  const colours = rust.slice(rust.indexOf('pub enum Colour')).match(/\{([\s\S]*?)\}/)[1].match(/[A-Z]\w+/g).map(c => c.toLowerCase());
+  eq(colours, ['teal', 'blue', 'purple', 'amber']);
+  colours.slice(1).forEach(c => eq([...css.matchAll(new RegExp(`data-colour="${c}"`, 'g'))].length, 2, `${c} needs a light and a dark version`));
+  const opacities = rust.match(/OPACITIES: \[u8; \d\] = \[([^\]]+)\]/)[1].split(',').map(n => n.trim());
+  opacities.slice(1).forEach(o => ok(css.includes(`data-opacity="${o}"`), `opacity ${o} has no look`));
 });
 
 await test('DESK-14 drag and drop reaches the page: the app window turns off Tauri\'s file-drop handler', async () => {
@@ -296,11 +416,11 @@ await test('DESK-14 drag and drop reaches the page: the app window turns off Tau
 await test('DESK-15 "on the desktop" belongs to the desktop: owned by it, kept just above it, and stays on Win+D', async () => {
   // Without the desktop as owner, Win+D (Show desktop) brings the desktop over the widget and hides it.
   const lib = read('desktop/src-tauri/src/lib.rs');
-  const setMode = lib.slice(lib.indexOf('async fn widget_set_mode'), lib.indexOf('\n}\n', lib.indexOf('async fn widget_set_mode')));
-  const leave = setMode.indexOf('on_desktop(&w, false)');
-  const enter = setMode.indexOf('on_desktop(&w, true)');
+  const setMode = rustFn(lib, 'set_layer');
+  const leave = setMode.indexOf('on_desktop(w, false)');
+  const enter = setMode.indexOf('on_desktop(w, true)');
   ok(leave >= 0 && leave < setMode.indexOf('set_always_on_top(true)'), 'the widget must leave the desktop before it is pinned on top');
-  ok(/if mode\.on_desktop\(\) \{\s*on_desktop\(&w, true\)\?;/.test(setMode), 'desktop mode must put the widget on the desktop');
+  ok(/if mode\.on_desktop\(\) \{\s*on_desktop\(w, true\)\?;/.test(setMode), 'desktop mode must put the widget on the desktop');
   ok(enter > setMode.indexOf('set_always_on_bottom(true)') && enter < setMode.indexOf('settle_layer('), 'the widget goes on the desktop after its flags and before it is settled');
 
   const layer = read('desktop/src-tauri/src/desktop_layer.rs');

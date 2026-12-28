@@ -7,7 +7,9 @@ fn main() {
             "widget_feed",
             "widget_action",
             "widget_toggle",
-            "widget_set_mode",
+            "widget_settings",
+            "widget_configure",
+            "widget_menu",
         ]),
     ))
     .expect("failed to run tauri-build");

@@ -8,6 +8,8 @@
 #[cfg(windows)]
 mod desktop_layer;
 mod links;
+mod menu;
+mod settings;
 mod widget;
 
 use std::sync::Mutex;
@@ -17,7 +19,7 @@ use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::NewWindowResponse,
-    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
@@ -31,10 +33,21 @@ const MINIMIZED_ARG: &str = "--minimized";
 const FEED_EVENT: &str = "widget://feed";
 const ACTION_EVENT: &str = "widget://action";
 const VISIBLE_EVENT: &str = "widget://visible";
+const SETTINGS_EVENT: &str = "widget://settings";
+const KEYS_EVENT: &str = "widget://keys";
 
 /// The latest feed, so a widget opened later gets it at once.
 #[derive(Default)]
 struct WidgetFeed(Mutex<Option<Value>>);
+
+/// How each widget is set up, by window label.
+struct WidgetSettings(Mutex<settings::Store>);
+
+impl WidgetSettings {
+    fn of(&self, label: &str) -> Result<settings::Settings, String> {
+        Ok(self.0.lock().map_err(|_| "settings lock poisoned")?.get(label))
+    }
+}
 
 /* ── Commands (granted per window in capabilities/) ── */
 
@@ -55,7 +68,7 @@ fn widget_feed(state: State<'_, WidgetFeed>) -> Result<Option<Value>, String> {
 // Commands that create, show or move windows are async: a synchronous command runs on
 // the main thread, and creating a WebView2 window there deadlocks the app on Windows.
 
-/// Widget → app window: tick a block, add a task, open a task, open the app.
+/// Widget → app window: tick a block or a Top 3 item, add a task, open a task, open the app.
 #[tauri::command]
 async fn widget_action(app: AppHandle, action: widget::Action) -> Result<(), String> {
     action.validate()?;
@@ -71,18 +84,98 @@ async fn widget_toggle(app: AppHandle, open: Option<bool>) -> Result<bool, Strin
     toggle_widget(&app, open)
 }
 
-/// One layer change at a time: async commands run in parallel, and two interleaved
+/// Widget → how it is set up.
+#[tauri::command]
+fn widget_settings(window: WebviewWindow, state: State<'_, WidgetSettings>) -> Result<settings::Settings, String> {
+    state.of(window.label())
+}
+
+/// Widget → change how it is set up: size, position, board, colour, opacity, what it shows.
+#[tauri::command]
+async fn widget_configure(window: WebviewWindow, change: settings::Change) -> Result<settings::Settings, String> {
+    configure(&window, &change)
+}
+
+/// Widget → its menu, at this point of the window. Returns once the menu is closed.
+#[tauri::command]
+async fn widget_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+    let app = window.app_handle();
+    let now = app.state::<WidgetSettings>().of(window.label())?;
+    let boards = menu::boards(app.state::<WidgetFeed>().0.lock().map_err(|_| "feed lock poisoned")?.as_ref());
+    let menu = menu::build(app, &menu::plan(&now, &boards, offered_size(&window))).map_err(|e| e.to_string())?;
+    window.popup_menu_at(&menu, LogicalPosition::new(x, y)).map_err(|e| e.to_string())
+}
+
+/// A choice in a widget's menu. Runs off the main thread, like the commands.
+fn menu_choice(app: AppHandle, choice: menu::Choice) {
+    tauri::async_runtime::spawn(async move {
+        let done = match choice {
+            menu::Choice::Change(change) => match app.get_webview_window(WIDGET) {
+                Some(w) => configure(&w, &change).map(|_| ()),
+                None => Ok(()),
+            },
+            menu::Choice::Keys => app.emit_to(WIDGET, KEYS_EVENT, ()).map_err(|e| e.to_string()),
+            menu::Choice::Open => {
+                show_main_window(&app);
+                Ok(())
+            }
+            menu::Choice::Hide => set_widget_visible(&app, false).map(|_| ()),
+        };
+        if let Err(why) = done {
+            eprintln!("widget menu: {why}");
+        }
+    });
+}
+
+/// Applies a change to the window, remembers it and tells the page. The menu and the page both end here.
+fn configure(w: &WebviewWindow, change: &settings::Change) -> Result<settings::Settings, String> {
+    let _one_at_a_time = LAYER_LOCK.lock().map_err(|_| "layer lock poisoned")?;
+    let state = w.state::<WidgetSettings>();
+    let next = state.of(w.label())?.with(change)?;
+    if let Some(size) = change.size {
+        resize(w, size)?;
+    }
+    if change.mode.is_some() {
+        set_layer(w, next.mode)?;
+    }
+    let saved = state.0.lock().map_err(|_| "settings lock poisoned")?.set(w.label(), next.clone());
+    w.emit_to(w.label(), SETTINGS_EVENT, &next).map_err(|e| e.to_string())?;
+    saved.map(|_| next)
+}
+
+/// The menu size the window has now, if any.
+fn offered_size(w: &WebviewWindow) -> Option<settings::Size> {
+    let size = w.inner_size().ok()?.to_logical::<f64>(w.scale_factor().ok()?);
+    settings::Size::of(size.width, size.height)
+}
+
+/// One of the menu's sizes, moved just enough to stay on its screen.
+fn resize(w: &WebviewWindow, size: settings::Size) -> Result<(), String> {
+    let text = |e: tauri::Error| e.to_string();
+    let scale = w.scale_factor().map_err(text)?;
+    let (width, height) = size.inner();
+    let new = PhysicalSize::new((width * scale).round() as u32, (height * scale).round() as u32);
+    let at = w.outer_position().map_err(text)?;
+    if let Some(monitor) = w.current_monitor().map_err(text)? {
+        let area = monitor.work_area();
+        let x = widget::keep_inside(at.x, new.width, area.position.x, area.size.width);
+        let y = widget::keep_inside(at.y, new.height, area.position.y, area.size.height);
+        if (x, y) != (at.x, at.y) {
+            w.set_position(PhysicalPosition::new(x, y)).map_err(text)?;
+        }
+    }
+    w.set_size(new).map_err(text)
+}
+
+/// One change at a time: async commands run in parallel, and two interleaved layer
 /// changes would leave the widget in a mix of both.
 static LAYER_LOCK: Mutex<()> = Mutex::new(());
 
-/// Widget → keep above other windows, sit on the desktop, or behave normally.
-#[tauri::command]
-async fn widget_set_mode(app: AppHandle, mode: widget::Mode) -> Result<(), String> {
-    let w = app.get_webview_window(WIDGET).ok_or("the widget is not open")?;
-    let _one_at_a_time = LAYER_LOCK.lock().map_err(|_| "layer lock poisoned")?;
+/// Above other windows, on the desktop, or like a normal window. Call it with LAYER_LOCK held.
+fn set_layer(w: &WebviewWindow, mode: widget::Mode) -> Result<(), String> {
     let (top, bottom) = mode.layers();
     // Off the desktop first: an owned window follows its owner's layer.
-    on_desktop(&w, false)?;
+    on_desktop(w, false)?;
     // tao's flags: "always on bottom" also keeps the widget down when it is clicked.
     // Clear both before setting one (tao handles only one of the two at a time).
     w.set_always_on_bottom(false).map_err(|e| e.to_string())?;
@@ -94,9 +187,9 @@ async fn widget_set_mode(app: AppHandle, mode: widget::Mode) -> Result<(), Strin
         w.set_always_on_bottom(true).map_err(|e| e.to_string())?;
     }
     if mode.on_desktop() {
-        on_desktop(&w, true)?;
+        on_desktop(w, true)?;
     }
-    settle_layer(&w, mode)
+    settle_layer(w, mode)
 }
 
 /// Puts the widget on the desktop (it stays there through Win+D) or takes it off.
@@ -175,11 +268,12 @@ fn widget_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Some(w) = app.get_webview_window(WIDGET) {
         return Ok(w);
     }
-    let (width, height) = (340.0, 470.0);
+    let (width, height) = settings::Size::Large.inner();
+    let (min_width, min_height) = settings::Size::Small.inner();
     let mut builder = WebviewWindowBuilder::new(app, WIDGET, WebviewUrl::App("desktop/widget.html".into()))
         .title("Vertex · Today & Tomorrow")
         .inner_size(width, height)
-        .min_inner_size(260.0, 220.0)
+        .min_inner_size(min_width, min_height)
         .decorations(false)
         .transparent(true)
         .shadow(false)
@@ -210,9 +304,18 @@ fn toggle_widget(app: &AppHandle, open: Option<bool>) -> Result<bool, String> {
 }
 
 fn set_widget_visible(app: &AppHandle, visible: bool) -> Result<bool, String> {
+    let new = app.get_webview_window(WIDGET).is_none();
+    if new && !visible {
+        return Ok(false); // nothing to hide: made when it is first shown, which also puts it in its place
+    }
     let w = widget_window(app).map_err(|e| e.to_string())?;
     if visible {
         w.show().map_err(|e| e.to_string())?;
+        if new {
+            // Where it was when Vertex last ran.
+            let _one_at_a_time = LAYER_LOCK.lock().map_err(|_| "layer lock poisoned")?;
+            set_layer(&w, app.state::<WidgetSettings>().of(WIDGET)?.mode)?;
+        }
     } else {
         w.hide().map_err(|e| e.to_string())?;
     }
@@ -294,9 +397,18 @@ pub fn run() {
             widget_feed,
             widget_action,
             widget_toggle,
-            widget_set_mode
+            widget_settings,
+            widget_configure,
+            widget_menu
         ])
+        .on_menu_event(|app, event| {
+            if let Some(choice) = menu::choice(event.id().as_ref()) {
+                menu_choice(app.clone(), choice);
+            }
+        })
         .setup(|app| {
+            let file = app.path().app_config_dir()?.join("widgets.json");
+            app.manage(WidgetSettings(Mutex::new(settings::Store::load(file))));
             create_main_window(app)?;
             build_tray(app)?;
             let minimized = std::env::args().any(|a| a == MINIMIZED_ARG);

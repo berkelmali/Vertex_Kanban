@@ -4,7 +4,7 @@
 
    Loaded only by the desktop build (desktop/build-web.mjs), after app.js.
    • Publishes the widget feed whenever the person's data changes.
-   • Runs what the widget asks: tick a time block, add a task, open a task, open the app.
+   • Runs what the widget asks: tick a time block or a Top 3 item, add a task, open a task, open the app.
    • Adds a "desktop widget" button next to the notification bell, and the W shortcut.
    • Turns incoming notifications into Windows notifications while the
      window is hidden or in the background.
@@ -56,6 +56,10 @@
     if (action.kind === 'toggle-block') {
       const r = PersonalPlanner.setBlockDone(action.date, action.blockId, action.done);
       if (!r.ok) publish(true); // put the widget back in step
+    }
+    if (action.kind === 'toggle-focus') {
+      const r = PersonalPlanner.setFocusDone(action.date, action.slot, action.title, action.done);
+      if (!r.ok) publish(true);
     }
     if (action.kind === 'open-task') App.openTask(action.taskId);
   });

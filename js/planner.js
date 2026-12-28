@@ -456,6 +456,25 @@ const PersonalPlanner = (() => {
     return changed ? { ok: true } : { ok: false, msg: 'That block is no longer in your plan' };
   }
 
+  /** What a Top 3 slot says: its task's present title, or its own text. */
+  function focusTitle(slot) {
+    const task = slot && slot.taskId ? TaskManager.getById(slot.taskId) : null;
+    return task ? task.title : String(slot?.text || '');
+  }
+
+  /**
+   * Ticks a Top 3 item in the signed-in person's own plan (used by the desktop widget).
+   * title is what the widget showed: if the slot holds something else by now, nothing is ticked.
+   */
+  function setFocusDone(date, index, title, done) {
+    const changed = editPlan(date, p => {
+      const slot = p.top[index];
+      if (!filledSlot(slot) || focusTitle(slot) !== title || !!slot.done === !!done) return false;
+      p.top[index] = { ...slot, done: !!done };
+    });
+    return changed ? { ok: true } : { ok: false, msg: 'That is no longer in your Top 3' };
+  }
+
   /** × on a time block, with Undo (the block comes back with its hour and done state). */
   function removeBlock(blockId) {
     const date = currentDate;
@@ -688,5 +707,5 @@ const PersonalPlanner = (() => {
     });
   }
 
-  return { getPlan, addTaskToDay, removeTaskFromPlan, rollOver, setBlockDone, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
+  return { getPlan, addTaskToDay, removeTaskFromPlan, rollOver, setBlockDone, setFocusDone, focusTitle, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
 })();
