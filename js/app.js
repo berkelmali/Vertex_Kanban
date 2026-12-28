@@ -984,6 +984,7 @@ const App = (() => {
       NotificationManager.showToast('info', 'This task is no longer available.');
       return;
     }
+    Tour.close({ restore: false }); // the desktop widget opens tasks too, and on this board the address stays the same
     if (task.scope === 'org' && task.orgId !== AuthManager.getActiveOrgId()) AuthManager.setActiveOrg(task.orgId);
     Router.go('board', task.projectId);
     ModalController.openDetailModal(taskId);

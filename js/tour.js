@@ -108,8 +108,7 @@ const Tour = (() => {
   const COLUMN_TITLES = { todo: 'To Do', inprogress: 'In Progress', inreview: 'In Review', done: 'Done' };
   const COLUMN_COLORS = { todo: 'todo', inprogress: 'progress', inreview: 'review', done: 'done' }; // --status-*
   const DAY_HOURS = [9, 10, 11];
-  // Everything behind the tour that could still be tabbed to. Messages stay usable.
-  const BEHIND = ['appView', 'authView', 'notifPanel'];
+  let behind = []; // what the tour made inert: everything on the page but itself and the messages
   let opener = null;
   let at = 0; // the scene on the stage
   let task = null; // what you typed, once entered
@@ -1015,7 +1014,9 @@ const Tour = (() => {
     opener = from;
     root.innerHTML = FRAME;
     root.hidden = false;
-    BEHIND.forEach(id => { $(id).inert = true; });
+    document.querySelectorAll('.context-menu, .popover-menu').forEach(m => m.remove()); // they lie outside the page's views
+    behind = [...document.body.children].filter(el => !el.inert && el !== root && el !== $('toastContainer'));
+    behind.forEach(el => { el.inert = true; });
     restarted = false;
     steps = matchMedia('(prefers-reduced-motion: reduce)').matches;
     goTo(0);
@@ -1029,7 +1030,8 @@ const Tour = (() => {
     root.hidden = true;
     root.innerHTML = '';
     task = null;
-    BEHIND.forEach(id => { $(id).inert = false; });
+    behind.forEach(el => { el.inert = false; });
+    behind = [];
     const from = opener;
     opener = null;
     if (!restore) return;

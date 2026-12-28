@@ -1188,6 +1188,9 @@ async function tourAt(scene, phase) {
   throw new Error(`the tour is at ${JSON.stringify(now)}, not at ${scene} / ${phase}`);
 }
 const focused = () => evaluate(`document.activeElement.id || document.activeElement.dataset.tour || document.activeElement.className`);
+/** What of the page the tour has made inert, and what it has left usable. */
+const inertParts = () => evaluate(`[...document.body.children].filter(e => e.inert).map(e => e.id || e.className)`);
+const usableParts = () => evaluate(`[...document.body.children].filter(e => !e.inert && !e.matches('script')).map(e => e.id || e.className)`);
 async function signOut() { await evaluate(`document.getElementById('logoutBtn').click()`); await until(`document.getElementById('authView').classList.contains('active')`, 'the sign-in page'); await settle(); }
 async function signInDemo() { await evaluate(`document.getElementById('demoBtn').click()`); await until(`document.getElementById('appView').classList.contains('active')`, 'the demo sign-in'); await settle(); }
 
@@ -1220,7 +1223,7 @@ await test('UI-50 the tour opens from the sidebar, H, Ctrl+K and the sign-in pag
   } finally { await signInDemo(); }
 });
 
-await test('UI-51 while the tour is open the app behind it takes no keys and no focus', async () => {
+await test('UI-51 while the tour is open the app behind it takes no keys and no focus, not even in a card menu left open', async () => {
   await freshBoard();
   await key('h');
   eq(await evaluate(`[document.getElementById('appView').inert, document.getElementById('authView').inert]`), [true, true]);
@@ -1234,6 +1237,21 @@ await test('UI-51 while the tour is open the app behind it takes no keys and no 
   await key('h');
   eq((await tour()).open, false, 'the tour opened over a window');
   await key('Escape');
+
+  // An open card menu lies outside the page's views. press() and not a click, which would close the menu.
+  await evaluate(`document.getElementById('shareModal').inert = true; document.querySelector('${card('Alpha')} [data-card-action="menu"]').click(); document.querySelector('.context-menu button').focus()`);
+  try {
+    await press('h', 'KeyH', 72);
+    eq([(await tour()).open, await onPage('.context-menu, .popover-menu')], [true, false], 'the card menu stays open under the tour');
+    eq(await usableParts(), ['tour', 'toastContainer'], 'something behind the tour can be reached');
+    for (let i = 0; i < 8; i++) {
+      await key('Tab');
+      ok(await evaluate(`document.activeElement === document.body || !!document.activeElement.closest('#tour')`), 'Tab left the tour');
+    }
+    await evaluate(`Tour.start()`); // already open: it must still know what to give back
+    await key('Escape');
+    eq([await inertParts(), await focused()], [['shareModal'], 'tourBtn'], 'what was inert before, and the focus of a menu that is gone');
+  } finally { await evaluate(`Tour.close(); document.getElementById('shareModal').inert = false; document.querySelectorAll('.context-menu').forEach(m => m.remove())`); }
 });
 
 /** press() (from U8) does not end animations as key() does, so the tour is still in its first scene when it changes to step by step. */
@@ -1686,20 +1704,21 @@ await test('UI-61 the end offers what fits: your board when signed in, an accoun
   await evaluate(`Router.go('today')`); await until(`document.body.dataset.view === 'today'`, 'Today');
   await key('h'); for (let i = 0; i < 5; i++) await press1('forward'); await tourAt('end', 'rest');
   await press1('board'); await until(`document.body.dataset.view === 'board'`, 'the board');
-  eq((await tour()).open, false);
+  eq([(await tour()).open, await inertParts()], [false, []], 'from another page');
   await signOut();
   const fromSignIn = async () => { await scrollTo('#authTourBtn'); await click(await centre('#authTourBtn')); for (let i = 0; i < 5; i++) await press1('forward'); await tourAt('end', 'rest'); };
   await fromSignIn();
   eq(await endButtons(), ['Create an account', 'Try the demo company', 'Watch again']);
   await press1('signup');
   eq(await evaluate(`[document.getElementById('tour').hidden, document.getElementById('registerForm').classList.contains('hidden')]`), [true, false]);
+  eq([await focused(), await inertParts()], ['regName', []]);
   await evaluate(`document.getElementById('loginTab').click()`);
   await fromSignIn(); await press1('demo');
   await until(`document.getElementById('appView').classList.contains('active')`, 'the demo');
-  eq((await tour()).open, false);
+  eq([(await tour()).open, await inertParts()], [false, []]);
 });
 
-await test('UI-62 a toast shows above the tour and leads out of it; page change and sign-out close it; live updates do not', async () => {
+await test('UI-62 a toast shows above the tour and leads out of it; a task opened from the widget, page change and sign-out close it; live updates do not', async () => {
   const ids = await freshBoard();
   await evaluate(`document.querySelector('${card('Alpha')}').focus()`);
   await key('h');
@@ -1712,12 +1731,22 @@ await test('UI-62 a toast shows above the tour and leads out of it; page change 
   const at = await centre('#toastContainer .toast');
   ok(await evaluate(`!!document.elementFromPoint(${at.x}, ${at.y}).closest('.toast')`), 'the toast is under the tour');
   await click(at);
-  eq([(await tour()).open, (await boardState()).detailOpen], [false, true], 'same board, so the address did not change');
+  eq([(await tour()).open, (await boardState()).detailOpen, await inertParts()], [false, true, []], 'same board, so the address did not change');
+  // The desktop widget opens a task without a message.
   await closeDetails(); await key('h');
+  await evaluate(`App.openTask('no-such-task')`); await settle();
+  eq((await tour()).open, true, 'a task that cannot be opened closed the tour');
+  await evaluate(`App.openTask('${ids.Beta}')`); await settle();
+  eq([(await tour()).open, (await boardState()).detailOpen, await inertParts()], [false, true, []], 'the task opened under the tour');
+  await closeDetails(); await noToasts(); await key('h');
   await evaluate(`location.hash = '#/today'`); await until(`document.body.dataset.view === 'today'`, 'Today');
-  eq((await tour()).open, false, 'page change');
+  eq([(await tour()).open, await inertParts()], [false, []], 'page change');
+  // A message that only carries a link, to the page that is there already.
+  await key('h'); await evaluate(`NotificationManager.showToast('info', 'See your day', null, null, '#/today')`); await settle();
+  await click(await centre('#toastContainer .toast'));
+  eq([(await tour()).open, await inertParts()], [false, []], 'a link to the same page');
   await key('h'); await signOut();
-  eq((await tour()).open, false, 'sign-out');
+  eq([(await tour()).open, await inertParts()], [false, []], 'sign-out');
   await signInDemo();
 });
 
