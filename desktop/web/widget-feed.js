@@ -15,6 +15,7 @@
 const WidgetFeed = (() => {
   const VERSION = 1;
   const MAX_ITEMS = 40;
+  const MAX_BOARDS = 100;
   const PRIORITY = { critical: 0, high: 1, medium: 2, low: 3 };
 
   const projectOf = task => (task ? ProjectManager.getById(task.projectId) : null);
@@ -34,6 +35,7 @@ const WidgetFeed = (() => {
           title: task ? task.title : String(b.title || ''),
           done: !!b.done,
           taskId: task ? task.id : null,
+          board: task ? task.projectId : null,
           status: task ? task.status : null,
           color: task ? colorOf(task) : null
         };
@@ -42,10 +44,9 @@ const WidgetFeed = (() => {
 
   function focusFor(plan) {
     return plan.top
-      .filter(Boolean)
-      .map(slot => {
-        const task = slot.taskId ? TaskManager.getById(slot.taskId) : null;
-        return { title: task ? task.title : String(slot.text || ''), done: !!slot.done, taskId: task ? task.id : null };
+      .map((s, slot) => {
+        const task = s && s.taskId ? TaskManager.getById(s.taskId) : null;
+        return { slot, title: PersonalPlanner.focusTitle(s), done: !!(s && s.done), taskId: task ? task.id : null, board: task ? task.projectId : null };
       })
       .filter(f => f.title);
   }
@@ -66,6 +67,7 @@ const WidgetFeed = (() => {
         priority: t.priority,
         overdue,
         color: colorOf(t),
+        board: t.projectId,
         project: projectOf(t)?.name || ''
       }));
   }
@@ -92,6 +94,8 @@ const WidgetFeed = (() => {
       signedIn: true,
       user: { name: user.name },
       today,
+      // For the widget's "Board" choice: the boards of the workspace that is open in the app.
+      boards: ProjectManager.getVisible().slice(0, MAX_BOARDS).map(p => ({ id: p.id, name: p.name })),
       days: [day(today, 'Today', today, tasks), day(Utils.addDays(today, 1), 'Tomorrow', today, tasks)]
     };
   }

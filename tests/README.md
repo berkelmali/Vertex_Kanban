@@ -194,16 +194,25 @@ cd desktop/src-tauri && cargo test     # Rust unit tests
 | DESK-19 | The widget's actions and limits match what Rust accepts; a reply is not part of the remembered feed |
 | DESK-20 | Links open in the person's own browser: only http(s), never as a window of the app |
 | DESK-12 | Commands that create, show or move windows are async, and the tray toggles the widget off the main thread (a sync command freezes the app on Windows) |
-| DESK-13 | Pin modes change one at a time, in click order, and end with a synchronous `SetWindowPos` (tao's asynchronous one can be dropped) |
+| DESK-21 | A Top 3 tick from the widget lands only on the item the widget showed, and only in your own plan |
+| DESK-22 | The feed names the boards of the open workspace and says which board each item is from |
+| DESK-23…24 | The layout follows the window's real size; done rows are left out first, *Now* and *Next* last |
+| DESK-25 | Board and parts: only what was chosen; a board that is gone means every board |
+| DESK-26 | Up next (small widget): now, next, still open, Top 3, due, then tomorrow; no tick box on tasks or on tomorrow |
+| DESK-27 | The menu and the page change settings through one checked place, off the main thread; every colour and opacity Rust accepts has its look |
+| DESK-28 | The four kinds: Up next with what follows it, the Top 3, what is due; a small Day shows Up next; no tick box on tasks |
+| DESK-29 | Several widgets: each hears only its own events and keeps its own tab, all get the feed, a removed one lets go of the desktop |
+| DESK-13 | Positions change one at a time, in click order, and end with a synchronous `SetWindowPos` (tao's asynchronous one can be dropped) |
 | DESK-14 | The app window turns off Tauri's file-drop handler (`dragDropEnabled: false`), so cards can be dropped on another column and tasks on the day planner |
 | DESK-15 | "On the desktop" makes the desktop window (Progman) the widget's owner, so Win+D does not hide it; other modes clear the owner first; a foreground hook puts it back just above the desktop (synchronously) and ties it to a new desktop window after an Explorer restart |
 | DESK-16 | While quiet, your own reminder reaches the desktop bridge (and Windows) and the overdue reminder does not |
 
 The smoke test starts the built app and checks it against Windows itself. It builds the
-debug app under a test identity (`io.github.berkelmali.vertex.smoke`) and gives every run a fresh
+debug app under a test identity (`io.github.berkelmali.vertex.smoke-…`, one per checkout) and gives every run a fresh
 WebView2 profile, so it can run next to an installed Vertex and never sees your account; it
 signs in to the on-device demo company only. It moves the mouse for a moment to drag a card and
 presses Win+D twice (your windows hide and come back), so leave the mouse and keyboard alone.
+That goes for `--quiet` too: it opens menus, and a key or click of yours can land in one.
 
 ```bash
 cd desktop && npm run smoke                 # builds and tests the debug app
@@ -212,10 +221,13 @@ cd desktop && npm run smoke -- <path.exe>   # another build (close Vertex first)
 ```
 
 It covers: the bridge, the demo sign-in, dragging a card to another column with the real mouse,
-the widget showing that person's day, ticking and unticking a block from the widget, every pin
-mode as Windows sees it (on top, normal, on the desktop, with the right owner), five quick clicks,
+the widget showing the day, ticking a block and a Top 3 item from the widget, its sizes, a choice in its
+native menu, every position as Windows sees it (on top, normal, on the desktop, with the right owner), five quick
+presses, settings and position kept after a restart,
 the widget staying visible on Win+D and going back behind the windows after, and a second launch
-handing over to the running app.
+handing over to the running app. A second widget is added from the menu: next to the first and not over it, with the same
+feed but its own colour and position, hidden and shown together with the first, both visible on Win+D, both back in place
+after a restart; then it is removed from its menu, and one added after that starts afresh.
 
 ## 4. The app in a real browser (`tests/app/browser.test.mjs`)
 
@@ -253,7 +265,12 @@ keyboard are not used, and nothing appears on screen.
 | UI-19 | Board keys (Q, F, V), card keys (E, C, T) and day navigation (, .) |
 | UI-20…21 | 3D plays only for a card that changed column, never on other redraws; with reduced motion nothing moves |
 | UI-23 | The sign-in scene's boxes stay 3D (no opacity or filter animation on a box, which would flatten it) |
-| UI-22 | The widget page with a stand-in for Tauri: arrow keys, tabs, quick add (sent once, text kept on failure), Now mark, progress ring, focus kept across feeds, contrast in both themes |
+| UI-22 | The widget page with a stand-in for Tauri: arrow keys, tabs, ticks, quick add (sent once, text kept on failure), Now mark, progress, focus kept across feeds |
+| UI-90 | The widget at seven sizes, 25 rows: whole rows only, *Now* always shown, *+N more* opens the rest |
+| UI-91 | The widget in every colour, opacity and theme, over black and white: WCAG AA contrast |
+| UI-92 | The widget's menu button and right-click, what board, parts and colour change, and an earlier version's position handed over once |
+| UI-93 | Up next, Top 3 and Due at five sizes and in both themes: nothing cut off, readable, *+N more*, adding a task for today |
+| UI-94 | A second widget: only its own events, its own tab, and not the first one's old position |
 | UI-30 | My account saves everything as JSON and the chosen board as a table (real downloads) |
 | UI-31…32 | Links in descriptions, comments and review notes open one new tab and nothing else; readable in both themes; long addresses wrap |
 | UI-33…34 | Close the day asks for handover notes by keyboard; cancelling keeps the text and the day; a note that was not saved waits in the task's comment box |

@@ -852,63 +852,238 @@ await test('UI-21 with reduced motion nothing in the sign-in scene or on the boa
 /* ═════════ U7. The desktop widget, with a stand-in for Tauri ═════════ */
 group('U7. Desktop widget page');
 
-await test('UI-22 the widget works by keyboard, keeps a failed quick add, and is readable in both themes', async () => {
-  const frame = `window.Tauri = { calls: [], on: {} }; window.__TAURI__ = {
-    core: { invoke: (cmd, args) => { Tauri.calls.push([cmd, args]); return Promise.resolve(cmd === 'widget_feed' ? Tauri.feed : null); } },
-    event: { listen: (name, fn) => { Tauri.on[name] = fn; return Promise.resolve(() => {}); } } };
-    const day = (date, label, blocks, due) => ({ date, label, blocks, due, focus: label === 'Today' ? [{ title: 'Ship it', done: true, taskId: 't9' }] : [] });
+/**
+ * Opens the widget page with a stand-in for Tauri. The feed: today has a Top 3 item (done), a block of this
+ * hour, one at 23:00 (done), two due tasks and `extra` more; tomorrow is empty.
+ * label is the widget's window; like Tauri, the stand-in gives a page the events sent to that window, and all of them when it
+ * listens without a target. settings and old (the position an earlier version kept) are what the widget starts with.
+ */
+async function withWidget({ width = 356, height = 372, settings = {}, old = null, extra = 0, label = 'widget' }, fn) {
+  const all = { kind: 'day', mode: 'top', board: null, colour: 'teal', opacity: 100, show: { focus: true, schedule: true, due: true }, ...settings };
+  const frame = `window.Tauri = { calls: [], on: {}, to: {}, settings: ${JSON.stringify(all)} }; window.__TAURI__ = {
+    core: { invoke: (cmd, args) => { Tauri.calls.push([cmd, args]);
+      if (cmd === 'widget_configure') { Object.assign(Tauri.settings, args.change); const s = { ...Tauri.settings }; setTimeout(() => Tauri.on['widget://settings']({ payload: s })); return Promise.resolve(s); }
+      return Promise.resolve(cmd === 'widget_feed' ? Tauri.feed : cmd === 'widget_settings' ? { ...Tauri.settings } : null); } },
+    window: { getCurrentWindow: () => ({ label: '${label}' }) },
+    event: { listen: (name, fn, options) => { Tauri.on[name] = fn; Tauri.to[name] = options && options.target; return Promise.resolve(() => {}); } } };
+    localStorage.removeItem('vertex_widget_tab');
+    ${old ? `if (!sessionStorage.moved) { sessionStorage.moved = 1; localStorage.setItem('vertex_widget_mode', '${old}'); }` : ''}
+    const day = (date, label, blocks, due) => ({ date, label, blocks, due, focus: label === 'Today' ? [{ slot: 1, title: 'Ship it', done: true, taskId: 't9', board: 'home' }] : [] });
     const pad = n => String(n).padStart(2, '0'), d = new Date(), today = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-    Tauri.feed = { version: 1, signedIn: true, user: { name: 'Pia' }, today, days: [
-      day(today, 'Today', [{ id: 'b1', hour: d.getHours(), time: '09:00', title: 'Write', done: false, taskId: 't1', color: '#22c55e' }, { id: 'b2', hour: 23, time: '23:00', title: 'Read', done: true, taskId: null, color: null }],
-        [{ taskId: 't2', title: 'Late', priority: 'high', overdue: true, color: '#22c55e' }, { taskId: 't3', title: 'Soon', priority: 'critical', overdue: false, color: '#22c55e' }]),
+    const more = Array.from({ length: ${extra} }, (_, i) => ({ taskId: 'x' + i, title: 'Extra ' + i, priority: 'low', overdue: false, color: '#22c55e', board: 'home' }));
+    Tauri.feed = { version: 1, signedIn: true, user: { name: 'Pia' }, today, boards: [{ id: 'home', name: 'Home' }, { id: 'work', name: 'Work' }], days: [
+      day(today, 'Today', [{ id: 'b1', hour: d.getHours(), time: '09:00', title: 'Write', done: false, taskId: 't1', color: '#22c55e', board: 'work' }, { id: 'b2', hour: 23, time: '23:00', title: 'Read', done: true, taskId: null, color: null, board: null }],
+        [{ taskId: 't2', title: 'Late', priority: 'high', overdue: true, color: '#22c55e', board: 'work' }, { taskId: 't3', title: 'Soon', priority: 'critical', overdue: false, color: '#22c55e', board: 'home' }, ...more]),
       day('2099-01-02', 'Tomorrow', [], [])] };`;
   const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.pathname.endsWith('/widget.html')) { ${frame} }` });
-  await send('Page.navigate', { url: `http://127.0.0.1:${port}/desktop/web/widget.html` });
-  await until(`!!document.querySelector('#wBody .w-item')`, 'the widget');
-  await settle();
-  const calls = cmd => evaluate(`Tauri.calls.filter(c => c[0] === '${cmd}').map(c => c[1])`);
-  eq(await evaluate(`[document.querySelector('.is-now .w-title').textContent, document.getElementById('wRing').dataset.text]`), ['Write', '2/3']);
-  for (const theme of ['light', 'dark']) {
-    await evaluate(`document.documentElement.dataset.theme = '${theme}'`);
-    await evaluate(`document.getElementById('wHelp').hidden = false`);
+  const size = (w, h) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+  try {
+    await size(width, height);
+    await send('Page.navigate', { url: `http://127.0.0.1:${port}/desktop/web/widget.html` });
+    await until(`!!document.querySelector('#wBody .w-item')`, 'the widget');
+    await evaluate('document.fonts.ready.then(() => true)');
     await settle();
-    eq(await lowContrast('#widget'), [], `hard to read in ${theme}`);
-    await evaluate(`document.getElementById('wHelp').hidden = true`);
+    await fn({
+      size: async (w, h) => { await size(w, h); await settle(); },
+      calls: cmd => evaluate(`Tauri.calls.filter(c => c[0] === '${cmd}').map(c => c[1])`),
+      set: async change => { await evaluate(`Tauri.on['widget://settings']({ payload: Object.assign(Tauri.settings, ${JSON.stringify(change)}) })`); await settle(); },
+      feed: async change => { await evaluate(`Tauri.on['widget://feed']({ payload: { ...Tauri.feed, ...${JSON.stringify(change)} } })`); await settle(); },
+      titles: () => evaluate(`[...document.querySelectorAll('#wBody .w-item')].filter(r => r.checkVisibility()).map(r => r.querySelector('.w-title').textContent)`)
+    });
+  } finally {
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    await send('Emulation.clearDeviceMetricsOverride');
+    await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+    await until(`typeof AuthManager !== 'undefined' && !document.getElementById('bootOverlay').classList.contains('active')`, 'the app again', 30000);
   }
+}
+
+await test('UI-22 the widget works by keyboard, ticks blocks and the Top 3, and keeps a failed quick add', () => withWidget({}, async w => {
+  eq(await evaluate(`[document.querySelector('.is-now .w-title').textContent, document.getElementById('wDone').textContent]`), ['Write', '2/3']);
   // Walk the list, and keep the place when a new feed redraws it.
   await key('ArrowDown'); await key('ArrowDown');
   eq(await evaluate('document.activeElement.dataset.block'), 'b1');
-  await evaluate(`Tauri.on['widget://feed']({ payload: Tauri.feed })`);
+  await w.feed({});
   eq(await evaluate('document.activeElement.dataset.block'), 'b1', 'a redraw lost the focus');
+  const { today } = await evaluate('Tauri.feed');
+  await evaluate(`document.activeElement.click()`);
+  await key('ArrowUp');
+  await evaluate(`document.activeElement.click()`);
+  eq((await w.calls('widget_action')).map(c => c.action), [
+    { kind: 'toggle-block', date: today, blockId: 'b1', done: true },
+    { kind: 'toggle-focus', date: today, slot: 1, title: 'Ship it', done: false }]);
   await key('2');
   eq(await evaluate(`document.querySelector('[aria-selected="true"]').dataset.tab`), 'tomorrow');
   // Quick add.
   await key('n');
   await type('Call the bank');
   eq(await evaluate(`document.querySelector('[aria-selected="true"]').dataset.tab + document.getElementById('wText').value`), 'tomorrowCall the bank');
-  const reply = async (ok, msg) => {
-    const { action } = (await calls('widget_action')).at(-1);
-    await evaluate(`Tauri.on['widget://feed']({ payload: { ...Tauri.feed, reply: { id: '${action.requestId}', ok: ${ok}, msg: '${msg}' } } })`);
+  const adds = async () => (await w.calls('widget_action')).map(c => c.action).filter(a => a.kind === 'quick-add');
+  const reply = async (done, msg) => {
+    const action = (await adds()).at(-1);
+    await w.feed({ reply: { id: action.requestId, ok: done, msg } });
     return action;
   };
   const field = () => evaluate(`[document.getElementById('wText').value, document.getElementById('wNote').textContent]`);
   await key('Enter'); await key('Enter');
-  eq((await calls('widget_action')).length, 1, 'Enter twice added it twice');
+  eq((await adds()).length, 1, 'Enter twice added it twice');
   const sent = await reply(false, 'No board');
-  eq([sent.kind, sent.day, sent.text], ['quick-add', '2099-01-02', 'Call the bank']);
+  eq([sent.day, sent.text], ['2099-01-02', 'Call the bank']);
   eq(await field(), ['Call the bank', 'No board'], 'a failed add lost the text');
   await key('Enter');
   await reply(true, 'Added');
   eq(await field(), ['', 'Added']);
   await key('Escape');
-  await key('p');
-  eq((await calls('widget_set_mode')).map(c => c.mode), ['top', 'desktop']);
+  await key('p'); await key('p');
+  await settle();
+  eq((await w.calls('widget_configure')).map(c => c.change), [{ mode: 'desktop' }, { mode: 'normal' }]);
   await key('?');
   ok(await evaluate(`document.getElementById('wHelp').checkVisibility()`), '? did not show the keys');
-  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
-  await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
-  await until(`typeof AuthManager !== 'undefined' && !document.getElementById('bootOverlay').classList.contains('active')`, 'the app again', 30000);
-});
+}));
+
+await test('UI-90 at every size the widget shows whole rows only, and "+N more" opens the rest', () => withWidget({ extra: 20 }, async w => {
+  const state = () => evaluate(`(() => {
+    const room = document.getElementById('wBody').getBoundingClientRect(), page = document.documentElement;
+    const seen = [...document.querySelectorAll('#wBody .w-item, #wBody .w-more, #wBody .w-section')].filter(e => e.checkVisibility());
+    const rows = seen.filter(e => e.matches('.w-item'));
+    return { layout: page.dataset.layout, rows: rows.length, more: Number(document.querySelector('.w-more:not([hidden])')?.textContent.match(/\\d+/)?.[0] || 0),
+      cut: seen.filter(e => { const r = e.getBoundingClientRect(); return r.bottom > room.bottom + .5 || r.right > room.right + .5 || r.top < room.top - .5; }).length, now: rows.some(r => r.matches('.is-now')),
+      wide: document.getElementById('widget').scrollWidth > document.getElementById('widget').clientWidth };
+  })()`);
+  const seen = [];
+  for (const [width, height] of [[356, 170], [260, 260], [356, 372], [340, 470], [700, 420], [356, 173], [356, 391]]) {
+    await w.size(width, height);
+    const s = await state();
+    seen.push(s.layout);
+    eq([s.cut, s.wide, s.now, s.rows + s.more], [0, false, true, 25], `at ${width}×${height}`);
+    ok(s.rows >= 2, `only ${s.rows} rows at ${width}×${height}`);
+  }
+  eq(seen, ['medium', 'large', 'large', 'large', 'wide', 'medium', 'large']);
+  // Small: the one thing up next, whole.
+  await w.size(170, 170);
+  eq(await w.titles(), ['Write']);
+  const fits = await evaluate(`(() => { const b = document.getElementById('wBody'); return b.scrollHeight <= b.clientHeight && !!b.querySelector('input[data-block="b1"]'); })()`);
+  ok(fits, 'the small widget is cut off or has no tick box');
+  // "+N more" lists everything, scrolling, and goes on where the short list ended; then back.
+  await w.size(356, 372);
+  await evaluate(`document.querySelector('[data-more]').click()`);
+  eq([(await w.titles()).length, await evaluate(`document.activeElement.closest('.w-item') !== null`)], [25, true]);
+  await w.feed({});
+  eq((await w.titles()).length, 25, 'a new feed folded the list');
+  // Tauri drags the window by whatever this attribute covers: a list that scrolls must not be part of it.
+  const drags = () => evaluate(`document.getElementById('wBody').closest('[data-tauri-drag-region]').dataset.tauriDragRegion`);
+  eq(await drags(), 'false', 'pulling the scroll bar would move the window');
+  await evaluate(`document.querySelector('[data-more]').click()`);
+  eq([(await state()).cut, (await w.titles()).length < 25, await drags()], [0, true, 'deep']);
+  // Small: a task that could not be added covers the foot of the widget only until Escape, and keeps its text.
+  await w.size(170, 170);
+  await key('n');
+  await type('Call the bank');
+  await key('Enter');
+  const { action } = (await w.calls('widget_action')).at(-1);
+  await w.feed({ reply: { id: action.requestId, ok: false, msg: 'Create a personal board in Vertex first' } });
+  const covered = () => evaluate(`(() => { const r = document.querySelector('#wBody input').getBoundingClientRect(); return !document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.matches('#wBody input'); })()`);
+  eq(await covered(), true);
+  await key('Escape');
+  await settle();
+  eq([await covered(), await evaluate(`document.getElementById('wText').value`)], [false, 'Call the bank']);
+}));
+
+await test('UI-91 every colour, opacity and theme is readable, whatever is behind the widget', () => withWidget({}, async w => {
+  const bad = new Set();
+  await evaluate(`document.getElementById('wNote').textContent = 'Added to Home'`);
+  for (const theme of ['light', 'dark']) for (const colour of ['teal', 'blue', 'purple', 'amber']) for (const opacity of [100, 85, 70]) {
+    await evaluate(`document.documentElement.dataset.theme = '${theme}'`);
+    await w.set({ colour, opacity });
+    for (const behind of opacity === 100 ? ['white'] : ['white', 'black']) {
+      await evaluate(`document.documentElement.style.background = '${behind}'`);
+      for (const line of await lowContrast('#widget')) bad.add(`${theme} ${colour} ${opacity}% on ${behind}: ${line}`);
+    }
+  }
+  await key('?');
+  for (const line of await lowContrast('#wHelp')) bad.add(`shortcuts: ${line}`);
+  eq([...bad], [], 'hard to read');
+}));
+
+await test('UI-92 the widget is set up from its menu: right-click or ⋯; a change shows at once', () => withWidget({ old: 'desktop' }, async w => {
+  // The position kept by an earlier version moves to the settings, once.
+  await until(`localStorage.getItem('vertex_widget_mode') === null`, 'the old position to be handed over');
+  eq((await w.calls('widget_configure')).map(c => c.change), [{ mode: 'desktop' }]);
+  // Nothing but content until you point at the widget.
+  const shown = () => evaluate(`getComputedStyle(document.getElementById('wMenu')).opacity`);
+  await evaluate('document.activeElement.blur()');
+  await mouse('mouseMoved', { x: 0, y: 0 });
+  await sleep(200);
+  eq(await shown(), '0', 'the menu button is there before you point at the widget');
+  await click(await centre('#wMenu'));
+  await sleep(200);
+  eq(await shown(), '1');
+  await evaluate(`document.querySelector('.w-title').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 60 }))`);
+  const asked = await w.calls('widget_menu');
+  eq([asked.length, asked[1]], [2, { x: 50, y: 60 }]);
+  const field = await evaluate(`document.getElementById('wText').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  eq([field, (await w.calls('widget_menu')).length], [true, 2], 'the text field lost its own menu');
+  // What the menu changes.
+  await w.set({ board: 'work' });
+  eq([await w.titles(), await evaluate(`document.getElementById('wTitle').textContent.split(' · ')[0]`)], [['Write', 'Late'], 'Work']);
+  await w.feed({ boards: [{ id: 'home', name: 'Home' }] });
+  eq((await w.titles()).length, 5, 'a board that is gone should mean every board');
+  await w.feed({});
+  await w.set({ board: null, show: { focus: false, schedule: false, due: true }, colour: 'purple' });
+  eq([await w.titles(), await evaluate('document.documentElement.dataset.colour')], [['Late', 'Soon'], 'purple']);
+  await evaluate(`Tauri.on['widget://keys']({})`);
+  ok(await evaluate(`document.getElementById('wHelp').checkVisibility()`), 'the menu did not show the keys');
+}));
+
+await test('UI-93 Up next, Top 3 and Due each show their one thing, whole, at every size and in every look', () => withWidget({ settings: { kind: 'next' }, extra: 9 }, async w => {
+  const state = () => evaluate(`(() => {
+    const card = document.getElementById('widget'), room = document.getElementById('wBody').getBoundingClientRect();
+    const seen = [...document.querySelectorAll('#wBody .w-item, #wBody .w-more, #wBody .w-then, #wBody .w-next-time, #wBody .w-title, #wBody input')].filter(e => e.checkVisibility());
+    return { title: document.getElementById('wTitle').textContent, side: document.getElementById('wDone').textContent.replace(/\\d+ min/, 'N min'),
+      cut: seen.filter(e => { const r = e.getBoundingClientRect(); return r.bottom > room.bottom + .5 || r.right > room.right + .5 || r.top < room.top - .5; }).map(e => e.className || e.tagName),
+      wide: card.scrollWidth > card.clientWidth, extras: [...document.querySelectorAll('.w-tabs, .w-add')].filter(e => e.checkVisibility()).length };
+  })()`);
+  const sizes = [[170, 170], [356, 170], [260, 260], [356, 372], [700, 420]];
+  const expected = { next: ['Now', ['', 'N min left', 'N min left', 'N min left', 'N min left']], focus: ['Top 3', Array(5).fill('1/1')], due: ['Due', Array(5).fill('11 open')] };
+  const bad = new Set();
+  for (const [kind, [title, sides]] of Object.entries(expected)) {
+    await w.set({ kind, colour: 'teal', opacity: 100 });
+    for (const [i, [width, height]] of sizes.entries()) {
+      await w.size(width, height);
+      eq(await state(), { title, side: sides[i], cut: [], wide: false, extras: 0 }, `${kind} at ${width}×${height}`);
+    }
+    for (const theme of ['light', 'dark']) for (const opacity of [100, 70]) {
+      await evaluate(`document.documentElement.dataset.theme = '${theme}'; document.documentElement.style.background = '${theme === 'light' ? 'black' : 'white'}'`);
+      await w.set({ colour: 'amber', opacity });
+      for (const line of await lowContrast('#widget')) bad.add(`${kind} ${theme} ${opacity}%: ${line}`);
+    }
+  }
+  eq([...bad], [], 'hard to read');
+  // Due is today's list, overdue first; the rest is counted, and opens.
+  await w.size(356, 170);
+  const few = await w.titles();
+  ok(few[0] === 'Late' && few.length >= 3 && few.length < 11, `Due lists ${few}`);
+  eq(await evaluate(`document.querySelector('.w-more').textContent`), `+${11 - few.length} more`);
+  await evaluate(`document.querySelector('[data-more]').click()`);
+  eq((await w.titles()).length, 11);
+  // The days are for a Day widget; N adds a task anywhere, for today.
+  await w.set({ kind: 'focus' });
+  await key('2');
+  eq(await w.titles(), ['Ship it']);
+  await key('n');
+  await type('Call the bank');
+  await key('Enter');
+  const { action } = (await w.calls('widget_action')).at(-1);
+  eq([action.kind, action.day], ['quick-add', (await evaluate('Tauri.feed')).today]);
+}));
+
+await test('UI-94 a second widget keeps to itself: its own events, its own tab, and not the first one\'s old position', () => withWidget({ label: 'widget-2', old: 'desktop' }, async w => {
+  eq([...new Set(await evaluate('Object.values(Tauri.to)'))], ['widget-2'], 'it hears what is sent to the others');
+  eq(await w.calls('widget_configure'), [], 'it took the position that belongs to the first widget');
+  await key('3');
+  eq(await evaluate(`[localStorage.getItem('vertex_widget_tab'), localStorage.getItem('vertex_widget_tab:widget-2')]`), [null, 'both']);
+  await evaluate(`localStorage.removeItem('vertex_widget_tab:widget-2'); localStorage.removeItem('vertex_widget_mode')`);
+}));
 
 /* ═════════ U10. Backup ═════════ */
 group('U10. Backup');

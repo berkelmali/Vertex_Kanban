@@ -1,7 +1,7 @@
 //! Rules for what passes between the app window and the desktop widget.
 //! Kept free of Tauri types so it can be unit tested on its own.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Largest feed the app window may publish (two days of tasks fit easily).
@@ -10,6 +10,9 @@ pub const MAX_FEED_BYTES: usize = 256 * 1024;
 pub const FEED_VERSION: u64 = 1;
 /// Longest line the widget's quick add may send (the app's own field has the same limit).
 pub const MAX_QUICK_ADD_CHARS: usize = 240;
+
+/// Longest title a Top 3 tick may name (it is only compared, never stored).
+pub const MAX_TITLE_CHARS: usize = 1000;
 
 /// Checks a feed published by the app window: bounded size, JSON object, known version.
 pub fn validate_feed(raw: &str) -> Result<Value, String> {
@@ -25,7 +28,7 @@ pub fn validate_feed(raw: &str) -> Result<Value, String> {
 }
 
 /// What the widget may ask the app window to do.
-#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Action {
     /// Tick or untick a time block in the person's own day plan.
@@ -35,6 +38,8 @@ pub enum Action {
         block_id: String,
         done: bool,
     },
+    /// Tick or untick a Top 3 item in the person's own day plan; `title` is what the widget showed there.
+    ToggleFocus { date: String, slot: u8, title: String, done: bool },
     /// Add a task to the person's own board, from one line of text; `day` is its due date unless the text has one.
     QuickAdd {
         #[serde(rename = "requestId")]
@@ -59,6 +64,18 @@ impl Action {
                     return Err(format!("not a YYYY-MM-DD date: {date:?}"));
                 }
                 check_id(block_id)
+            }
+            Action::ToggleFocus { date, slot, title, .. } => {
+                if !is_day(date) {
+                    return Err(format!("not a YYYY-MM-DD date: {date:?}"));
+                }
+                if *slot > 2 {
+                    return Err(format!("the Top 3 has no slot {slot}"));
+                }
+                if title.is_empty() || title.chars().count() > MAX_TITLE_CHARS {
+                    return Err("a Top 3 tick names the item's title".into());
+                }
+                Ok(())
             }
             Action::QuickAdd { request_id, day, text } => {
                 if !is_day(day) {
@@ -92,7 +109,7 @@ fn is_day(s: &str) -> bool {
 }
 
 /// Ids are UUIDs or Firestore ids: short, letters, digits, '-' and '_'.
-fn check_id(id: &str) -> Result<(), String> {
+pub fn check_id(id: &str) -> Result<(), String> {
     let ok = !id.is_empty()
         && id.len() <= 128
         && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
@@ -100,10 +117,11 @@ fn check_id(id: &str) -> Result<(), String> {
 }
 
 /// Where the widget sits relative to other windows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     /// Above other windows.
+    #[default]
     Top,
     /// Behind other windows, like a desktop gadget.
     Desktop,
@@ -134,6 +152,49 @@ impl Mode {
             Mode::Normal => HWND_NOTOPMOST,
         }
     }
+}
+
+/// Where a window of this length starts so that it ends on the screen: moved as little as
+/// possible, and never past the screen's own start (one axis, in physical pixels).
+pub fn keep_inside(at: i32, length: u32, screen_at: i32, screen_length: u32) -> i32 {
+    let last = i64::from(screen_at) + i64::from(screen_length) - i64::from(length);
+    i64::from(at).min(last).max(i64::from(screen_at)) as i32
+}
+
+/// A window or a screen, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Area {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Area {
+    fn right(&self) -> i32 {
+        self.x + self.width as i32
+    }
+    fn bottom(&self) -> i32 {
+        self.y + self.height as i32
+    }
+    fn covers(&self, other: &Area) -> bool {
+        self.x < other.right() && other.x < self.right() && self.y < other.bottom() && other.y < self.bottom()
+    }
+    fn holds(&self, other: &Area) -> bool {
+        other.x >= self.x && other.right() <= self.right() && other.y >= self.y && other.bottom() <= self.bottom()
+    }
+}
+
+/// Where a new widget of this size goes: next to a widget that is there (the first of `taken` is asked
+/// first), on the screen and covering none. If there is no such place, just off the first one.
+pub fn free_spot(width: u32, height: u32, taken: &[Area], screen: Area) -> Option<(i32, i32)> {
+    let (w, h) = (width as i32, height as i32);
+    let next_to = |t: &Area| [(t.right() - w, t.bottom()), (t.x - w, t.y), (t.right(), t.y), (t.right() - w, t.y - h)];
+    let free = taken.iter().flat_map(next_to).find(|&(x, y)| {
+        let spot = Area { x, y, width, height };
+        screen.holds(&spot) && !taken.iter().any(|t| t.covers(&spot))
+    });
+    free.or_else(|| taken.first().map(|t| (keep_inside(t.x - 32, width, screen.x, screen.width), keep_inside(t.y + 32, height, screen.y, screen.height))))
 }
 
 // Values from WinUser.h.
@@ -175,6 +236,19 @@ mod tests {
     }
 
     #[test]
+    fn a_top_3_tick_names_its_day_slot_and_title() {
+        let a: Action = serde_json::from_str(r#"{"kind":"toggle-focus","date":"2026-12-07","slot":2,"title":"Ship it","done":true}"#).unwrap();
+        assert!(a.validate().is_ok() && !a.shows_main());
+        let tick = |date: &str, slot: u8, title: &str| Action::ToggleFocus { date: date.into(), slot, title: title.into(), done: true }.validate();
+        assert!(tick("2026-12-07", 0, &"ş".repeat(1000)).is_ok());
+        assert!(tick("today", 0, "x").is_err());
+        assert!(tick("2026-12-07", 3, "x").is_err());
+        assert!(tick("2026-12-07", 0, "").is_err());
+        assert!(tick("2026-12-07", 0, &"x".repeat(1001)).is_err());
+        assert!(serde_json::from_str::<Action>(r#"{"kind":"toggle-focus","date":"2026-12-07","slot":-1,"title":"x","done":true}"#).is_err());
+    }
+
+    #[test]
     fn rejects_unknown_or_malformed_actions() {
         assert!(serde_json::from_str::<Action>(r#"{"kind":"delete-everything"}"#).is_err());
         assert!(serde_json::from_str::<Action>(r#"{"kind":"open-app","extra":1}"#).is_err());
@@ -197,6 +271,35 @@ mod tests {
         assert!(add("r", "2026-12-24", "two\nlines").is_err());
         assert!(add("r", "tomorrow", "x").is_err());
         assert!(add("", "2026-12-24", "x").is_err());
+    }
+
+    #[test]
+    fn a_growing_widget_stays_on_its_screen() {
+        assert_eq!(keep_inside(100, 356, 0, 1920), 100, "nothing to do");
+        assert_eq!(keep_inside(1722, 356, 0, 1920), 1564, "grown past the right edge");
+        assert_eq!(keep_inside(-20, 170, 0, 1920), 0);
+        assert_eq!(keep_inside(-300, 356, -1920, 1920), -356, "a screen left of the main one");
+        assert_eq!(keep_inside(10, 900, 0, 700), 0, "larger than the screen");
+    }
+
+    #[test]
+    fn a_new_widget_goes_next_to_the_others_and_covers_none() {
+        let screen = Area { x: 0, y: 0, width: 1920, height: 1040 };
+        let day = Area { x: 1536, y: 72, width: 356, height: 372 };
+        assert_eq!(free_spot(170, 170, &[], screen), None, "nothing to go next to");
+        assert_eq!(free_spot(170, 170, &[day], screen), Some((1722, 444)), "below, at its right edge");
+        // Three more: each on the screen, none over another.
+        let mut taken = vec![day];
+        for (width, height) in [(170, 170), (356, 170), (356, 372)] {
+            let (x, y) = free_spot(width, height, &taken, screen).unwrap();
+            let new = Area { x, y, width, height };
+            assert!(screen.holds(&new) && !taken.iter().any(|t| t.covers(&new)), "{new:?} over {taken:?}");
+            taken.push(new);
+        }
+        // At the bottom left there is room to the right only, or above.
+        assert_eq!(free_spot(356, 170, &[Area { x: 0, y: 870, width: 170, height: 170 }], screen), Some((170, 870)));
+        // A screen that is full: still on it, and not exactly over the first.
+        assert_eq!(free_spot(356, 372, &[Area { x: 0, y: 0, width: 400, height: 400 }], Area { x: 0, y: 0, width: 420, height: 420 }), Some((0, 32)));
     }
 
     #[test]

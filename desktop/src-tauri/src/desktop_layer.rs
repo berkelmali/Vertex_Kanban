@@ -1,6 +1,6 @@
-//! "On the desktop" for the widget on Windows: it belongs to the desktop, like a gadget.
+//! "On the desktop" for the widgets on Windows: they belong to the desktop, like gadgets.
 //!
-//! The widget is owned by the desktop window (Progman). Windows keeps an owned window above
+//! Such a widget is owned by the desktop window (Progman). Windows keeps an owned window above
 //! its owner, so when Win+D / Show desktop brings the desktop forward the widget comes with it
 //! and stays clickable, and an owned window is left out of the taskbar and Alt+Tab. tao's
 //! "always on bottom" keeps it just above the desktop when it is clicked; `HWND_BOTTOM` puts an
@@ -39,8 +39,8 @@ const SWP_NOACTIVATE: u32 = 0x0010;
 const SWP_NOOWNERZORDER: u32 = 0x0200;
 const SINK: u32 = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
 
-/// The widget while it is on the desktop; 0 otherwise.
-static ON_DESKTOP: AtomicIsize = AtomicIsize::new(0);
+/// The widgets that are on the desktop; 0 is a free place.
+static ON_DESKTOP: [AtomicIsize; super::settings::LABELS.len()] = [const { AtomicIsize::new(0) }; super::settings::LABELS.len()];
 static WATCH: Once = Once::new();
 
 fn desktop_window() -> Hwnd {
@@ -60,13 +60,30 @@ fn tie(hwnd: Hwnd, desktop: Hwnd) {
     }
 }
 
-/// Puts the widget on the desktop, and keeps it there until `leave`.
+/// Notes a window down once, in a free place or that of a window that is gone. False when there is no room.
+/// Callers take turns (the widget lock); only the foreground hook reads at the same time.
+fn note(places: &[AtomicIsize], hwnd: isize, alive: impl Fn(isize) -> bool) -> bool {
+    let held = |p: &&AtomicIsize| p.load(Ordering::SeqCst);
+    if places.iter().any(|p| held(&p) == hwnd) {
+        return true;
+    }
+    let free = places.iter().find(|p| held(p) == 0 || !alive(held(p)));
+    if let Some(place) = free {
+        place.store(hwnd, Ordering::SeqCst);
+    }
+    free.is_some()
+}
+
+/// Puts a widget on the desktop, and keeps it there until `leave`.
 pub fn enter(hwnd: Hwnd) -> Result<(), String> {
     let desktop = desktop_window();
     if desktop.is_null() {
         return Err("the desktop window was not found (is Explorer running?)".into());
     }
-    ON_DESKTOP.store(hwnd as isize, Ordering::SeqCst);
+    // SAFETY: IsWindow takes any value and only says whether it is a window.
+    if !note(&ON_DESKTOP, hwnd as isize, |h| unsafe { IsWindow(h as Hwnd) } != 0) {
+        return Err("there are too many widgets on the desktop".into());
+    }
     tie(hwnd, desktop);
     WATCH.call_once(|| {
         std::thread::spawn(watch_foreground);
@@ -74,9 +91,11 @@ pub fn enter(hwnd: Hwnd) -> Result<(), String> {
     Ok(())
 }
 
-/// Takes the widget off the desktop: an ordinary, unowned window again.
+/// Takes a widget off the desktop: an ordinary, unowned window again.
 pub fn leave(hwnd: Hwnd) {
-    let _ = ON_DESKTOP.compare_exchange(hwnd as isize, 0, Ordering::SeqCst, Ordering::SeqCst);
+    for place in &ON_DESKTOP {
+        let _ = place.compare_exchange(hwnd as isize, 0, Ordering::SeqCst, Ordering::SeqCst);
+    }
     // SAFETY: hwnd is a live window of this process; an owner of 0 means none.
     unsafe {
         if !GetWindow(hwnd, GW_OWNER).is_null() {
@@ -108,12 +127,30 @@ fn watch_foreground() {
 
 /// Another window came forward (or the desktop did): back down, onto the current desktop.
 unsafe extern "system" fn on_foreground(_: *mut c_void, _: u32, _: Hwnd, _: i32, _: i32, _: u32, _: u32) {
-    let widget = ON_DESKTOP.load(Ordering::SeqCst) as Hwnd;
-    if widget.is_null() || IsWindow(widget) == 0 {
+    let desktop = desktop_window();
+    if desktop.is_null() {
         return;
     }
-    let desktop = desktop_window();
-    if !desktop.is_null() {
-        tie(widget, desktop);
+    for place in &ON_DESKTOP {
+        let widget = place.load(Ordering::SeqCst) as Hwnd;
+        if !widget.is_null() && IsWindow(widget) != 0 {
+            tie(widget, desktop);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_widget_has_a_place_and_only_one() {
+        let places = [const { AtomicIsize::new(0) }; 2];
+        let held = || places.iter().map(|p| p.load(Ordering::SeqCst)).collect::<Vec<_>>();
+        assert!(note(&places, 7, |_| true) && note(&places, 7, |_| true) && note(&places, 8, |_| true));
+        assert_eq!(held(), [7, 8]);
+        assert!(!note(&places, 9, |_| true), "a third in two places");
+        assert!(note(&places, 9, |h| h != 7), "the place of a window that is gone is free");
+        assert_eq!(held(), [9, 8]);
     }
 }
