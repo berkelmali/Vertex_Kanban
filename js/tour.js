@@ -45,16 +45,16 @@ const Tour = (() => {
   /* How each scene begins and how it rests. The approver cannot see your plan, so
      "Planned" is gone once the company is there. */
   const STATES = [
-    [{ world: true }, {}],
+    [{}, {}],
     [{}, {}],
     [{ card: card('todo') }, { card: card('todo') }],
     [{ card: card('inprogress') }, { card: card('inprogress', { planned: true }), planner: true }],
     [{ card: card('inprogress', { planned: true }) }, { card: card('inreview', { team: true }) }],
-    [{ card: card('inreview', { team: true }) }, { card: card('done', { team: true, approved: true }), end: true }]
+    [{ card: card('inreview', { team: true }) }, { card: card('done', { team: true, approved: true }) }]
   ];
 
   function stateAt(index, phase = 'start') {
-    const s = { card: null, world: false, planner: false, end: false, ...STATES[index][phase === 'rest' ? 1 : 0] };
+    const s = { card: null, planner: false, ...STATES[index][phase === 'rest' ? 1 : 0] };
     // In Review exists only on company boards.
     const columns = s.card?.team ? ['todo', 'inprogress', 'inreview', 'done'] : ['todo', 'inprogress', 'done'];
     return { columns, ...s, card: s.card && { ...s.card } };
@@ -105,6 +105,7 @@ const Tour = (() => {
      The frame is built once per opening, so the caption's live region stays in place
      while scenes change inside it. */
   const $ = id => document.getElementById(id);
+  const inTour = selector => $('tour').querySelector(selector);
   const COLUMN_TITLES = { todo: 'To Do', inprogress: 'In Progress', inreview: 'In Review', done: 'Done' };
   const COLUMN_COLORS = { todo: 'todo', inprogress: 'progress', inreview: 'review', done: 'done' }; // --status-*
   const DAY_HOURS = [9, 10, 11];
@@ -209,49 +210,47 @@ const Tour = (() => {
   /** Puts one scene on the stage as it stands, without motion. */
   function draw(index, phase) {
     const root = $('tour');
-    const q = selector => root.querySelector(selector);
     const scene = SCENES[index];
     clearStage();
     at = index;
     root.dataset.scene = scene.id;
     root.dataset.steps = steps;
-    q('.tour-count').textContent = `${index + 1} / ${SCENES.length}`;
-    q('.tour-title').textContent = scene.title;
+    inTour('.tour-count').textContent = `${index + 1} / ${SCENES.length}`;
+    inTour('.tour-title').textContent = scene.title;
     // Only when it is another one: a live region would say the same words again.
-    if (q('.tour-caption').textContent !== scene.caption) q('.tour-caption').textContent = scene.caption;
+    if (inTour('.tour-caption').textContent !== scene.caption) inTour('.tour-caption').textContent = scene.caption;
     // There from the start of the last scene, though not to be seen (style.css): the stage keeps its size when they come up.
-    q('.tour-end').hidden = scene.id !== 'end';
-    q('.tour-end').innerHTML = scene.id === 'end' ? endHtml() : '';
+    inTour('.tour-end').hidden = scene.id !== 'end';
+    inTour('.tour-end').innerHTML = scene.id === 'end' ? endHtml() : '';
     // A move is made on the scene's outcome so far: only a playing film starts from the beginning.
     setStage(stateAt(index, phase === 'playing' ? 'start' : 'rest'));
     if (phase !== 'playing') standStill();
-    q('[data-tour="back"]').disabled = index === 0;
-    q('[data-tour="forward"]').disabled = index === SCENES.length - 1;
-    q('[data-tour="steps"]').setAttribute('aria-pressed', steps);
-    q('[data-tour="pause"]').disabled = steps;
+    inTour('[data-tour="back"]').disabled = index === 0;
+    inTour('[data-tour="forward"]').disabled = index === SCENES.length - 1;
+    inTour('[data-tour="steps"]').setAttribute('aria-pressed', steps);
+    inTour('[data-tour="pause"]').disabled = steps;
     showPause();
     setPhase(phase);
   }
 
   /** The board and the day plan in the given state. */
   function setStage(state) {
-    const q = selector => $('tour').querySelector(selector);
     const shown = shownTask();
     const typing = SCENES[at].move === 'type';
-    const board = q('.board');
+    const board = inTour('.board');
     board.dataset.columns = state.columns.length;
     board.innerHTML = state.columns.map(status => columnHtml(status,
       state.card?.status === status ? [cardHtml(shown, state.card)] : [],
       typing && status === 'todo' ? QUICK_ADD : '')).join('');
-    q('.tour-day').hidden = !state.planner;
-    q('.tour-day').innerHTML = state.planner ? dayHtml(shown, state.card.planned) : '';
+    inTour('.tour-day').hidden = !state.planner;
+    inTour('.tour-day').innerHTML = state.planner ? dayHtml(shown, state.card.planned) : '';
     showColumn();
     keepFocus();
   }
 
   /** Stacked or narrow boards scroll: this brings the column in question into view. */
   function showColumn() {
-    const board = onStage('.board');
+    const board = inTour('.board');
     const column = board.querySelector('.task-card')?.closest('.column') || board.firstElementChild;
     board.scrollTo(column.offsetLeft - 16, column.offsetTop - 12);
   }
@@ -259,7 +258,7 @@ const Tour = (() => {
   /** A long title or a low screen can leave the button the hint names below the edge: scrolls just far enough. */
   function showButton() {
     if ($('tour').dataset.phase !== 'waiting') return;
-    const button = onStage('.board [data-tour]');
+    const button = inTour('.board [data-tour]');
     const scroller = button.closest(stacked() ? '.board' : '.column-body');
     if (!scroller) return; // Add stands below its column's cards
     const hidden = boxOf(button).top + button.offsetHeight + 14 - boxOf(scroller).top - scroller.clientHeight;
@@ -275,9 +274,9 @@ const Tour = (() => {
     root.dataset.phase = phase;
     shownAt = performance.now();
     root.querySelectorAll('[data-tour="word"]').forEach(b => { b.hidden = !typing; });
-    root.querySelector('[data-tour="do"]').hidden = !waiting;
+    inTour('[data-tour="do"]').hidden = !waiting;
     // The film goes on by itself.
-    root.querySelector('[data-tour="next"]').hidden = !steps || waiting || at === SCENES.length - 1;
+    inTour('[data-tour="next"]').hidden = !steps || waiting || at === SCENES.length - 1;
     const field = typedField();
     if (field) field.readOnly = !typing; // while it types itself
     if (typing) { field.value = readTask(EXAMPLE).title; preview(); }
@@ -291,20 +290,20 @@ const Tour = (() => {
       using. The hint is said once: with what the focus comes to, or as a live region when the focus stays where it is. */
   function showHint(move, waiting) {
     const root = $('tour');
-    const hint = root.querySelector('.tour-hint');
+    const hint = inTour('.tour-hint');
     root.removeAttribute('aria-describedby');
     if (!waiting) {
       hint.setAttribute('aria-live', 'polite');
       hint.textContent = '';
       keepFocus();
       // At the end, unless you are using something else, it goes to the first way on.
-      if (root.dataset.phase === 'rest' && document.activeElement === root) root.querySelector('.tour-end button')?.focus({ preventScroll: true });
+      if (root.dataset.phase === 'rest' && document.activeElement === root) inTour('.tour-end button')?.focus({ preventScroll: true });
       return;
     }
     // On a touch screen a focused field would open the keyboard over the tour, unless you tapped it.
     const field = hasMouse() || document.activeElement === typedField() ? '.quick-add-input' : null;
     const selector = { type: field, move: '.task-card', approve: '[data-tour="approve"]' }[move];
-    const target = selector ? root.querySelector(selector) : root;
+    const target = selector ? inTour(selector) : root;
     // The field counts as new even with the focus on it: you have only just gone there (focusin).
     const there = target === document.activeElement && !target.matches('input');
     const stays = there || onMessage();
@@ -328,7 +327,7 @@ const Tour = (() => {
 
   /** The column the card belongs in next. */
   function lightTarget() {
-    if (SCENES[at].move === 'move') $('tour').querySelector('.column[data-status="inprogress"]').classList.add('drop-ok');
+    if (SCENES[at].move === 'move') inTour('.column[data-status="inprogress"]').classList.add('drop-ok');
   }
 
   /* ── Player ──
@@ -354,7 +353,7 @@ const Tour = (() => {
     return done;
   }
 
-  const wait = ms => play($('tour').querySelector('.tour-stage'), [], { duration: ms });
+  const wait = ms => play(inTour('.tour-stage'), [], { duration: ms });
 
   const pause = () => { held = true; syncPause(); };
   const resume = () => { held = false; syncPause(); };
@@ -369,7 +368,7 @@ const Tour = (() => {
   }
 
   function showPause() {
-    const button = $('tour').querySelector('[data-tour="pause"]');
+    const button = inTour('[data-tour="pause"]');
     $('tour').dataset.paused = still();
     button.innerHTML = still() ? PLAY_ICON : PAUSE_ICON;
     button.setAttribute('aria-label', still() ? 'Play' : 'Pause');
@@ -379,8 +378,8 @@ const Tour = (() => {
   async function perform(before) {
     const { id, move } = SCENES[at];
     try {
-      play($('tour').querySelector('.tour-caption'), APPEAR, { duration: T.glide, easing: EASE });
-      onStage('.tour-camera').style.visibility = ''; // the still first scene and the closing hide it
+      play(inTour('.tour-caption'), APPEAR, { duration: T.glide, easing: EASE });
+      inTour('.tour-camera').style.visibility = ''; // the still first scene and the closing hide it
       if (id !== 'open') { // which starts in the dark
         lightsUp();
         frame(id, T.camera);
@@ -394,7 +393,7 @@ const Tour = (() => {
     if (move) setPhase('waiting');
     else if (at === SCENES.length - 1) {
       setPhase('rest');
-      play(onStage('.tour-end'), APPEAR, { duration: T.glide, easing: EASE });
+      play(inTour('.tour-end'), APPEAR, { duration: T.glide, easing: EASE });
       reframe(); // the window may have changed on the way
     }
     else goTo(at + 1);
@@ -406,7 +405,7 @@ const Tour = (() => {
     run++;
     moving.forEach(a => a.finish());
     clearCopies();
-    onStage('.tour-3d').innerHTML = ''; // the opening may still have been fading
+    inTour('.tour-3d').innerHTML = ''; // the opening may still have been fading
     frame(SCENES[at].id);
     resume();
     setPhase('waiting');
@@ -414,7 +413,6 @@ const Tour = (() => {
 
   /* ── Movement ── */
   const APPEAR = [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }];
-  const onStage = selector => $('tour').querySelector(selector);
 
   /** Where an element lies on the set (inside .tour-camera), however the camera looks at it. */
   function boxOf(el) {
@@ -430,12 +428,12 @@ const Tour = (() => {
 
   /** Where everything on the stage is now. */
   function places() {
-    const board = onStage('.board');
-    const day = onStage('.tour-day');
+    const board = inTour('.board');
+    const day = inTour('.tour-day');
     const card = board.querySelector('.task-card');
     const field = board.querySelector('.quick-add');
     return {
-      set: boxOf(onStage('.tour-set')),
+      set: boxOf(inTour('.tour-set')),
       columns: Object.fromEntries([...board.children].map(c => [c.dataset.status, boxOf(c)])),
       card: card && { status: card.closest('.column').dataset.status, box: boxOf(card) },
       field: field && boxOf(field),
@@ -455,13 +453,13 @@ const Tour = (() => {
     copy.classList.add('tour-copy');
     copy.inert = true;
     Object.assign(copy.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
-    onStage('.tour-camera').append(copy);
+    inTour('.tour-camera').append(copy);
     return copy;
   }
 
   function clearCopies() {
     $('tour').querySelectorAll('.tour-copy').forEach(copy => copy.remove());
-    onStage('.board').classList.remove('gliding');
+    inTour('.board').classList.remove('gliding');
   }
 
   // Where a flight ends: just as the board's own landing of a card begins (cardLand, cardTurn), or flat.
@@ -499,11 +497,11 @@ const Tour = (() => {
 
   /** Takes the stage from how it was to how it is drawn now. */
   async function carry(before) {
-    const board = onStage('.board');
+    const board = inTour('.board');
     board.classList.add('gliding'); // no scroll bars while columns pass each other
     const now = places();
     const all = [];
-    if (before.set.width !== now.set.width) all.push(glide(onStage('.tour-slab'), before.set, now.set)); // the board under the columns
+    if (before.set.width !== now.set.width) all.push(glide(inTour('.tour-slab'), before.set, now.set)); // the board under the columns
     [...board.children].forEach(column => {
       const from = before.columns[column.dataset.status];
       const to = now.columns[column.dataset.status];
@@ -518,7 +516,7 @@ const Tour = (() => {
       all.push(fly(card, from, now.card.box, now.card.status === 'done' ? 'turned' : 'landed'));
       all.push(play(card, [{ opacity: 0 }, { opacity: 0 }], { duration: T.fly }));
     } else if (moved) land(); // you have dropped it here
-    if (now.day && !before.day) all.push(play(onStage('.tour-day'), [{ opacity: 0, transform: AWAY }, { opacity: 1, transform: 'none' }], { duration: T.glide, easing: EASE }));
+    if (now.day && !before.day) all.push(play(inTour('.tour-day'), [{ opacity: 0, transform: AWAY }, { opacity: 1, transform: 'none' }], { duration: T.glide, easing: EASE }));
     if (before.day && !now.day) all.push(play(copyOf(before.day.el, before.day.box), [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: AWAY }], { duration: T.glide, easing: 'ease-in', fill: 'forwards' }));
     await inScene(Promise.all(all)); // often nothing has to move
     clearCopies();
@@ -535,8 +533,8 @@ const Tour = (() => {
 
   /** A copy of the card goes into its hour of the day plan. */
   async function flyToDay() {
-    const card = onStage('.board .task-card');
-    await fly(card, boxOf(card), boxOf(onStage('.tour-day [data-hour="10"] .hour-slot')), 'flat');
+    const card = inTour('.board .task-card');
+    await fly(card, boxOf(card), boxOf(inTour('.tour-day [data-hour="10"] .hour-slot')), 'flat');
     clearCopies();
   }
 
@@ -563,8 +561,8 @@ const Tour = (() => {
   /** How far to shift the set and how much to enlarge it, for these elements to fill the stage without leaving it. */
   function aim(els, scale) {
     if (stacked()) return { x: 0, y: 0, k: 1 };
-    const stage = onStage('.tour-stage');
-    const camera = onStage('.tour-camera');
+    const stage = inTour('.tour-stage');
+    const camera = inTour('.tour-camera');
     const boxes = els.map(boxOf);
     const left = Math.min(...boxes.map(b => b.left));
     const top = Math.min(...boxes.map(b => b.top));
@@ -579,7 +577,7 @@ const Tour = (() => {
 
   /** Moves the camera to one or more elements; without a time it is there at once. */
   function focusOn(els, scale, tilt = 0, turn = 0, ms = 0) {
-    const camera = onStage('.tour-camera');
+    const camera = inTour('.tour-camera');
     const from = getComputedStyle(camera).transform;
     const { x, y, k } = aim([].concat(els), scale);
     const to = stacked() ? 'none' : `rotateX(${tilt}deg) rotateY(${turn}deg) scale(${k}) translate(${x}px,${y}px)`;
@@ -590,12 +588,12 @@ const Tour = (() => {
   function frame(name, ms) {
     shot = name;
     const [what, scale, tilt, turn] = SHOTS[name];
-    return focusOn(what.map(onStage).filter(el => el?.checkVisibility()), scale, tilt, turn, ms); // not every one is there all the time
+    return focusOn(what.map(inTour).filter(el => el?.checkVisibility()), scale, tilt, turn, ms); // not every one is there all the time
   }
 
   /** Changes how much of a layer shows: the dark ground, the 3D board, the flat one. */
   function fade(selector, to, duration, delay = 0) {
-    const el = onStage(selector);
+    const el = inTour(selector);
     const from = getComputedStyle(el).opacity;
     el.style.opacity = to;
     return play(el, [{ opacity: from }, { opacity: to }], { duration, delay, fill: 'backwards' });
@@ -605,13 +603,13 @@ const Tour = (() => {
   function lightsUp() {
     fade('.tour-dark', 0, T.lights);
     fade('.tour-camera', 1, T.lights / 2);
-    fade('.tour-3d', 0, T.lights / 2).then(() => { onStage('.tour-3d').innerHTML = ''; }, () => {});
+    fade('.tour-3d', 0, T.lights / 2).then(() => { inTour('.tour-3d').innerHTML = ''; }, () => {});
   }
 
   /** Builds the 3D board as the opening or the closing shows it; it keeps that look while the next scene fades it out. */
   function build(part) {
-    onStage('.tour-3d').dataset.part = part;
-    onStage('.tour-3d').innerHTML = SignInScene.markup();
+    inTour('.tour-3d').dataset.part = part;
+    inTour('.tour-3d').innerHTML = SignInScene.markup();
   }
 
   /** How the 3D board can stand: small and steep in the distance, as on the sign-in page, or flat
@@ -619,9 +617,9 @@ const Tour = (() => {
       down on its side. */
   function stands() {
     const side = stacked();
-    const stage = onStage('.tour-stage');
-    const set = boxOf(onStage('.tour-set'));
-    const { k } = aim([onStage('.tour-set')], SHOTS.open[1]);
+    const stage = inTour('.tour-stage');
+    const set = boxOf(inTour('.tour-set'));
+    const { k } = aim([inTour('.tour-set')], SHOTS.open[1]);
     const size = Math.min(stage.offsetWidth / 660, stage.offsetHeight / 490);
     return {
       far: { y: 0, tilt: 68, turn: -58, z: 33, sx: size * .5, sy: size * .5 },
@@ -637,15 +635,15 @@ const Tour = (() => {
   /** The 3D board and the flat one make the same move, one over the other, so that one can become the other. */
   function swing(from, to, duration, easing) {
     shot = null;
-    const set = boxOf(onStage('.tour-set'));
-    const { x, y } = aim([onStage('.tour-set')], 1);
+    const set = boxOf(inTour('.tour-set'));
+    const { x, y } = aim([inTour('.tour-set')], 1);
     const side = stacked();
     const [across, down] = side ? ['sy', 'sx'] : ['sx', 'sy'];
     const size = { sx: 500, sy: 340 }; // of the 3D board
     const flat = s => `${lay(s, side ? s.turn - 90 : s.turn)} translateZ(${s.z}px) scale(${s[across] * size[across] / set.width},${s[down] * size[down] / set.height}) translate(${x}px,${y}px)`;
     const move = (selector, at) => {
-      onStage(selector).style.transform = at(to);
-      return play(onStage(selector), [{ transform: at(from) }, { transform: at(to) }], { duration, easing });
+      inTour(selector).style.transform = at(to);
+      return play(inTour(selector), [{ transform: at(from) }, { transform: at(to) }], { duration, easing });
     };
     move('.tour-camera', flat);
     return move('.scene-world', solid);
@@ -663,10 +661,10 @@ const Tour = (() => {
   function standStill() {
     const { id } = SCENES[at];
     const opening = id === 'open';
-    onStage('.tour-dark').style.opacity = opening || id === 'end' ? 1 : 0;
-    onStage('.tour-3d').style.opacity = opening ? 1 : 0;
-    onStage('.tour-3d').innerHTML = '';
-    Object.assign(onStage('.tour-camera').style, { opacity: opening ? 0 : 1, transform: '', visibility: opening ? 'hidden' : '' });
+    inTour('.tour-dark').style.opacity = opening || id === 'end' ? 1 : 0;
+    inTour('.tour-3d').style.opacity = opening ? 1 : 0;
+    inTour('.tour-3d').innerHTML = '';
+    Object.assign(inTour('.tour-camera').style, { opacity: opening ? 0 : 1, transform: '', visibility: opening ? 'hidden' : '' });
     if (opening) { build(id); pose3d(); }
   }
 
@@ -715,7 +713,7 @@ const Tour = (() => {
       await wait(T.land);
       lightTarget();
       const up = 'perspective(900px) translateZ(70px) rotateX(-6deg) rotateY(7deg)';
-      play(onStage('.board .task-card'), [{ transform: 'none' }, { transform: up, offset: .4 }, { transform: up, offset: .6 }, { transform: 'none' }], { duration: T.move * .8, easing: 'ease-in-out' });
+      play(inTour('.board .task-card'), [{ transform: 'none' }, { transform: up, offset: .4 }, { transform: up, offset: .6 }, { transform: 'none' }], { duration: T.move * .8, easing: 'ease-in-out' });
       await wait(T.move);
     },
 
@@ -729,7 +727,7 @@ const Tour = (() => {
       await wait(T.beat);
       await flyToDay();
       setStage(rest);
-      ['.tour-block', '.flag-today'].forEach(planned => play(onStage(planned), POP, { duration: T.stamp, easing: EASE }));
+      ['.tour-block', '.flag-today'].forEach(planned => play(inTour(planned), POP, { duration: T.stamp, easing: EASE }));
       frame('planned', T.camera);
       await whole;
     },
@@ -747,22 +745,22 @@ const Tour = (() => {
 
     end: async () => {
       await change(stateAt(at, 'rest'));
-      play(onStage('.flag-stamp'), stamp(), { duration: T.stamp, delay: T.turn + T.beat, fill: 'backwards' });
+      play(inTour('.flag-stamp'), stamp(), { duration: T.stamp, delay: T.turn + T.beat, fill: 'backwards' });
       await wait(T.turn / 2);
       frame('stamp', T.camera);
       await wait(T.camera);
       // Built while the picture stands still, and just not to be seen: building it takes a moment.
       build('end');
-      onStage('.tour-3d').style.opacity = .01;
-      onStage('.scene-world').style.transform = solid(stands().flat);
+      inTour('.tour-3d').style.opacity = .01;
+      inTour('.scene-world').style.transform = solid(stands().flat);
       await wait(T.seen);
       await frame('open', T.camera);
       const { flat, pose } = stands(); // again: the window may have another size by now
-      onStage('.tour-3d').style.opacity = 1; // it lies right under the flat board, which now fades
+      inTour('.tour-3d').style.opacity = 1; // it lies right under the flat board, which now fades
       fade('.tour-dark', 1, T.away * .7);
       fade('.tour-camera', 0, T.away * .3, T.away * .2);
       await swing(flat, pose, T.away, SWING);
-      onStage('.tour-camera').style.visibility = 'hidden';
+      inTour('.tour-camera').style.visibility = 'hidden';
     }
   };
   const POP = [{ opacity: 0, transform: 'scale(.6)' }, { opacity: 1, transform: 'scale(1.08)', offset: .6 }, { opacity: 1, transform: 'none' }];
@@ -789,12 +787,12 @@ const Tour = (() => {
     finishMove();
   }
 
-  const typedField = () => $('tour').querySelector('.quick-add-input');
+  const typedField = () => inTour('.quick-add-input');
 
   /** The line under the field says what the text will become, as on the board. */
   function preview() {
     const typed = readTask(typedField().value);
-    $('tour').querySelector('.quick-hint').textContent = typed ? describe(typed) : '';
+    inTour('.quick-hint').textContent = typed ? describe(typed) : '';
   }
 
   function addWord(word) {
@@ -808,7 +806,7 @@ const Tour = (() => {
     e.preventDefault();
     takeOver();
     const typed = readTask(typedField().value);
-    if (!typed) { $('tour').querySelector('.quick-hint').textContent = 'Type a title for the task'; return; }
+    if (!typed) { inTour('.quick-hint').textContent = 'Type a title for the task'; return; }
     task = typed;
     finishMove();
   }
@@ -816,7 +814,7 @@ const Tour = (() => {
   /* ── The hint asks again ──
      Once after a card is put in the wrong place, and once if nothing happens for a while. */
   function pulse() {
-    const hint = $('tour').querySelector('.tour-hint');
+    const hint = inTour('.tour-hint');
     clearTimeout(pulseTimer);
     hint.classList.remove('pulse');
     void hint.offsetWidth; // so that it can start over
@@ -842,7 +840,7 @@ const Tour = (() => {
   function cardMove() {
     const { move } = SCENES[at];
     const button = { move: 'start', approve: 'approve' }[move];
-    return button && $('tour').querySelector(`.board [data-tour="${button}"]`) ? move : null;
+    return button && inTour(`.board [data-tour="${button}"]`) ? move : null;
   }
 
   // Everything in the tour that the card window covers.
@@ -864,16 +862,16 @@ const Tour = (() => {
           </div>
         </div>
       </div>`);
-    $('tour').querySelector(`.tour-sheet [data-tour="${action}"]`).focus();
+    inTour(`.tour-sheet [data-tour="${action}"]`).focus();
   }
 
-  const sheet = () => $('tour').querySelector('.tour-sheet');
+  const sheet = () => inTour('.tour-sheet');
 
   function closeSheet() {
     if (!sheet()) return;
     covered().forEach(el => { el.inert = false; });
-    $('tour').querySelector('.tour-veil').remove();
-    $('tour').querySelector('.task-card').focus({ preventScroll: true });
+    inTour('.tour-veil').remove();
+    inTour('.task-card').focus({ preventScroll: true });
   }
 
   /** The second half of a double-click or double-tap falls on what the first one brought up: the card window, the end's buttons
@@ -959,14 +957,14 @@ const Tour = (() => {
     idleTimer = 0;
     dragging = null;
     closeSheet();
-    $('tour').querySelector('.board').classList.remove('is-dragging'); // the cards and columns are redrawn
-    $('tour').querySelector('.tour-hint').classList.remove('pulse');
+    inTour('.board').classList.remove('is-dragging'); // the cards and columns are redrawn
+    inTour('.tour-hint').classList.remove('pulse');
   }
 
   /* ── Ways on ── */
   function watchAgain() {
     task = null;
-    onStage('.tour-3d').style.opacity = 0; // the opening's 3D board comes out of the dark, not out of this one
+    inTour('.tour-3d').style.opacity = 0; // the opening's 3D board comes out of the dark, not out of this one
     restarted = true;
     goTo(0);
   }

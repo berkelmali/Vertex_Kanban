@@ -1947,13 +1947,13 @@ await test('UC-T1 the tour reads a line like quick add does; an empty one is no 
 await test('UC-T2 every scene has one start and one end; In Review comes only with the company', async () => {
   const T = newWorld().run('Tour');
   eq(T.SCENES.map(s => [s.id, s.move]), [['open', null], ['type', 'type'], ['move', 'move'], ['day', null], ['team', 'approve'], ['end', null]]);
-  const at = (i, phase) => { const s = T.stateAt(i, phase); return [s.columns.length, s.card && [s.card.status, s.card.planned, s.card.team, s.card.approved], s.world, s.planner, s.end]; };
-  eq([at(0, 'start'), at(0, 'rest')], [[3, null, true, false, false], [3, null, false, false, false]]);
-  eq([at(1, 'start'), at(1, 'rest')], [[3, null, false, false, false], [3, null, false, false, false]]);
-  eq([at(2, 'start'), at(2, 'rest')], [[3, ['todo', false, false, false], false, false, false], [3, ['todo', false, false, false], false, false, false]]);
-  eq([at(3, 'start'), at(3, 'rest')], [[3, ['inprogress', false, false, false], false, false, false], [3, ['inprogress', true, false, false], false, true, false]]);
-  eq([at(4, 'start'), at(4, 'rest')], [[3, ['inprogress', true, false, false], false, false, false], [4, ['inreview', false, true, false], false, false, false]]);
-  eq([at(5, 'start'), at(5, 'rest')], [[4, ['inreview', false, true, false], false, false, false], [4, ['done', false, true, true], false, false, true]]);
+  const at = (i, phase) => { const s = T.stateAt(i, phase); return [s.columns.length, s.card && [s.card.status, s.card.planned, s.card.team, s.card.approved], s.planner]; };
+  eq([at(0, 'start'), at(0, 'rest')], [[3, null, false], [3, null, false]]);
+  eq([at(1, 'start'), at(1, 'rest')], [[3, null, false], [3, null, false]]);
+  eq([at(2, 'start'), at(2, 'rest')], [[3, ['todo', false, false, false], false], [3, ['todo', false, false, false], false]]);
+  eq([at(3, 'start'), at(3, 'rest')], [[3, ['inprogress', false, false, false], false], [3, ['inprogress', true, false, false], true]]);
+  eq([at(4, 'start'), at(4, 'rest')], [[3, ['inprogress', true, false, false], false], [4, ['inreview', false, true, false], false]]);
+  eq([at(5, 'start'), at(5, 'rest')], [[4, ['inreview', false, true, false], false], [4, ['done', false, true, true], false]]);
   eq(T.stateAt(4, 'rest').columns, ['todo', 'inprogress', 'inreview', 'done']);
 });
 
