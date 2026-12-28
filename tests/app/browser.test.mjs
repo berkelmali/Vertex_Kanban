@@ -176,6 +176,9 @@ async function closeDetails() {
   await settle();
 }
 
+/** The app has started: every script has run and it shows the sign-in page or the workspace. (The boot overlay alone says nothing: it is not up yet while scripts load.) */
+const ready = `!document.getElementById('bootOverlay').classList.contains('active') && (document.getElementById('authView').classList.contains('active') || document.getElementById('appView').classList.contains('active'))`;
+
 let boards = 0;
 /** A new personal board: To Do holds Alpha, Beta and Gamma, In Progress holds Delta. */
 async function freshBoard(density = 'comfort') {
@@ -214,7 +217,6 @@ try {
   // Local mode, so the test never talks to Firebase.
   await send('Page.addScriptToEvaluateOnNewDocument', { source: "try { sessionStorage.setItem('vertex_mode', 'local'); } catch (e) {}" });
   await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
-  const ready = `!document.getElementById('bootOverlay').classList.contains('active') && (document.getElementById('authView').classList.contains('active') || document.getElementById('appView').classList.contains('active'))`;
   await until(ready, 'the app to start', 30000);
   ok(await evaluate(`matchMedia('(hover: hover) and (pointer: fine)').matches`), `${BROWSER} does not report a mouse (hover: hover, pointer: fine)`);
   await evaluate(`document.getElementById('demoBtn').click()`);
@@ -894,7 +896,7 @@ async function withWidget({ width = 356, height = 372, settings = {}, old = null
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
     await send('Emulation.clearDeviceMetricsOverride');
     await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
-    await until(`typeof AuthManager !== 'undefined' && !document.getElementById('bootOverlay').classList.contains('active')`, 'the app again', 30000);
+    await until(ready, 'the app again', 30000);
   }
 }
 
