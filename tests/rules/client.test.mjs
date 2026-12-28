@@ -136,6 +136,25 @@ await check('C4 a manager makes a company board and deletes it; the owner delete
   ok(!(await stored('projects', a)) && !(await stored('projects', b)) && !(await stored('members', `${org}_mert`)), 'something is left');
 });
 
+await check('C6 closing the day with a handover note on a company task; the owner reads it', async () => {
+  const board = worked(olga.ProjectManager.create({ name: 'Website', scope: 'org', orgId: org }), 'board').project.id;
+  const task = worked(olga.TaskManager.create({ projectId: board, title: 'API', assigneeIds: ['can'] }), 'task').task.id;
+  await olga.saved();
+  can.AuthManager.setActiveOrg(org);
+  await until(() => can.TaskManager.getById(task) && can.DataStore.boardLoaded(board), 'the task');
+  const today = can.Utils.dayStr();
+  worked(can.PersonalPlanner.addTaskToDay(task, today, 9, { silent: true }), 'plan');
+  await can.saved();
+  ok(can.PersonalPlanner.handoverTasks(today).length === 1, 'the task is not offered');
+  worked(can.PersonalPlanner.rollOver(today, { silent: true }), 'close');
+  const r = await can.PersonalPlanner.leaveNotes([{ taskId: task, text: 'API done, test at 11:00' }]);
+  ok(r.sent === 1 && !r.failed.length, 'the note was not saved');
+  await can.saved();
+  const note = () => olga.TaskManager.getComments(task).find(c => c.kind === 'handover');
+  await until(note, 'the note at the owner');
+  ok(note().text === 'API done, test at 11:00' && note().userId === 'can', 'a different note');
+});
+
 console.log('Shared board');
 await check('C5 share a personal board: one joins by link, one by Vertex ID; roles change, both leave, it is private again', async () => {
   const board = worked(olga.ProjectManager.create({ name: 'Weekend' }), 'board').project.id;

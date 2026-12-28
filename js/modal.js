@@ -51,10 +51,21 @@ const ModalController = (() => {
       }
     });
 
+    $('handoverCancel').addEventListener('click', () => closeHandover(null));
+    $('handoverOk').addEventListener('click', submitHandover);
+    $('handoverList').addEventListener('input', e => handoverTyped.set(draftKey(e.target.dataset.taskId), e.target.value));
+    $('handoverList').addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      const next = handoverFields()[handoverFields().indexOf(e.target) + 1];
+      if (next && !e.ctrlKey && !e.metaKey) next.focus(); else submitHandover();
+    });
+
     initMemberPicker();
 
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
+      if ($('handoverOverlay').classList.contains('active')) { closeHandover(null); return; }
       if ($('promptOverlay').classList.contains('active')) { closePrompt(null); return; }
       if ($('confirmOverlay').classList.contains('active')) { closeConfirm(); return; }
       if (!leaveTaskModal()) return;
@@ -315,7 +326,8 @@ const ModalController = (() => {
     submit: { icon: '📤', verb: 'sent it for review' },
     approve: { icon: '✅', verb: 'approved it' },
     revision: { icon: '🔁', verb: 'requested a revision' },
-    request: { icon: '✋', verb: 'requested a change' }
+    request: { icon: '✋', verb: 'requested a change' },
+    handover: { icon: '🌙', verb: 'left a handover note' }
   };
 
   /* ── Comment box ──
@@ -327,6 +339,13 @@ const ModalController = (() => {
     waiting: 'Waiting for the connection. Your text stays here until it is saved.',
     failed: 'Not saved. Your text is still here, so you can try again.'
   };
+
+  /** Puts a text that could not be saved elsewhere into a task's comment box, after what is already there. */
+  function keepDraft(taskId, text) {
+    const old = drafts.get(draftKey(taskId))?.text;
+    drafts.set(draftKey(taskId), { text: old ? `${old}\n${text}` : text, state: 'failed' });
+    if (detailTaskId === taskId) paintComposer();
+  }
 
   function paintComposer() {
     const input = $('commentInput');
@@ -693,8 +712,38 @@ const ModalController = (() => {
     if (resolve) resolve(value);
   }
 
+  /* ── Handover notes (closing the day) ── */
+  let handoverResolve = null;
+  const handoverTyped = new Map(); // draftKey(taskId) → text, so cancelling loses nothing
+  const handoverFields = () => [...$('handoverList').querySelectorAll('.form-input')];
+
+  /** Asks for one optional line per task. Resolves with the filled ones [{ taskId, text }], or null when cancelled. */
+  function askHandover(tasks) {
+    if (handoverResolve) closeHandover(null);
+    $('handoverList').innerHTML = tasks.map(t => `
+      <label class="handover-row"><strong>${esc(t.title)}</strong> <span class="muted small">${esc(ProjectManager.getById(t.projectId)?.name || '')}</span>
+        <input class="form-input" type="text" data-task-id="${esc(t.id)}" maxlength="${TaskManager.HANDOVER_MAX}" value="${esc(handoverTyped.get(draftKey(t.id)) || '')}" placeholder="e.g. API done, to be tested tomorrow at 11:00" autocomplete="off">
+      </label>`).join('');
+    $('handoverOverlay').classList.add('active');
+    setTimeout(() => handoverFields()[0]?.focus(), 150);
+    return new Promise(resolve => { handoverResolve = resolve; });
+  }
+
+  function submitHandover() {
+    const notes = handoverFields().map(f => ({ taskId: f.dataset.taskId, text: f.value.trim() }));
+    notes.forEach(n => handoverTyped.delete(draftKey(n.taskId)));
+    closeHandover(notes.filter(n => n.text));
+  }
+
+  function closeHandover(notes) {
+    $('handoverOverlay').classList.remove('active');
+    const resolve = handoverResolve;
+    handoverResolve = null;
+    if (resolve) resolve(notes);
+  }
+
   return {
-    init, openTaskModal, closeTaskModal, openProjectModal, closeProjectModal, openDetailModal, closeDetailModal,
+    init, keepDraft, askHandover, openTaskModal, closeTaskModal, openProjectModal, closeProjectModal, openDetailModal, closeDetailModal,
     refreshDetail, isDetailOpen, showConfirm, deleteQuestion, prompt
   };
 })();

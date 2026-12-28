@@ -1002,6 +1002,66 @@ await test('UC-L7 closing the day changes only your own plan', async () => {
   eq(w.DataStore.get('plans', `${pia}_${tomorrow}`).blocks.map(x => x.id), ['b1']);
 });
 
+/** Can (employee) signed in, with a company task from Olga, one for Ece only, a personal task, and a plan for today. */
+async function handover() {
+  const { w, orgId, project } = await company();
+  const task = (title, people, more = {}) => w.TaskManager.create({ projectId: project.id, title, assigneeIds: people, ...more }).task;
+  const can = id(w, 'can.employee');
+  const api = task('API', [can]);
+  const design = task('Design', [can, id(w, 'zeynep.employee')]);
+  const ece = task('Only for Ece', [id(w, 'ece.employee')]);
+  const finished = task('Finished', [can]);
+  w.DataStore.update('tasks', finished.id, { status: 'done' });
+  await as(w, 'can@t.io');
+  const mine = w.ProjectManager.create({ name: 'Mine', scope: 'personal' }).project;
+  const own = w.TaskManager.create({ projectId: mine.id, title: 'Own' }).task;
+  const today = w.Utils.dayStr();
+  w.DataStore.put('plans', { id: `${can}_${today}`, userId: can, date: today, todos: [], notes: '',
+    top: [{ text: '', taskId: design.id, done: false }, slot('Free text'), null],
+    blocks: [block('b1', 9, 'API', api.id, true), block('b2', 10, 'API again', api.id), block('b3', 11, 'Own', own.id),
+      block('b4', 12, 'Finished', finished.id), block('b5', 13, 'Ece', ece.id), block('b6', 14, 'Gone', 'no-such-task'), block('b7', 15, 'Lunch')] });
+  return { w, P: w.PersonalPlanner, T: w.TaskManager, can, api, design, ece, own, finished, today };
+}
+const inbox = (w, taskId) => w.DataStore.find('notifications', n => n.taskId === taskId && n.type === 'comment');
+
+await test('UC-L8 a handover note can be left on each open company task of the day, ticked or not, and on nothing else', async () => {
+  const { P, today } = await handover();
+  eq(P.handoverTasks(today).map(t => t.title), ['API', 'Design']);
+  eq(P.handoverTasks('2020-01-01'), []);
+});
+
+await test('UC-L9 the note is one line in the task\'s activity, for the people who see the task; the others on it hear about it', async () => {
+  const { w, T, P, can, design, today } = await handover();
+  const before = JSON.stringify(P.getPlan(today));
+  const r = T.addHandover(design.id, '  API is done,\n\ttest it at 11:00  ');
+  ok(r.ok, r.msg);
+  ok(await r.saved, 'not saved');
+  const [note] = T.getComments(design.id).filter(c => c.kind === 'handover');
+  eq([note.text, note.userId], ['API is done, test it at 11:00', can]);
+  eq(note.visibleTo, w.DataStore.get('tasks', design.id).visibleTo);
+  eq(inbox(w, design.id).map(n => n.recipientId).sort(), [id(w, 'olga.owner'), id(w, 'zeynep.employee')].sort());
+  ok(inbox(w, design.id).every(n => /handover/.test(n.text) && n.detail === note.text), 'the notification does not say what it is');
+  eq(JSON.stringify(P.getPlan(today)), before, 'the plan changed');
+});
+
+await test('UC-L10 an empty or too long note, or one on a personal, hidden or finished task, is refused', async () => {
+  const { w, T, api, own, ece, finished } = await handover();
+  const count = () => w.DataStore.find('comments', c => c.kind === 'handover').length;
+  for (const [taskId, text] of [[api.id, ' \n '], [api.id, 'x'.repeat(T.HANDOVER_MAX + 1)], [own.id, 'Hi'], [ece.id, 'Hi'], [finished.id, 'Hi'], ['nope', 'Hi']]) ok(!T.addHandover(taskId, text).ok, `${taskId}: ${text.slice(0, 5)}`);
+  eq(count(), 0);
+  ok(T.addHandover(api.id, 'x'.repeat(T.HANDOVER_MAX)).ok, 'the longest allowed note was refused');
+});
+
+await test('UC-L11 a note the server refuses leaves no trace and nobody hears of it; the caller learns which one', async () => {
+  const { w, P, T, api, design } = await handover();
+  const real = w.DataStore.saved;
+  w.DataStore.saved = (name, docId) => (w.DataStore.get(name, docId).taskId === api.id ? Promise.resolve(false) : real(name, docId));
+  const r = await P.leaveNotes([{ taskId: api.id, text: 'Lost?' }, { taskId: design.id, text: 'Kept' }]);
+  eq([r.sent, r.failed], [1, [{ taskId: api.id, text: 'Lost?' }]]);
+  eq([T.getComments(api.id).filter(c => c.kind === 'handover').length, inbox(w, api.id).length], [0, 0]);
+  eq(T.getComments(design.id).filter(c => c.kind === 'handover').map(c => c.text), ['Kept']);
+});
+
 /* ═════════ M. Quiet hours ═════════ */
 group('M. Quiet hours: your working window and focus');
 
@@ -1673,7 +1733,7 @@ group('Links in text');
 /** What linkText made of a text: [address, shown text] of every link. */
 const linksIn = (w, text) => [...w.Utils.linkText(text).matchAll(/<a [^>]*href="([^"]*)"[^>]*>([^<]*)<\/a>/g)].map(m => [m[1], m[2]]);
 
-await test('UC-L1 addresses in a text become links that open in a new tab; the rest of the text stays as typed', async () => {
+await test('UC-Q1 addresses in a text become links that open in a new tab; the rest of the text stays as typed', async () => {
   const { Utils } = newWorld();
   eq(Utils.linkText('See https://example.com/a?b=1&c=2 and <b>'),
     'See <a class="text-link" href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">https://example.com/a?b=1&amp;c=2</a> and &lt;b&gt;');
@@ -1684,7 +1744,7 @@ await test('UC-L1 addresses in a text become links that open in a new tab; the r
   for (const empty of ['', null, undefined]) eq(Utils.linkText(empty), '');
 });
 
-await test('UC-L2 a link ends where the address ends: sentence marks, brackets, quotes and Turkish suffixes stay outside', async () => {
+await test('UC-Q2 a link ends where the address ends: sentence marks, brackets, quotes and Turkish suffixes stay outside', async () => {
   const w = newWorld();
   const only = text => linksIn(w, text).map(l => l[1]);
   eq(only('Bak: https://a.test/x. Sonra https://b.test, https://c.test! https://d.test?'), ['https://a.test/x', 'https://b.test', 'https://c.test', 'https://d.test']);
@@ -1694,7 +1754,7 @@ await test('UC-L2 a link ends where the address ends: sentence marks, brackets, 
   eq(only('https://a.test/çalışma?q=ş'), ['https://a.test/çalışma?q=ş']);
 });
 
-await test('UC-L3 what only looks like an address stays text', async () => {
+await test('UC-Q3 what only looks like an address stays text', async () => {
   const w = newWorld();
   for (const text of ['example.com', 'ada@www.example.com', 'http://', 'https://...', 'www.', 'www.x', 'www..com', 'xhttps://a.test', 'awww.a.test', 'v1.2.3', 'and/or', 'https:/a.test']) {
     eq(linksIn(w, text), [], text);

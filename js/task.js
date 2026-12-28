@@ -19,6 +19,7 @@ const TaskManager = (() => {
   const fail = msg => ({ ok: false, msg });
 
   const COMMENT_MAX = 2000; // firestore.rules refuses longer ones
+  const HANDOVER_MAX = 200;
 
   /* ── Deleted, but can still be undone (personal boards) ──
      The task is hidden at once and really deleted, with its comments, when the Undo toast
@@ -479,12 +480,31 @@ const TaskManager = (() => {
     const body = String(text || '').trim();
     if (!body) return fail('Write a comment first');
     if (body.length > COMMENT_MAX) return fail(`A comment can have up to ${COMMENT_MAX} characters`);
+    return say(task, 'comment', body, 'commented on');
+  }
+
+  /** One line on a company task about where the work stands, left when closing the day. Returns what addComment does. */
+  function addHandover(id, text) {
+    const task = getById(id);
+    if (!canHandOver(task)) return fail('You cannot leave a handover note on this task');
+    const body = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!body) return fail('Write a note first');
+    if (body.length > HANDOVER_MAX) return fail(`A handover note can have up to ${HANDOVER_MAX} characters`);
+    return say(task, 'handover', body, 'left a handover note on');
+  }
+
+  /** An open company task you can see. */
+  function canHandOver(task) {
+    return !!task && task.scope === 'org' && task.status !== 'done' && PermissionGuard.canComment(task);
+  }
+
+  function say(task, kind, body, told) {
     const u = me();
-    const comment = addActivity(id, 'comment', body);
+    const comment = addActivity(task.id, kind, body);
     // People hear about it only once it is really stored; one that was refused leaves no trace.
     const settled = stored => {
       if (!stored) DataStore.discard('comments', comment.id);
-      else if (task.scope !== 'personal' && me() === u) notify(watchers(task), 'comment', task, 'commented on', body.slice(0, 140));
+      else if (task.scope !== 'personal' && me() === u) notify(watchers(task), 'comment', task, told, body.slice(0, 200));
       return stored;
     };
     const stored = DataStore.saved('comments', comment.id);
@@ -593,11 +613,11 @@ const TaskManager = (() => {
   }
 
   return {
-    STATUS_LABELS, PRIORITY_LABELS, STATUSES, COMMENT_MAX, statusesFor,
+    STATUS_LABELS, PRIORITY_LABELS, STATUSES, COMMENT_MAX, HANDOVER_MAX, statusesFor,
     getAll, getById, getVisible, getByProject, getAssignedTo, getAwaitingMyReview,
     getChildren, getChainStats, getFamilyIds,
     create, duplicate, update, moveTask, submitForReview, approve, requestRevision, requestChange,
-    addComment, getComments, deleteTask, finishDeletes, settleDeletes, deleteByProject, isOverdue, isDueSoon, watchers,
+    addComment, addHandover, canHandOver, getComments, deleteTask, finishDeletes, settleDeletes, deleteByProject, isOverdue, isDueSoon, watchers,
     computeVisibleTo, refreshOrgVisibility, setAssignees
   };
 })();

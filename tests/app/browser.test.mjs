@@ -980,6 +980,80 @@ await test('UI-32 a link in a review note opens only the link, not the task behi
   }
 });
 
+/* ═════════ U12. Handover note ═════════ */
+group('U12. Handover note');
+
+await test('UI-33 Close the day asks for handover notes on company tasks: keyboard, cancel keeps the text, notes land on the tasks', async () => {
+  const { today, tomorrow } = await freshDay();
+  const ids = await evaluate(`(() => {
+    const me = AuthManager.getCurrentUser().userId;
+    const orgId = AuthManager.getActiveOrgId();
+    const project = ProjectManager.create({ name: 'Handover check', scope: 'org', orgId }).project;
+    const made = ['First', 'Second'].map(title => TaskManager.create({ projectId: project.id, title: title + ' <b>task</b>', assigneeIds: [me] }).task.id);
+    made.forEach((t, i) => PersonalPlanner.addTaskToDay(t, '${today}', 16 + i, { silent: true }));
+    document.getElementById('toastContainer').innerHTML = '';
+    App.renderView();
+    return made;
+  })()`);
+  const open = () => evaluate(`document.getElementById('handoverOverlay').classList.contains('active')`);
+  const field = i => `#handoverList .form-input[data-task-id="${ids[i]}"]`;
+  const notes = i => evaluate(`TaskManager.getComments('${ids[i]}').filter(c => c.kind === 'handover').map(c => c.text)`);
+  await scrollTo(CLOSE_DAY);
+  await click(await centre(CLOSE_DAY));
+  ok(await open(), 'the notes were not asked for');
+  eq(await evaluate(`[...document.querySelectorAll('#handoverList label strong')].map(l => l.textContent)`), ['First <b>task</b>', 'Second <b>task</b>']);
+  await until(`document.activeElement === document.querySelector(${JSON.stringify(field(0))})`, 'the first field to be ready');
+  await type('Half done');
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`Theme.set('${theme}')`);
+    await settle();
+    eq(await lowContrast('#handoverOverlay'), [], `hard to read in ${theme}`);
+  }
+  await evaluate(`Theme.set('light')`);
+  await key('Escape');
+  ok(!(await open()), 'Escape did not close it');
+  eq([await blockIds(tomorrow), await notes(0)], ['', []], 'cancelling closed the day');
+  await click(await centre(CLOSE_DAY));
+  eq(await evaluate(`document.querySelector(${JSON.stringify(field(0))}).value`), 'Half done', 'cancelling lost the text');
+  await until(`document.activeElement === document.querySelector(${JSON.stringify(field(0))})`, 'the first field again');
+  await key('Enter');
+  ok(await open() && await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(field(1))})`), 'Enter should go to the next task');
+  await key('Enter');
+  ok(!(await open()), 'Enter in the last field should close the day');
+  await until(`/Handover note left on 1 task/.test(document.getElementById('toastContainer').textContent)`, 'the message about the note');
+  ok(!/New Comment/.test(await evaluate(`document.getElementById('toastContainer').textContent`)), 'your own note is announced as someone\'s comment');
+  eq([await notes(0), await notes(1)], [['Half done'], []], 'an empty field should leave nothing');
+  ok((await evaluate(`PersonalPlanner.getPlan('${tomorrow}').blocks.length`)) === 4, 'the open work did not move');
+
+  await evaluate(`ModalController.openDetailModal('${ids[0]}')`);
+  await settle();
+  ok(/left a handover note/.test(await evaluate(`document.querySelector('#detailBody .kind-handover').textContent`)), 'the activity does not say what it is');
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`Theme.set('${theme}')`);
+    await settle();
+    eq(await lowContrast('#detailBody'), [], `the task is hard to read in ${theme}`);
+  }
+  await evaluate(`Theme.set('light')`);
+  await closeDetails();
+});
+
+await test('UI-34 a note that could not be saved waits in the task\'s comment box, after what was already there', async () => {
+  const task = await evaluate(`TaskManager.getAll().find(t => t.title.startsWith('First <b>')).id`);
+  await evaluate(`(() => {
+    ModalController.openDetailModal('${task}');
+    const i = document.getElementById('commentInput'); i.value = 'My draft'; i.dispatchEvent(new Event('input', { bubbles: true }));
+    ModalController.closeDetailModal();
+    window.realSaved = DataStore.saved; DataStore.saved = () => Promise.resolve(false);
+    document.getElementById('toastContainer').innerHTML = '';
+    return PersonalPlanner.leaveNotes([{ taskId: '${task}', text: 'Call them' }]).then(() => { DataStore.saved = window.realSaved; });
+  })()`);
+  ok(/comment box/.test(await evaluate(`document.getElementById('toastContainer').textContent`)), 'nothing says where the text is');
+  await evaluate(`ModalController.openDetailModal('${task}')`);
+  eq(await evaluate(`document.getElementById('commentInput').value`), 'My draft\nCall them');
+  await evaluate(`(() => { const i = document.getElementById('commentInput'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await closeDetails();
+});
+
 /* ═════════ U4. App Check under the site's CSP ═════════ */
 group('U4. App Check');
 

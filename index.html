@@ -447,6 +447,19 @@
     </div>
   </div>
 
+  <!-- ═══════════ CLOSE THE DAY: HANDOVER NOTES ═══════════ -->
+  <div class="confirm-overlay" id="handoverOverlay">
+    <div class="confirm-dialog prompt-dialog handover-dialog" role="dialog" aria-modal="true" aria-labelledby="handoverTitle" aria-describedby="handoverMsg">
+      <h4 id="handoverTitle">🌙 Close the day</h4>
+      <p id="handoverMsg">Where does the work stand? Leave a line on today's company tasks if you like; empty ones are skipped. Everyone who can see the task can read its note. Your plan stays private.</p>
+      <div class="handover-list" id="handoverList"></div>
+      <div class="confirm-actions">
+        <button class="btn btn-ghost" id="handoverCancel">Cancel</button>
+        <button class="btn btn-primary" id="handoverOk">Close the day</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ═══════════ TASK DETAIL MODAL ═══════════ -->
   <div class="modal-overlay" id="taskDetailModal">
     <div class="modal modal-detail">

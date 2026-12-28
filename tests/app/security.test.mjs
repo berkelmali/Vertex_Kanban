@@ -696,4 +696,23 @@ await test('SEC-33 a text made to be slow to read is still handled at once', asy
   ok(Date.now() - start < 2000, `took ${Date.now() - start} ms`);
 });
 
+/* ═════════ S12. Handover notes ═════════ */
+group('S12. Handover notes');
+
+await test('SEC-34 a handover note tells nothing about your plan, and no one without the task can read it', async () => {
+  const { w, project } = await company();
+  const task = w.TaskManager.create({ projectId: project.id, title: 'Payroll', assigneeIds: [id(w, 'mert.manager')] }).task;
+  await as(w, 'mert@t.io');
+  w.PersonalPlanner.addTaskToDay(task.id, w.Utils.dayStr(), 17, { silent: true });
+  await w.PersonalPlanner.leaveNotes([{ taskId: task.id, text: '<img src=x onerror=alert(1)> done' }]);
+  const note = w.DataStore.find('comments', c => c.kind === 'handover')[0];
+  eq(Object.keys(note).sort(), ['createdAt', 'id', 'kind', 'projectId', 'taskId', 'text', 'userId', 'visibleTo']);
+  ok(!note.visibleTo.includes(id(w, 'can.employee')), 'Can may read a note on a task Can cannot see');
+  ok(!w.DataStore.find('notifications', n => n.recipientId === id(w, 'can.employee') && n.taskId === task.id).length, 'Can was told');
+  const sent = JSON.stringify(w.DataStore.find('notifications', n => n.taskId === task.id));
+  ok(!/17:00|"hour"|blocks/.test(sent), 'the plan is in the notification');
+  await as(w, 'can@t.io');
+  ok(!w.TaskManager.addHandover(task.id, 'x').ok, 'Can wrote on a task Can cannot see');
+});
+
 process.exit(summary() ? 1 : 0);
