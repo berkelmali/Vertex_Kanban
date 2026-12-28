@@ -212,6 +212,7 @@ debug app under a test identity (`io.github.berkelmali.vertex.smoke-…`, one pe
 WebView2 profile, so it can run next to an installed Vertex and never sees your account; it
 signs in to the on-device demo company only. It moves the mouse for a moment to drag a card and
 presses Win+D twice (your windows hide and come back), so leave the mouse and keyboard alone.
+That goes for `--quiet` too: it opens menus, and a key or click of yours can land in one.
 
 ```bash
 cd desktop && npm run smoke                 # builds and tests the debug app

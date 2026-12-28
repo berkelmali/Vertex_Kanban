@@ -2,7 +2,7 @@
 // WebView2 DevTools protocol and checks the result with Windows itself.
 //
 //   npm run smoke                 builds the debug app under a test identity and runs it
-//   npm run smoke -- --quiet      the same without the mouse and Win+D checks (a window still opens)
+//   npm run smoke -- --quiet      the same without the mouse and Win+D checks (windows and menus still come to the front)
 //   npm run smoke -- <path.exe>   any other build (close Vertex first: it shares the identity)
 //
 // It never touches your account or settings: the debug build gets its own identity (its own
@@ -10,6 +10,7 @@
 // the on-device demo company only, and it stops if it finds a cloud account signed in.
 // It moves the mouse for a moment to drag a card, and presses Win+D twice (your windows hide and
 // come back) to check the widget on the desktop: leave the mouse and keyboard alone while it runs.
+// That goes for --quiet too: a key or click of yours can land in a menu it has open.
 // It opens one tab in your browser (a page on this computer) to check links; you can close it.
 
 import { spawn, execFileSync } from 'node:child_process';
