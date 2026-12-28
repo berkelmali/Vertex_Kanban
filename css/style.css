@@ -1131,9 +1131,10 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
 @media(min-width:769px){.tour .board .column{min-width:220px}}
 .tour-foot{flex-shrink:0;padding:12px 24px 26px;text-align:center}
 .tour-caption{font-size:clamp(18px,2.4vw,26px);font-weight:700;line-height:1.3;text-wrap:balance}
-.tour-hint{font-size:13.5px;color:var(--text-secondary);margin-top:6px}
-.tour-hint:empty{display:none}
+.tour-hint{font-size:13.5px;line-height:1.5;min-height:1.5em;color:var(--text-secondary);margin-top:6px} /* its line is kept, so the stage does not jump when it comes */
 .tour-controls{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:12px;min-height:40px;align-items:center}
+.tour-actions [data-tour="pause"]{width:36px;padding-inline:0}
+.tour-actions [aria-pressed="true"]{border-color:var(--accent-cyan);color:var(--text-primary);background:var(--tint-accent)}
 .tour .quick-add .btn{flex-shrink:0;margin:3px}
 .tour .task-card-title{min-width:0;overflow-wrap:anywhere}
 .tour .task-card:focus-within .task-card-actions{overflow:visible} /* or the button's focus ring is cut off */
@@ -1144,6 +1145,13 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
 .tour-block span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden} /* clamped inside the padding */
 /* The hint asks again: after a wrong drop, or when nothing happens. */
 .tour-hint.pulse{color:var(--text-primary);font-weight:600;animation:tourPulse .7s var(--ease-spring) 2}
+/* The film itself is played by js/tour.js; here is what else could move. */
+.tour .task-card{animation:none}
+.tour .quick-hint{display:block;min-height:22px} /* kept free while the field types itself */
+.tour-copy{position:fixed!important;margin:0!important;z-index:20;pointer-events:none}
+.tour[data-paused="true"] *,.tour[data-paused="true"] *::before,.tour[data-paused="true"] *::after{animation-play-state:paused!important;transition:none!important}
+.tour[data-steps="true"] *,.tour[data-steps="true"] *::before,.tour[data-steps="true"] *::after{animation:none!important;transition:none!important}
+@media(min-width:769px){.tour .board.gliding{overflow:hidden}}
 @keyframes tourPulse{50%{transform:scale(1.05)}}
 @media(prefers-reduced-motion:reduce){.tour-hint.pulse{animation:none}}
 /* The card window. */
@@ -1221,6 +1229,7 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
   .tour-camera{max-height:none}
   .tour .column-body{min-height:104px}
   .tour-foot{padding:10px 16px 18px}
+  .tour-controls{min-height:44px}
   .tour-camera{flex-direction:column}
   .tour-day{width:auto;align-self:stretch;margin:0 16px}
   .tour-day h3{margin-bottom:6px}
