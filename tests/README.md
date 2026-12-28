@@ -2,7 +2,7 @@
 
 Five suites, all runnable from the project root.
 
-The use cases take over two minutes and the browser suite about a minute. `VERTEX_ONLY=<regex>` runs only the
+The use cases take about a minute and the browser suite about two. `VERTEX_ONLY=<regex>` runs only the
 tests of those two (and of the security and desktop suites) whose name matches, so a slow suite can be split into
 parts that run side by side, each in its own terminal (every browser run has its own browser, port and profile):
 
@@ -12,7 +12,8 @@ VERTEX_ONLY='UI-([1-9]|[1-4][0-9]) ' node tests/app/browser.test.mjs
 VERTEX_ONLY='UI-([5-8][0-9]) ' node tests/app/browser.test.mjs
 ```
 
-In PowerShell set it first: `$env:VERTEX_ONLY = 'UC-[A-G]'`. Keep the space at the end of the browser patterns,
+In PowerShell set it first, `$env:VERTEX_ONLY = 'UC-[A-G]'`, and clear it afterwards, `Remove-Item Env:VERTEX_ONLY`,
+or every later run in that window stays filtered. Keep the space at the end of the browser patterns,
 and check that the passed counts of the parts add up to the whole.
 
 ## 1. Management use cases (`tests/app`)
@@ -257,21 +258,21 @@ keyboard are not used, and nothing appears on screen.
 | UI-35 | Company badges, avatars and the task form's name tags are readable (WCAG AA) on each of the 8 avatar colours, light and dark; UI-12 sees only the colours the random ids pick |
 | UI-36…37 | A repeating task from the form to its next one and back with Undo; company tasks do not offer it; readable in both themes |
 | UI-50 | The How to Use tour opens from the sidebar button, `H`, Ctrl+K and the sign-in page; Escape closes it and gives focus back |
-| UI-51 | While the tour is open the app behind it takes no keys and no focus; `H` is in the shortcuts window |
+| UI-51 | While the tour is open the app behind it takes no keys and no focus, not even in a card menu left open; what was inert before stays so; `H` is in the shortcuts window |
 | UI-52 | Step by step, Next and "Do it for me" alone lead to the end; back and forward show the same scenes |
 | UI-53 | The tour goes on with what you typed and forgets it on closing; an empty line says so; markup and long words stay text |
 | UI-54 | With the mouse: a wrong column gives the card back, In Progress takes it, Approve finishes |
 | UI-55 | With the keyboard alone, from `H` to the end, the card window included |
-| UI-56 | On a phone: tap the words and Add, the card and Start, the card and Approve; every button is big enough to tap |
+| UI-56 | On a phone: tap the words and Add, the card and Start, the card and Approve; while the card is to be moved, every button shown is big enough to tap |
 | UI-57 | The film runs by itself, waits at each move, and stands still while paused or hidden |
 | UI-58 | Fast skipping and closing halfway leave one scene and no running animation |
 | UI-59 | With reduced motion the tour starts step by step and nothing moves |
 | UI-60 | The film opens and closes on the 3D board and moves the camera; the boxes stay 3D |
-| UI-61 | The end offers what fits: your board when signed in, an account or the demo when not |
-| UI-62 | A message shows above the tour and leads out of it; a page change and sign-out close it; live updates do not |
+| UI-61 | The end offers what fits: your board when signed in, which then has the focus, an account or the demo when not |
+| UI-62 | A message shows above the tour and leads out of it, also to the page that is there already; a task opened from the desktop widget, a page change and sign-out close it; live updates do not |
 | UI-63 | The tour's card is built like the real one: new, in review and approved |
 | UI-64 | What the tour teaches works on the real board: quick add, Approve, and tap with Start or Approve |
-| UI-65 | A whole tour writes nothing to the browser's storage and breaks no security rule |
+| UI-65 | A whole tour writes nothing to the browser's storage, and the Content-Security-Policy blocks nothing in it |
 | UI-66 | Every scene fits and is readable on phones (also on their side), a tablet and laptops; contrast in light and dark |
 | UI-67 | When nothing happens the hint asks again, once, but not during a drag or under the card window |
 | UI-68 | A drag, a double-click, a held Escape or closing with the card window open leaves nothing behind |
@@ -286,9 +287,11 @@ keyboard are not used, and nothing appears on screen.
 | UI-77 | The end's buttons wait for the scene to rest, take the focus unless you are using something else, and a held key presses none |
 | UI-78 | A message's Undo leaves the tour open; buttons the sign-in page does not offer are not offered |
 | UI-79 | The end's buttons fit under the picture on every screen, big enough to tap, with the keys shown only beside a mouse |
-| UI-80 | The page behind the tour neither scrolls nor shows a scroll bar, and is where you left it afterwards |
+| UI-80 | The page behind the tour neither scrolls nor shows a scroll bar of its own, and is where you left it afterwards |
 | UI-81 | The second half of a double-click on Watch again does not skip the opening scene |
-| UI-82 | On a touch screen a quick second tap presses none of the end's buttons, nor Next after Watch again; a later one does |
+| UI-82 | On a touch screen a quick second tap presses neither "Go to my board" at the end nor Next after Watch again; a later one does |
+| UI-83 | The hint of a move is said once: with what the focus comes to, or as a live region when the focus stays where it is (on touch) |
+| UI-84 | `Shift` + `→` moves the tour's card wherever the focus is, but not from a button of the top bar or on another scene |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in
@@ -318,6 +321,9 @@ Checked the same way: the code was broken on purpose, one break at a time, and t
 | The tour no longer stops keys from reaching the app | UI-51 |
 | A skipped scene's animations not cancelled | UI-58 |
 | A message that leads somewhere no longer closes the tour | UI-62 |
+| A task opened from the desktop widget no longer closes the tour | UI-62 |
+| What was inert before the tour not remembered | UI-51 |
+| The hint always a live region | UI-83 |
 | Closing keeps the tour's content | UI-51, UI-58 |
 | The tour writing to `localStorage` | UC-T4, UI-65 |
 | The page behind the tour left scrollable | UI-80 |

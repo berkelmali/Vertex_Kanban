@@ -1698,56 +1698,59 @@ const toEnd = async () => { await openTour(); for (let i = 0; i < 5; i++) await 
 const endButtons = () => evaluate(`[...document.querySelectorAll('#tour .tour-end [data-tour]')].map(b => b.textContent.trim())`);
 
 await test('UI-61 the end offers what fits: your board when signed in, which then has the focus, an account or the demo when not', async () => {
-  await toEnd();
-  eq(await endButtons(), ['Go to my board', 'Watch again']);
-  await press1('again'); eq((await tour()).scene, 'open'); await key('Escape');
-  await evaluate(`Router.go('today')`); await until(`document.body.dataset.view === 'today'`, 'Today');
-  await key('h'); for (let i = 0; i < 5; i++) await press1('forward'); await tourAt('end', 'rest');
-  await press1('board'); await until(`document.body.dataset.view === 'board'`, 'the board');
-  eq([(await tour()).open, await focused(), await inertParts()], [false, 'board', []], 'from another page');
-  await signOut();
-  const fromSignIn = async () => { await scrollTo('#authTourBtn'); await click(await centre('#authTourBtn')); for (let i = 0; i < 5; i++) await press1('forward'); await tourAt('end', 'rest'); };
-  await fromSignIn();
-  eq(await endButtons(), ['Create an account', 'Try the demo company', 'Watch again']);
-  await press1('signup');
-  eq(await evaluate(`[document.getElementById('tour').hidden, document.getElementById('registerForm').classList.contains('hidden')]`), [true, false]);
-  eq([await focused(), await inertParts()], ['regName', []]);
-  await evaluate(`document.getElementById('loginTab').click()`);
-  await fromSignIn(); await press1('demo');
-  await until(`document.getElementById('appView').classList.contains('active')`, 'the demo');
-  eq([(await tour()).open, await inertParts()], [false, []]);
+  try {
+    await toEnd();
+    eq(await endButtons(), ['Go to my board', 'Watch again']);
+    await press1('again'); eq((await tour()).scene, 'open'); await key('Escape');
+    await evaluate(`Router.go('today')`); await until(`document.body.dataset.view === 'today'`, 'Today');
+    await key('h'); for (let i = 0; i < 5; i++) await press1('forward'); await tourAt('end', 'rest');
+    await press1('board'); await until(`document.body.dataset.view === 'board'`, 'the board');
+    eq([(await tour()).open, await focused(), await inertParts()], [false, 'board', []], 'from another page');
+    await signOut();
+    const fromSignIn = async () => { await scrollTo('#authTourBtn'); await click(await centre('#authTourBtn')); for (let i = 0; i < 5; i++) await press1('forward'); await tourAt('end', 'rest'); };
+    await fromSignIn();
+    eq(await endButtons(), ['Create an account', 'Try the demo company', 'Watch again']);
+    await press1('signup');
+    eq(await evaluate(`[document.getElementById('tour').hidden, document.getElementById('registerForm').classList.contains('hidden')]`), [true, false]);
+    eq([await focused(), await inertParts()], ['regName', []]);
+    await evaluate(`document.getElementById('loginTab').click()`);
+    await fromSignIn(); await press1('demo');
+    await until(`document.getElementById('appView').classList.contains('active')`, 'the demo');
+    eq([(await tour()).open, await inertParts()], [false, []]);
+  } finally { await evaluate(`Tour.close()`); if (await evaluate(`!AuthManager.getCurrentUser()`)) await signInDemo(); }
 });
 
 await test('UI-62 a toast shows above the tour and leads out of it; a task opened from the widget, page change and sign-out close it; live updates do not', async () => {
-  const ids = await freshBoard();
-  await evaluate(`document.querySelector('${card('Alpha')}').focus()`);
-  await key('h');
-  await evaluate(`DataStore.put('tasks', { ...TaskManager.getById('${ids.Alpha}'), title: 'Renamed elsewhere' })`); await settle();
-  eq([(await tour()).open, await evaluate(`document.getElementById('tour').contains(document.activeElement)`)], [true, true], 'a live update took the focus');
-  await key('Escape');
-  eq(await focused(), 'tourBtn', 'the redrawn card is gone, so focus belongs on the button');
-  await noToasts(); await key('h');
-  await evaluate(`NotificationManager.showToast('info', 'Look at this', '${ids.Beta}')`); await settle();
-  const at = await centre('#toastContainer .toast');
-  ok(await evaluate(`!!document.elementFromPoint(${at.x}, ${at.y}).closest('.toast')`), 'the toast is under the tour');
-  await click(at);
-  eq([(await tour()).open, (await boardState()).detailOpen, await inertParts()], [false, true, []], 'same board, so the address did not change');
-  // The desktop widget opens a task without a message.
-  await closeDetails(); await key('h');
-  await evaluate(`App.openTask('no-such-task')`); await settle();
-  eq((await tour()).open, true, 'a task that cannot be opened closed the tour');
-  await evaluate(`App.openTask('${ids.Beta}')`); await settle();
-  eq([(await tour()).open, (await boardState()).detailOpen, await inertParts()], [false, true, []], 'the task opened under the tour');
-  await closeDetails(); await noToasts(); await key('h');
-  await evaluate(`location.hash = '#/today'`); await until(`document.body.dataset.view === 'today'`, 'Today');
-  eq([(await tour()).open, await inertParts()], [false, []], 'page change');
-  // A message that only carries a link, to the page that is there already.
-  await key('h'); await evaluate(`NotificationManager.showToast('info', 'See your day', null, null, '#/today')`); await settle();
-  await click(await centre('#toastContainer .toast'));
-  eq([(await tour()).open, await inertParts()], [false, []], 'a link to the same page');
-  await key('h'); await signOut();
-  eq([(await tour()).open, await inertParts()], [false, []], 'sign-out');
-  await signInDemo();
+  try {
+    const ids = await freshBoard();
+    await evaluate(`document.querySelector('${card('Alpha')}').focus()`);
+    await key('h');
+    await evaluate(`DataStore.put('tasks', { ...TaskManager.getById('${ids.Alpha}'), title: 'Renamed elsewhere' })`); await settle();
+    eq([(await tour()).open, await evaluate(`document.getElementById('tour').contains(document.activeElement)`)], [true, true], 'a live update took the focus');
+    await key('Escape');
+    eq(await focused(), 'tourBtn', 'the redrawn card is gone, so focus belongs on the button');
+    await noToasts(); await key('h');
+    await evaluate(`NotificationManager.showToast('info', 'Look at this', '${ids.Beta}')`); await settle();
+    const at = await centre('#toastContainer .toast');
+    ok(await evaluate(`!!document.elementFromPoint(${at.x}, ${at.y}).closest('.toast')`), 'the toast is under the tour');
+    await click(at);
+    eq([(await tour()).open, (await boardState()).detailOpen, await inertParts()], [false, true, []], 'same board, so the address did not change');
+    // The desktop widget opens a task without a message.
+    await closeDetails(); await key('h');
+    await evaluate(`App.openTask('no-such-task')`); await settle();
+    eq((await tour()).open, true, 'a task that cannot be opened closed the tour');
+    await evaluate(`App.openTask('${ids.Beta}')`); await settle();
+    eq([(await tour()).open, (await boardState()).detailOpen, await inertParts()], [false, true, []], 'the task opened under the tour');
+    await closeDetails(); await noToasts(); await key('h');
+    await evaluate(`location.hash = '#/today'`); await until(`document.body.dataset.view === 'today'`, 'Today');
+    eq([(await tour()).open, await inertParts()], [false, []], 'page change');
+    // A message that only carries a link, to the page that is there already.
+    await key('h'); await evaluate(`NotificationManager.showToast('info', 'See your day', null, null, '#/today')`); await settle();
+    await click(await centre('#toastContainer .toast'));
+    eq([(await tour()).open, await inertParts()], [false, []], 'a link to the same page');
+    await key('h'); await signOut();
+    eq([(await tour()).open, await inertParts()], [false, []], 'sign-out');
+  } finally { await evaluate(`Tour.close()`); if (await evaluate(`!AuthManager.getCurrentUser()`)) await signInDemo(); await closeDetails(); await noToasts(); }
 });
 
 await test('UI-77 the ways on wait for the scene to rest, take the focus unless you are using something else, and a held key presses none', async () => {
@@ -1892,7 +1895,7 @@ await test('UI-64 what the tour teaches works on the real board', async () => {
   }
 });
 
-await test('UI-65 a whole tour changes nothing in the browser\'s storage and breaks no security rule', async () => {
+await test('UI-65 a whole tour changes nothing in the browser\'s storage, and the Content-Security-Policy blocks nothing in it', async () => {
   await freshBoard(); await noToasts();
   const stored = () => evaluate(`JSON.stringify([localStorage, sessionStorage].map(s => Object.entries(s).sort()))`);
   try {
@@ -1949,19 +1952,22 @@ await test('UI-66 every scene fits and is readable: phones (also on their side),
   eq(bad, [], 'does not fit [page, skip, caption, button] or is hard to read');
 });
 
-await test('UI-80 the page behind the tour neither scrolls nor shows a scroll bar, and is where you left it afterwards', async () => {
+await test('UI-80 the page behind the tour neither scrolls nor shows a scroll bar of its own, and is where you left it afterwards', async () => {
   await signOut();
   const wheel = async () => { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 200, y: 400, deltaX: 0, deltaY: 200 }); await sleep(400); };
+  // Whether a scroll bar takes up room: never where scroll bars lie over the page (macOS).
   const page = () => evaluate(`[scrollY, innerWidth - document.documentElement.clientWidth > 0]`);
   try {
     await send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
+    await wheel();
+    ok((await page())[0] > 0, 'the sign-in page no longer scrolls here: the test shows nothing');
     await evaluate(`scrollTo({ top: 40, behavior: 'instant' })`); await settle();
-    eq(await page(), [40, true], 'the sign-in page no longer scrolls here: the test shows nothing');
+    const before = await page();
     await evaluate(`Tour.start()`); await settle();
     await wheel();
     eq(await page(), [40, false], 'with the tour open');
     await key('Escape');
-    eq(await page(), [40, true], 'after closing');
+    eq([before[0], await page()], [40, before], 'after closing');
   } finally { await evaluate(`Tour.close(); scrollTo({ top: 0, behavior: 'instant' })`); await send('Emulation.clearDeviceMetricsOverride'); await signInDemo(); }
 });
 
@@ -1976,38 +1982,41 @@ await test('UI-81 the second half of a double-click on Watch again does not skip
   await key('Escape');
 });
 
-await test('UI-82 on a touch screen a quick second tap presses none of the ways on, nor Next after Watch again; a later one does', async () => {
+await test('UI-82 on a touch screen a quick second tap presses neither Go to my board at the end nor Next after Watch again; a later one does', async () => {
   const quickTap = async selector => {
     const at = await centre(selector);
     await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
     await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await settle();
   };
+  // The page's clock stands still, so a second tap is quick however slow the machine is.
+  const later = async () => { await evaluate(`tapClock += 500`); await sleep(500); }; // slept as well: the browser counts double taps by its own clock
   await openTour();
   try {
     await phone();
+    await evaluate(`window.tapClock = performance.now(); performance.now = () => tapClock`);
     for (let i = 0; i < 4; i++) await evaluate(`document.querySelector('${T('forward')}').click()`);
     await tourAt('team', 'waiting');
-    await tap(await centre('#tour .task-card'));
+    await tap(await centre('#tour .task-card')); await later();
     // Elsewhere than Approve, so the browser does not count the two taps as a double one.
     await quickTap('#tour .tour-sheet [data-tour="approve"]');
     await quickTap(T('board'));
     eq([(await tour()).open, (await tour()).scene], [true, 'end'], 'the quick tap pressed it');
-    await sleep(500);
+    await later();
     await quickTap(T('again'));
     // Noted, to be sure the browser does not call it a double tap: that is UI-81's case.
     await evaluate(`document.getElementById('tour').addEventListener('click', e => { window.tapCount = e.detail; }, { capture: true, once: true })`);
     await quickTap(T('next'));
     eq([await evaluate(`tapCount`), (await tour()).scene], [1, 'open'], 'the quick tap skipped the opening');
-    await sleep(500);
+    await later();
     await quickTap(T('next'));
     eq((await tour()).scene, 'type', 'a deliberate tap on Next did nothing');
     for (let i = 0; i < 4; i++) await evaluate(`document.querySelector('${T('forward')}').click()`);
     await tourAt('end', 'rest');
-    await sleep(500);
+    await later();
     await quickTap(T('board'));
     eq((await tour()).open, false, 'a deliberate tap did nothing');
-  } finally { await evaluate(`Tour.close()`); await phoneOff(); }
+  } finally { await evaluate(`delete performance.now; Tour.close()`); await phoneOff(); }
 });
 
 await test('UI-83 the hint is said once: with what the focus comes to, or as a live region when the focus stays where it is', async () => {
