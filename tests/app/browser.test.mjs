@@ -1697,14 +1697,14 @@ await test('UI-76 at the end the 3D board\'s card lies in Done and stays there; 
 const toEnd = async () => { await openTour(); for (let i = 0; i < 5; i++) await press1('forward'); await tourAt('end', 'rest'); };
 const endButtons = () => evaluate(`[...document.querySelectorAll('#tour .tour-end [data-tour]')].map(b => b.textContent.trim())`);
 
-await test('UI-61 the end offers what fits: your board when signed in, an account or the demo when not', async () => {
+await test('UI-61 the end offers what fits: your board when signed in, which then has the focus, an account or the demo when not', async () => {
   await toEnd();
   eq(await endButtons(), ['Go to my board', 'Watch again']);
   await press1('again'); eq((await tour()).scene, 'open'); await key('Escape');
   await evaluate(`Router.go('today')`); await until(`document.body.dataset.view === 'today'`, 'Today');
   await key('h'); for (let i = 0; i < 5; i++) await press1('forward'); await tourAt('end', 'rest');
   await press1('board'); await until(`document.body.dataset.view === 'board'`, 'the board');
-  eq([(await tour()).open, await inertParts()], [false, []], 'from another page');
+  eq([(await tour()).open, await focused(), await inertParts()], [false, 'board', []], 'from another page');
   await signOut();
   const fromSignIn = async () => { await scrollTo('#authTourBtn'); await click(await centre('#authTourBtn')); for (let i = 0; i < 5; i++) await press1('forward'); await tourAt('end', 'rest'); };
   await fromSignIn();
@@ -2008,6 +2008,48 @@ await test('UI-82 on a touch screen a quick second tap presses none of the ways 
     await quickTap(T('board'));
     eq((await tour()).open, false, 'a deliberate tap did nothing');
   } finally { await evaluate(`Tour.close()`); await phoneOff(); }
+});
+
+await test('UI-83 the hint is said once: with what the focus comes to, or as a live region when the focus stays where it is', async () => {
+  const said = () => evaluate(`(() => { const on = document.activeElement; const hint = document.querySelector('#tour .tour-hint'); return [on.id || on.className.split(' ')[0], on.getAttribute('aria-describedby'), hint.getAttribute('aria-live'), !!hint.textContent]; })()`);
+  try {
+    // On touch the tour itself has the focus, from the start.
+    await freshBoard(); await noToasts(); await phone(); await evaluate(`Tour.start()`);
+    eq(await said(), ['tour', null, 'polite', false], 'live before there is something to say');
+    await tourAt('type', 'waiting');
+    eq(await said(), ['tour', null, 'polite', true], 'on touch');
+    await clickNow('do'); await tourAt('move', 'waiting');
+    eq(await said(), ['task-card', 'tourHint', 'off', true], 'the card on touch');
+    await key('Escape'); await phoneOff();
+    await openFilm(); await tourAt('type', 'waiting');
+    eq(await said(), ['quick-add-input', 'tourHint', 'off', true], 'the field');
+    await key('Enter'); await tourAt('move', 'waiting');
+    eq(await said(), ['task-card', 'tourHint', 'off', true], 'the card');
+    await key('Escape');
+    // You are in the field already when the film stops for you.
+    await openFilm(); await clickNow('forward'); await evaluate(`document.querySelector('#tour .quick-add-input').focus()`);
+    eq(await said(), ['quick-add-input', 'tourHint', 'off', true], 'the field you went to yourself');
+    await key('Escape');
+    // The card has the focus before it is your turn.
+    await openFilm(); await clickNow('forward'); await clickNow('forward'); await evaluate(`document.querySelector('#tour .task-card').focus()`); await tourAt('move', 'waiting');
+    eq(await said(), ['task-card', null, 'polite', true], 'the card you were on');
+  } finally { await evaluate(`Tour.close()`); await phoneOff(); }
+});
+
+await test('UI-84 Shift + → moves the card wherever the focus is, but not from a button of the top bar or on another scene', async () => {
+  const emptyStage = () => evaluate(`(() => { const r = document.querySelector('#tour .tour-stage').getBoundingClientRect(); return { x: r.left + 12, y: r.bottom - 12 }; })()`);
+  try {
+    await toMove();
+    await evaluate(`document.querySelector('${T('steps')}').focus()`); await key('ArrowRight', 8);
+    eq((await tour()).scene, 'move', 'from the top bar');
+    await click(await emptyStage());
+    eq(await focused(), 'tour', 'the click did not take the focus from the card: the test shows nothing');
+    await key('ArrowRight', 8);
+    eq((await tour()).scene, 'day', 'after a click on the empty stage');
+    await key('ArrowRight', 8);
+    eq((await tour()).scene, 'day', 'there is nothing to move here');
+    await key('Escape');
+  } finally { await evaluate(`Tour.close()`); }
 });
 
 /* ═════════ U4. App Check under the site's CSP ═════════ */

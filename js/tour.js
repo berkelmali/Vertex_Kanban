@@ -154,7 +154,7 @@ const Tour = (() => {
     </div>
     <footer class="tour-foot">
       <p class="tour-caption" aria-live="polite"></p>
-      <p class="tour-hint" id="tourHint"></p>
+      <p class="tour-hint" id="tourHint" aria-live="polite"></p>
       <div class="tour-controls">
         <button type="button" class="btn btn-ghost btn-sm" data-tour="word" data-word="friday">friday</button>
         <button type="button" class="btn btn-ghost btn-sm" data-tour="word" data-word="!high">!high</button>
@@ -274,7 +274,6 @@ const Tour = (() => {
     const typing = waiting && move === 'type';
     root.dataset.phase = phase;
     shownAt = performance.now();
-    root.querySelector('.tour-hint').textContent = waiting ? HINTS[move][hasMouse() ? 0 : 1] : '';
     root.querySelectorAll('[data-tour="word"]').forEach(b => { b.hidden = !typing; });
     root.querySelector('[data-tour="do"]').hidden = !waiting;
     // The film goes on by itself.
@@ -283,16 +282,20 @@ const Tour = (() => {
     if (field) field.readOnly = !typing; // while it types itself
     if (typing) { field.value = readTask(EXAMPLE).title; preview(); }
     if (waiting) lightTarget();
-    takeFocus(move, waiting);
+    showHint(move, waiting);
     showButton();
     if (waiting) awaitIdle();
   }
 
-  /** Focus goes to what the move is made with; until then it stays on the button you are using. */
-  function takeFocus(move, waiting) {
+  /** Says what to do, and the focus goes to what the move is made with; until then it stays on the button you are
+      using. The hint is said once: with what the focus comes to, or as a live region when the focus stays where it is. */
+  function showHint(move, waiting) {
     const root = $('tour');
+    const hint = root.querySelector('.tour-hint');
     root.removeAttribute('aria-describedby');
     if (!waiting) {
+      hint.setAttribute('aria-live', 'polite');
+      hint.textContent = '';
       keepFocus();
       // At the end, unless you are using something else, it goes to the first way on.
       if (root.dataset.phase === 'rest' && document.activeElement === root) root.querySelector('.tour-end button')?.focus({ preventScroll: true });
@@ -302,8 +305,13 @@ const Tour = (() => {
     const field = hasMouse() || document.activeElement === typedField() ? '.quick-add-input' : null;
     const selector = { type: field, move: '.task-card', approve: '[data-tour="approve"]' }[move];
     const target = selector ? root.querySelector(selector) : root;
-    target.setAttribute('aria-describedby', 'tourHint'); // said once, when focus arrives
-    if (onMessage()) return;
+    // The field counts as new even with the focus on it: you have only just gone there (focusin).
+    const there = target === document.activeElement && !target.matches('input');
+    const stays = there || onMessage();
+    if (!there) target.setAttribute('aria-describedby', 'tourHint');
+    hint.setAttribute('aria-live', stays ? 'polite' : 'off'); // before the words, or they are not noticed
+    hint.textContent = HINTS[move][hasMouse() ? 0 : 1];
+    if (stays) return;
     target.focus({ preventScroll: true });
     if (target.matches('input')) target.setSelectionRange(target.value.length, target.value.length);
   }
@@ -966,8 +974,13 @@ const Tour = (() => {
   /** If your board is behind the tour already, only the tour goes. */
   function toBoard() {
     close({ restore: false });
-    if (document.body.dataset.view !== 'board') { Router.go('board'); return; }
-    // The board as a whole takes the focus: a focused card would stand out from the others.
+    if (document.body.dataset.view === 'board') { focusBoard(); return; }
+    window.addEventListener('hashchange', focusBoard, { once: true }); // the app's own listener, there first, has shown the page by then
+    Router.go('board');
+  }
+
+  /** The board as a whole takes the focus: a focused card would stand out from the others. */
+  function focusBoard() {
     const board = $('board');
     board.tabIndex = -1;
     board.addEventListener('blur', () => board.removeAttribute('tabindex'), { once: true });
@@ -1061,7 +1074,8 @@ const Tour = (() => {
     // A held key must not open the card window and then press what is in it, nor what comes up at the end.
     else if (press && e.repeat && (card || sheet() || e.target.closest?.('.tour-end'))) e.preventDefault();
     else if (sheet()) { if (e.key === 'Tab') tabInSheet(e); } // nothing behind the window reacts
-    else if (card && e.key === 'ArrowRight' && e.shiftKey && !modified && cardMove() === 'move') { e.preventDefault(); finishMove(); }
+    // Wherever the focus is (a click on the stage takes it off the card), but not in a field or on the top bar.
+    else if (e.key === 'ArrowRight' && e.shiftKey && !modified && cardMove() === 'move' && !e.target.closest('input, textarea, .tour-top')) { e.preventDefault(); finishMove(); }
     // Only the card itself: a button inside it is pressed as usual.
     else if (press && e.target === card && cardMove()) { e.preventDefault(); openSheet(); }
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(modified || e.shiftKey) && !e.target.matches('input, textarea')) {
