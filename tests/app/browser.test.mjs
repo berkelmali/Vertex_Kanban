@@ -1402,6 +1402,8 @@ await test('UI-58 fast skipping and closing halfway leave one scene and no runni
     eq(await waitsAfter(['forward', 'forward', 'forward', 'forward', 'back', 'back', 'forward']), once, 'a skipped scene went on playing');
     eq(await evaluate(`[document.querySelectorAll('#tour .board').length, document.querySelectorAll('#tour .task-card').length, document.querySelectorAll('#tour .column').length]`), [1, 1, 4]);
     eq(await evaluate(`tourErrors`), []);
+    // Counted before anything can end: the caption comes in once, for the scene on the stage only.
+    eq(await evaluate(`['back', 'back', 'back', 'forward'].forEach(n => document.querySelector('#tour [data-tour="' + n + '"]').click()); document.querySelector('#tour .tour-caption').getAnimations().length`), 1, 'the animations of skipped scenes go on');
     await clicks(['back', 'skip']);
     await sleep(500);
     eq([(await tour()).open, await clock(), await evaluate(`document.getElementById('tour').innerHTML`)], [false, '', '']);
@@ -1803,6 +1805,112 @@ await test('UI-79 the ways on fit under the picture on every screen, big enough 
     await phoneOff(); await signOut(); await everywhere('signed out');
   } finally { await evaluate(`Tour.close(); Theme.set('light')`); await phoneOff(); if (await evaluate(`!AuthManager.getCurrentUser()`)) await signInDemo(); await noToasts(); }
   eq(bad, []);
+});
+
+/** Tags and classes of a card, without the actions the tour leaves out. */
+const shape = selector => evaluate(`(() => { const walk = e => [e.tagName, [...e.classList].filter(c => !/^landed/.test(c)).sort().join('.'), [...e.children].filter(c => !e.classList.contains('task-card-actions') || c.classList.contains('primary')).map(walk)];
+  return JSON.stringify(walk(document.querySelector(${JSON.stringify(selector)}))); })()`);
+/** The same task on a real board: a personal one, or a demo company project seen by its owner. */
+async function realCard(team, status) {
+  const id = await evaluate(`(() => {
+    const org = ${team} && DataStore.find('projects', p => p.name === 'Mobile App v2')[0];
+    const project = org || ProjectManager.create({ name: 'Tour check' }).project;
+    const who = org ? DataStore.find('members', m => m.orgId === org.orgId && m.role === 'employee')[0].userId : AuthManager.getCurrentUser().userId;
+    const r = TaskManager.create({ ...Tour.readTask(Tour.EXAMPLE), projectId: project.id, status: 'todo', assigneeIds: [who], requiresApproval: ${team} });
+    if (!r.ok) throw new Error(r.msg);
+    if ('${status}' !== 'todo') DataStore.put('tasks', { ...TaskManager.getById(r.task.id), status: 'inreview' });
+    if ('${status}' === 'done') { const a = TaskManager.approve(r.task.id, ''); if (!a.ok) throw new Error(a.msg); }
+    Router.go('board', project.id);
+    return r.task.id;
+  })()`);
+  const selector = `#board .task-card[data-task-id="${id}"]`;
+  await until(`!!document.querySelector('${selector}')?.closest('[data-status="${status}"]')`, 'the real card');
+  await noToasts(); await settle();
+  return { id, selector };
+}
+
+await test('UI-63 the tour\'s card is built like the real one: new, in review, approved', async () => {
+  for (const [index, phase, team, status] of [[2, 'waiting', false, 'todo'], [4, 'waiting', true, 'inreview'], [5, 'rest', true, 'done']]) {
+    const real = await shape((await realCard(team, status)).selector);
+    await openSteps();
+    for (let i = 0; i < index; i++) await press1('forward');
+    await tourAt(['open', 'type', 'move', 'day', 'team', 'end'][index], phase);
+    eq(await shape('#tour .task-card'), real, `the ${status} card`);
+    await key('Escape');
+  }
+});
+
+await test('UI-64 what the tour teaches works on the real board', async () => {
+  await freshBoard();
+  await click(await centre(quick('todo'))); await type('Send the offer friday !high'); await key('Enter');
+  eq(await evaluate(`(() => { const t = DataStore.find('tasks', t => t.projectId === ProjectManager.getActive() && t.title === 'Send the offer')[0]; return { title: t.title, priority: t.priority, dueDate: t.dueDate }; })()`),
+    await evaluate(`Tour.readTask(Tour.EXAMPLE)`), 'quick add');
+  const status = id => evaluate(`TaskManager.getById('${id}').status`);
+  const review = await realCard(true, 'inreview');
+  await point(await centre(review.selector)); await click(await centre(`${review.selector} [data-card-action="approve"]`));
+  eq(await status(review.id), 'done', 'Approve on the card');
+  const again = await realCard(true, 'inreview');
+  const fresh = await realCard(false, 'todo');
+  const touch = async selector => { await noToasts(); await scrollTo(selector); await tap(await centre(selector)); };
+  try {
+    await phone(); await touch(fresh.selector); await touch('[data-detail-action="start"]');
+    eq(await status(fresh.id), 'inprogress', 'tap, Start');
+    await closeDetails(); await evaluate(`App.openTask('${again.id}')`); await settle();
+    await touch('[data-detail-action="approve"]');
+    eq(await status(again.id), 'done', 'tap, Approve');
+  } finally {
+    await closeDetails(); await phoneOff();
+  }
+});
+
+await test('UI-65 a whole tour changes nothing in the browser\'s storage and breaks no security rule', async () => {
+  await freshBoard(); await noToasts();
+  const stored = () => evaluate(`JSON.stringify([localStorage, sessionStorage].map(s => Object.entries(s).sort()))`);
+  await evaluate(`window.tourBlocked = []; window.tourCsp = e => window.tourBlocked.push(e.effectiveDirective); document.addEventListener('securitypolicyviolation', window.tourCsp)`);
+  const before = await stored();
+  // Writes are noted too: an earlier tour may have left the same thing there already.
+  await evaluate(`window.tourWrites = []; window.realStorage = ['setItem', 'removeItem', 'clear'].map(n => [n, Storage.prototype[n]]); realStorage.forEach(([n, f]) => { Storage.prototype[n] = function (...a) { tourWrites.push(n + ' ' + a[0]); return f.apply(this, a); }; })`);
+  await key('h');
+  await tourAt('type', 'waiting'); await type(' tomorrow !low'); await key('Enter');
+  await tourAt('move', 'waiting'); await key('ArrowRight', 8);
+  await tourAt('team', 'waiting'); await key('Enter');
+  await tourAt('end', 'rest'); await key('Escape');
+  eq(await evaluate(`realStorage.forEach(([n, f]) => { Storage.prototype[n] = f; }), tourWrites`), [], 'the tour wrote to storage');
+  eq(await stored() === before, true, 'the tour left something behind');
+  eq(await evaluate(`document.removeEventListener('securitypolicyviolation', window.tourCsp), window.tourBlocked`), []);
+});
+
+await test('UI-66 every scene fits and is readable: phones (also on their side), tablet, laptop, light and dark', async () => {
+  const bad = [];
+  try {
+    for (const [width, height] of [[375, 812], [812, 375], [768, 1024], [1024, 768], [1280, 800]]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await openTour();
+      for (const [i, scene] of ['open', 'type', 'move', 'day', 'team', 'end'].entries()) {
+        await tourAt(scene, ['type', 'move', 'team'].includes(scene) ? 'waiting' : 'rest');
+        const r = await evaluate(`(() => { const t = document.getElementById('tour');
+          const seen = e => { const r = e.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && e.contains(document.elementFromPoint(x, y)); };
+          const need = ['[data-tour="skip"]', '.tour-caption', ...(${i} === 5 ? ['.tour-end [data-tour="again"]'] : t.dataset.phase === 'waiting' ? ['[data-tour="do"]'] : ['[data-tour="next"]'])];
+          return [t.scrollWidth <= innerWidth, ...need.map(s => seen(t.querySelector(s)))]; })()`);
+        if (r.includes(false)) bad.push([width, height, scene, r]);
+        // On a phone on its side the card and its button are whole: nothing that scrolls or clips cuts them off.
+        if (height === 375) {
+          const cut = await evaluate(`(() => {
+            const whole = e => { const r = e.getBoundingClientRect(); let [left, top, right, bottom] = [0, 0, innerWidth, innerHeight];
+              for (let p = e.parentElement; p; p = p.parentElement) { if (getComputedStyle(p).overflow === 'visible') continue;
+                const c = p.getBoundingClientRect(); left = Math.max(left, c.left); top = Math.max(top, c.top); right = Math.min(right, c.right); bottom = Math.min(bottom, c.bottom); }
+              return r.height > 0 && r.left >= left - 1 && r.top >= top - 1 && r.right <= right + 1 && r.bottom <= bottom + 1; };
+            return [...document.querySelectorAll('#tour .task-card, #tour .task-card [data-tour], #tour .flag-stamp')].filter(e => !whole(e)).map(e => e.classList[0]);
+          })()`);
+          if (cut.length) bad.push([width, height, scene, 'cut off', cut]);
+        }
+        if (width === 1280) for (const theme of ['light', 'dark']) { await evaluate(`Theme.set('${theme}')`); await settle(); bad.push(...(await lowContrast('#tour')).map(l => `${theme} ${scene}: ${l}`)); }
+        if (i < 5) await press1('forward');
+      }
+      await key('Escape');
+    }
+  } finally { await evaluate(`Theme.set('light')`); await send('Emulation.clearDeviceMetricsOverride'); await settle(); }
+  eq(bad, [], 'does not fit [page, skip, caption, button] or is hard to read');
 });
 
 await test('UI-80 the page behind the tour neither scrolls nor shows a scroll bar, and is where you left it afterwards', async () => {
