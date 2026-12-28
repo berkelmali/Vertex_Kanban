@@ -237,6 +237,7 @@ keyboard are not used, and nothing appears on screen.
 | UI-30 | My account saves everything as JSON and the chosen board as a table (real downloads) |
 | UI-31…32 | Links in descriptions, comments and review notes open one new tab and nothing else; readable in both themes; long addresses wrap |
 | UI-33…34 | Close the day asks for handover notes by keyboard; cancelling keeps the text and the day; a note that was not saved waits in the task's comment box |
+| UI-35 | Company badges, avatars and the task form's name tags are readable (WCAG AA) on each of the 8 avatar colours, light and dark; UI-12 sees only the colours the random ids pick |
 | UI-36…37 | A repeating task from the form to its next one and back with Undo; company tasks do not offer it; readable in both themes |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,

@@ -973,8 +973,8 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
 [data-theme="dark"] .filter-select,[data-theme="dark"] select.form-input{color-scheme:dark}
 [data-theme="dark"] body{background-image:none}
 [data-theme="dark"] .modal-overlay,[data-theme="dark"] .confirm-overlay{background:rgba(0,0,0,0.68)}
-/* A shade over the avatar colour keeps white initials readable on the light ones (orange, gold). */
-.avatar,.task-avatar{background-color:#14756a;background-image:linear-gradient(rgba(0,0,0,0.2),rgba(0,0,0,0.2))!important}
+/* A shade over the avatar colour keeps white initials and names readable on the light ones (orange, gold). */
+.avatar,.task-avatar,.org-mini,.assignee-tag{background-color:#14756a;background-image:linear-gradient(rgba(0,0,0,0.2),rgba(0,0,0,0.2))!important}
 [data-theme="dark"] .task-avatar,[data-theme="dark"] .avatar{box-shadow:0 0 0 1px rgba(255,255,255,0.1)}
 @media(min-width:769px){.sidebar-collapsed .sidebar{display:none}}
 
