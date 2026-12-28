@@ -219,6 +219,7 @@ const ModalController = (() => {
     $('taskModalProject').innerHTML = `<span class="project-dot" style="background:${Utils.safeColor(project.color)}"></span>${esc(project.name)} · ${isOrg ? 'Company project' : team ? 'Shared board' : 'Personal board 🔒'}${parentPill}`;
     $('assigneeGroup').style.display = team ? '' : 'none';
     $('approvalGroup').style.display = isOrg ? '' : 'none';
+    $('repeatGroup').style.display = isOrg || parent || (task && task.parentTaskId) ? 'none' : '';
 
     if (task) {
       $('taskModalTitle').textContent = 'Edit Task';
@@ -229,6 +230,7 @@ const ModalController = (() => {
       $('taskStatus').value = task.status;
       $('taskDue').value = task.dueDate || '';
       $('taskReminder').value = task.reminder || '';
+      $('taskRepeat').value = TaskManager.repeatOf(task);
       $('taskRequiresApproval').checked = !!task.requiresApproval;
       selectedAssignees = [...(task.assigneeIds || [])];
     } else {
@@ -258,7 +260,7 @@ const ModalController = (() => {
 
   function formState() {
     return JSON.stringify([
-      ...['taskTitle', 'taskDesc', 'taskPriority', 'taskStatus', 'taskDue', 'taskReminder'].map(id => $(id).value),
+      ...['taskTitle', 'taskDesc', 'taskPriority', 'taskStatus', 'taskDue', 'taskReminder', 'taskRepeat'].map(id => $(id).value),
       $('taskRequiresApproval').checked, selectedAssignees
     ]);
   }
@@ -297,7 +299,7 @@ const ModalController = (() => {
     const dueInput = $('taskDue');
     let valid = true;
     if (!titleInput.value.trim()) { flagInvalid(titleInput); valid = false; }
-    if (!editingTaskId && !dueInput.value) { flagInvalid(dueInput, 'dueDateError'); valid = false; }
+    if ((!editingTaskId || $('taskRepeat').value) && !dueInput.value) { flagInvalid(dueInput, 'dueDateError'); valid = false; }
     if (team && !selectedAssignees.length) { flagInvalid($('assigneeWrap'), 'assigneeError'); valid = false; }
     if (!valid) return;
 
@@ -309,6 +311,7 @@ const ModalController = (() => {
       status: $('taskStatus').value,
       dueDate: dueInput.value,
       reminder: $('taskReminder').value,
+      repeat: $('taskRepeat').value,
       assigneeIds: team ? [...selectedAssignees] : [me()],
       requiresApproval: isOrg && $('taskRequiresApproval').checked
     };
@@ -484,6 +487,7 @@ const ModalController = (() => {
       ${task.labels && task.labels.length ? `<div class="detail-row"><div class="detail-label">Labels</div><div class="detail-value">${task.labels.map(l => `<span class="card-flag">${esc(l)}</span>`).join(' ')}</div></div>` : ''}
       ${task.dueDate ? `<div class="detail-row"><div class="detail-label">Due Date</div><div class="detail-value${overdue ? ' overdue-text' : ''}">${Utils.fmtDate(task.dueDate)}${overdue ? ' (Overdue!)' : ''}</div></div>` : ''}
       ${task.reminder ? `<div class="detail-row"><div class="detail-label">Reminder</div><div class="detail-value">${Utils.fmtDateTime(task.reminder)}</div></div>` : ''}
+      ${TaskManager.repeatOf(task) ? `<div class="detail-row"><div class="detail-label">Repeats</div><div class="detail-value">🔁 ${TaskManager.REPEATS[TaskManager.repeatOf(task)]}</div></div>` : ''}
       ${PersonalPlanner.isPlanned(task.id) ? `<div class="detail-row"><div class="detail-label">My plan</div><div class="detail-value">☀ ${esc(PersonalPlanner.describePlacement(task.id))} <span class="muted">(only you see this)</span></div></div>` : ''}
       <div class="detail-row"><div class="detail-label">Created</div><div class="detail-value muted small">By ${esc(OrgManager.userName(task.createdBy))} · ${Utils.fmtDate(task.createdAt)}</div></div>
       ${chainHtml}
@@ -538,6 +542,13 @@ const ModalController = (() => {
         });
       });
       add('edit', '✏️ Edit', 'btn-ghost', () => { closeDetailModal(); openTaskModal(null, task.id); });
+    }
+    if (TaskManager.canRepeatNow(task)) {
+      add('repeat', '🔁 Open the next one', 'btn-primary', () => {
+        const r = TaskManager.repeatNow(task.id);
+        NotificationManager.showToast(r.ok ? 'created' : 'info', r.msg);
+        renderDetail();
+      });
     }
     if (PermissionGuard.canRequestChange(task)) {
       add('request', '✋ Request change', 'btn-ghost', async () => {
@@ -667,7 +678,8 @@ const ModalController = (() => {
     $('confirmOk').onclick = () => { const fn = confirmCb; closeConfirm(); if (fn) fn(); };
   }
   function deleteQuestion(task) {
-    return `Delete "${task.title}"? ${task.scope === 'personal' ? 'You can undo it for a few seconds.' : 'This cannot be undone.'}`;
+    const series = task.status !== 'done' && TaskManager.repeatOf(task) ? 'It will not repeat any more. ' : '';
+    return `Delete "${task.title}"? ${series}${task.scope === 'personal' ? 'You can undo it for a few seconds.' : 'This cannot be undone.'}`;
   }
   function closeConfirm() {
     $('confirmOverlay').classList.remove('active');

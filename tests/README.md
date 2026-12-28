@@ -107,6 +107,10 @@ node tests/app/usecases.test.mjs
 | UC-P3 | While a board is still loading nothing is saved, instead of a backup with holes |
 | UC-P4…5 | One board as a table: column order, names, line breaks, quotes and Turkish letters; written as UTF-16 for Excel |
 | UC-Q1…3 | Addresses in a text become links and the rest stays as typed; a link ends where the address ends (sentence marks, brackets, Turkish suffixes); look-alikes stay text |
+| UC-R1…2 | Repeating tasks: the next date for every rhythm, skipping dates that have passed; the 31st survives short months |
+| UC-R3…5 | Finishing one opens the next, once, and the finished one stays as history; Undo takes the next one back unless it is in use |
+| UC-R6…7 | Repeating needs a due date; company tasks, sub-tasks and duplicates do not repeat; it also works from the form and for finished tasks |
+| UC-R8 | Shared board: the same people get the next one; after an assigned viewer finishes, an editor opens it |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -143,6 +147,7 @@ node tests/app/security.test.mjs
 | SEC-31 | Text from other people cannot become a formula in Excel |
 | SEC-32…33 | A text from someone else can only make plain http(s) links: no script, markup, `bank.com@evil.com` or invisible characters; a text made to be slow is handled at once |
 | SEC-34 | A handover note tells nothing about your plan, and only people who can see the task can read or write one |
+| SEC-35 | A repetition written by someone else's client cannot freeze the page, choose a path, or overwrite a task |
 
 To try the app with the production headers (CSP and friends) before deploying:
 
@@ -233,6 +238,7 @@ keyboard are not used, and nothing appears on screen.
 | UI-31…32 | Links in descriptions, comments and review notes open one new tab and nothing else; readable in both themes; long addresses wrap |
 | UI-33…34 | Close the day asks for handover notes by keyboard; cancelling keeps the text and the day; a note that was not saved waits in the task's comment box |
 | UI-35 | Company badges, avatars and the task form's name tags are readable (WCAG AA) on each of the 8 avatar colours, light and dark; UI-12 sees only the colours the random ids pick |
+| UI-36…37 | A repeating task from the form to its next one and back with Undo; company tasks do not offer it; readable in both themes |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in
@@ -283,5 +289,5 @@ earlier, a removed manager turning a company board into a personal one, and reop
 fail and the legitimate action next to it must work. `node takeover.test.mjs company` runs one group (`company`, `board`,
 `removedManager`, `reopening`).
 
-`client.test.mjs` (C1–C6) runs the real app code in cloud mode against the rules: four people found a company, invite, join,
-accept, decline, cancel, share, leave, delete and hand over. No write may be refused, so a rule change cannot break the live app unnoticed.
+`client.test.mjs` (C1–C8) runs the real app code in cloud mode against the rules: four people found a company, invite, join,
+accept, decline, cancel, share, leave, delete, hand over and finish repeating tasks. No write may be refused, so a rule change cannot break the live app unnoticed.
