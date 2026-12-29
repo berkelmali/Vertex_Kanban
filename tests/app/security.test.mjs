@@ -522,6 +522,28 @@ await test('SEC-29 it is also dropped when another device already deleted the ta
   eq([p.waiting(), !!p.w.TaskManager.getById('t1')], [false, true]);
 });
 
+await test('SEC-38 in the cloud only your newest 100 notifications are kept; one your other device deleted first is no error', async () => {
+  const p = await cloudPia();
+  const notes = Array.from({ length: 130 }, (_, i) => ({
+    id: `n${i}`, recipientId: 'pia', actorId: 'zed', actorName: 'Zed', type: 'info', text: 'hi', taskTitle: '', detail: '', read: false,
+    createdAt: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString()
+  }));
+  p.emit('notifications?recipientId == pia', notes);
+  await cloudTick();
+  await p.checkNow();
+  eq(p.deletes.map(d => d.path).sort(), notes.slice(0, 30).map(n => `notifications/${n.id}`).sort(), 'not the 30 oldest');
+  eq(p.w.NotificationManager.mine().length, 100);
+
+  const reported = [];
+  p.w.run('CloudBackend').adapter.onError(m => reported.push(m));
+  const warn = p.w.run('console').warn;
+  p.w.run('console').warn = () => {};
+  p.deletes[0].fail(Object.assign(new Error('refused'), { code: 'permission-denied' }));
+  await cloudTick();
+  p.w.run('console').warn = warn;
+  eq(reported, [], 'the person was told about it');
+});
+
 /* ═════════ S10. Broken documents from other people ═════════ */
 group('S10. Broken documents from other people');
 

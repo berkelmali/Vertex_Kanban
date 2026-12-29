@@ -430,7 +430,12 @@ const CloudBackend = (() => {
       const known = load(collection).find(d => d.id === id);
       forgetLocal(collection, id);
       const ref = refFor(collection, known || { id });
-      if (ref) awaitAnswer(collection, id, F.deleteDoc(ref).then(() => true, e => { report(e, `deleting ${collection}`); return false; }));
+      if (ref) awaitAnswer(collection, id, F.deleteDoc(ref).then(() => true, e => {
+        // Another of your devices deleted the same old notification a moment earlier: nothing is lost.
+        if (collection === 'notifications') console.warn('[cloud] notification already deleted', e.code || e);
+        else report(e, `deleting ${collection}`);
+        return false;
+      }));
     });
   }
 
