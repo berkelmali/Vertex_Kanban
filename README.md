@@ -60,7 +60,7 @@ Vanilla HTML5, CSS3 and ES6+ JavaScript with no build step. Modules follow the *
 | `ShareDialog` (`share.js`), `AccountView` (`account.js`) | Sharing a board or company project; the My account page |
 | `Router`, `App` | Hash routes (`#/board/:id`, `#/today`, `#/week`, `#/assigned`, `#/review`, `#/team`, `#/dashboard`, `#/account`) and bootstrapping |
 
-**Two backends, one UI:** `DataStore` talks to an adapter (`load`, `write`, `watch`). `LocalAdapter` uses `localStorage`; the Firestore adapter in `cloud.js` fills the same cache from live queries, so every view works the same in both modes. The permission matrix is enforced twice: in `PermissionGuard` (to hide what you cannot do) and in `firestore.rules` (the real boundary). Workflow details such as who may approve are checked in the app.
+**Two backends, one UI:** `DataStore` talks to an adapter (`load`, `write`, `watch`). `LocalAdapter` uses `localStorage`; the Firestore adapter in `cloud.js` fills the same cache from live queries, so every view works the same in both modes. The permission matrix is enforced twice: in `PermissionGuard` (to hide what you cannot do) and in `firestore.rules` (the real boundary). The rules also decide who may approve a company task or switch its approval off; finer workflow details are checked in the app.
 
 ### 🔑 Permission Matrix
 
@@ -72,6 +72,7 @@ Vanilla HTML5, CSS3 and ES6+ JavaScript with no build step. Modules follow the *
 | Edit / delete an assigned task | ✅ | Tasks they assigned | Request a change | ✅ |
 | Move through To Do → In Progress → In Review | ✅ | ✅ | Own tasks | ✅ |
 | Approve / request revision | ✅ | Their team's tasks | — | — |
+| Switch off a task's approval | ✅ | Their team's tasks | — | — |
 | See workload | Everyone | Own team | Self | — |
 | See someone else's personal plan | ❌ | ❌ | ❌ | Owner only |
 
@@ -301,8 +302,8 @@ Open the app with `?emulator=1` (e.g. `http://localhost:8000/?emulator=1`).
 
 ## ✅ Tests
 
-- **Management use cases** (126 scenarios: accounts, invite codes, hierarchy, approval, shared boards, privacy, a sample company project, planning, quiet hours, quick add, backups, repeating tasks and the How to Use tour): `node tests/app/usecases.test.mjs` — no install needed.
-- **Security rules** (44 checks against the Firestore emulator): `cd tests/rules && npm install && npm test`.
+- **Management use cases** (132 scenarios: accounts, invite codes, hierarchy, approval, shared boards, privacy, a sample company project, planning, quiet hours, quick add, backups, repeating tasks and the How to Use tour): `node tests/app/usecases.test.mjs` — no install needed.
+- **Security rules** (187 checks against the Firestore emulator): `cd tests/rules && npm install && npm test`.
 
 The full list of use cases is in [tests/README.md](tests/README.md).
 

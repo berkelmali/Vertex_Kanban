@@ -176,6 +176,9 @@ async function closeDetails() {
   await settle();
 }
 
+/** The app has started: every script has run and it shows the sign-in page or the workspace. (The boot overlay alone says nothing: it is not up yet while scripts load.) */
+const ready = `!document.getElementById('bootOverlay').classList.contains('active') && (document.getElementById('authView').classList.contains('active') || document.getElementById('appView').classList.contains('active'))`;
+
 let boards = 0;
 /** A new personal board: To Do holds Alpha, Beta and Gamma, In Progress holds Delta. */
 async function freshBoard(density = 'comfort') {
@@ -214,7 +217,6 @@ try {
   // Local mode, so the test never talks to Firebase.
   await send('Page.addScriptToEvaluateOnNewDocument', { source: "try { sessionStorage.setItem('vertex_mode', 'local'); } catch (e) {}" });
   await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
-  const ready = `!document.getElementById('bootOverlay').classList.contains('active') && (document.getElementById('authView').classList.contains('active') || document.getElementById('appView').classList.contains('active'))`;
   await until(ready, 'the app to start', 30000);
   ok(await evaluate(`matchMedia('(hover: hover) and (pointer: fine)').matches`), `${BROWSER} does not report a mouse (hover: hover, pointer: fine)`);
   await evaluate(`document.getElementById('demoBtn').click()`);
@@ -894,7 +896,7 @@ async function withWidget({ width = 356, height = 372, settings = {}, old = null
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
     await send('Emulation.clearDeviceMetricsOverride');
     await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
-    await until(`typeof AuthManager !== 'undefined' && !document.getElementById('bootOverlay').classList.contains('active')`, 'the app again', 30000);
+    await until(ready, 'the app again', 30000);
   }
 }
 
@@ -1085,6 +1087,19 @@ await test('UI-94 a second widget keeps to itself: its own events, its own tab, 
   await evaluate(`localStorage.removeItem('vertex_widget_tab:widget-2'); localStorage.removeItem('vertex_widget_mode')`);
 }));
 
+await test('UI-100 a block whose task is done: shown done, its box locked, and the arrow keys still pass over it', () => withWidget({}, async w => {
+  const { days } = await evaluate('Tauri.feed');
+  days[0].blocks[1] = { ...days[0].blocks[1], hour: 0, title: 'Finished', done: true, locked: true, taskId: 't8' };
+  days[0].blocks.reverse();
+  await w.feed({ days });
+  ok(await evaluate(`(() => { const b = document.querySelector('[data-block="b2"]'); return b.disabled && b.checked && b.closest('.w-item').classList.contains('done'); })()`), 'the box is not locked');
+  eq(await evaluate(`document.querySelector('.is-now .w-title').textContent`), 'Write');
+  await key('ArrowDown'); await key('ArrowDown');
+  eq(await evaluate(`document.activeElement.textContent`), 'Finished', 'the row was skipped or stopped the keys');
+  await key('ArrowDown');
+  eq(await evaluate('document.activeElement.dataset.block'), 'b1');
+}));
+
 /* ═════════ U10. Backup ═════════ */
 group('U10. Backup');
 
@@ -1268,6 +1283,35 @@ await test('UI-34 a note that could not be saved waits in the task\'s comment bo
   eq(await evaluate(`document.getElementById('commentInput').value`), 'My draft\nCall them');
   await evaluate(`(() => { const i = document.getElementById('commentInput'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await closeDetails();
+});
+
+await test('UI-101 the approval box of your own company task is locked once approval was asked for; for the owner it is not', async () => {
+  const signIn = email => evaluate(`AuthManager.login('${email}', DemoSeeder.DEMO_PASSWORD).then(r => r.ok)`);
+  const box = task => evaluate(`(() => {
+    ModalController.openTaskModal(null, '${task}');
+    const b = document.getElementById('taskRequiresApproval');
+    const state = [document.getElementById('taskModal').classList.contains('active'), b.checked, b.disabled, document.getElementById('approvalGroup').title !== ''];
+    ModalController.closeTaskModal();
+    return state;
+  })()`);
+  const make = requiresApproval => evaluate(`(() => {
+    const me = AuthManager.getCurrentUser().userId;
+    const project = ProjectManager.getAll().find(p => p.scope === 'org' && PermissionGuard.canCreateTaskIn(p));
+    return TaskManager.create({ projectId: project.id, title: 'Approval box', dueDate: Utils.dayStr(), assigneeIds: [me], requiresApproval: ${requiresApproval} }).task.id;
+  })()`);
+  const owner = await evaluate('AuthManager.getProfile().email');
+  let ids = [];
+  try {
+    ok(await signIn('can@vertex.demo'), 'sign-in');
+    ids = [await make(true), await make(false)];
+    eq(await box(ids[0]), [true, true, true, true]);
+    eq(await box(ids[1]), [true, false, false, false], 'a task without approval is locked');
+    ok(await signIn(owner), 'sign-in back');
+    eq(await box(ids[0]), [true, true, false, false], 'locked for the owner');
+  } finally {
+    await signIn(owner);
+    await evaluate(`${JSON.stringify(ids)}.forEach(id => TaskManager.deleteTask(id))`);
+  }
 });
 
 /* ═════════ U14. Repeating tasks ═════════ */

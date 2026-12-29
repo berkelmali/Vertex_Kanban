@@ -15,7 +15,8 @@ rules_version = '2';
 //   • notifications     per recipient
 // Company tasks: only the owner, the creator and the people above the
 // assignees (managers, assigner) may edit or approve; assignees may
-// only move their own work, and never past an approval gate.
+// only move their own work, and never past an approval gate. An approval
+// gate is opened, and an approval signed, only by someone who may approve.
 // ═══════════════════════════════════════════
 
 service cloud.firestore {
@@ -203,6 +204,18 @@ service cloud.firestore {
       return (p.scope != 'org' && p.ownerId == uid())
         || (p.scope == 'org' && (isOrgOwner(p.orgId) || (p.ownerId == uid() && isLead(p.orgId))));
     }
+    // People come onto a board only by joining it with an invite: a new board is empty, …
+    function startsEmpty(p) {
+      return p.get('members', []) == [] && p.get('memberIds', []) == [] && p.get('editorIds', []) == [];
+    }
+    // … and its owner changes roles and removes people, but adds nobody.
+    function addsNobody() {
+      let ids = request.resource.data.get('memberIds', []);
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['members', 'memberIds', 'editorIds'])
+        || (resource.data.get('memberIds', []).hasAll(ids)
+          && ids.hasAll(request.resource.data.get('editorIds', []))
+          && request.resource.data.get('members', []) is list);
+    }
     // A board invite made by the board's owner, for this board.
     function invitesToBoard(inv, pid) {
       return inv.type == 'project' && inv.projectId == pid && inv.createdBy == resource.data.ownerId;
@@ -238,11 +251,42 @@ service cloud.firestore {
         || (p.scope == 'org' && (isOrgOwner(p.orgId)
           || (uid() in t.get('visibleTo', []) && !(uid() in t.get('assigneeIds', [])))));
     }
-    // The creator of their own task may edit it, but cannot approve it or pass an approval gate.
-    function ownTaskUpdate(t) {
-      return t.createdBy == uid()
+    // The creator of their own task may edit it (on a shared board: while they are still an editor),
+    // but cannot approve it, take an approval back, or open or pass an approval gate.
+    function ownTaskUpdate(p, t) {
+      return t.createdBy == uid() && writesBoard(p)
+        && t.get('approvedBy', null) == null
         && request.resource.data.get('approvedBy', null) == null
+        && (t.get('requiresApproval', false) != true || request.resource.data.get('requiresApproval', false) == true)
         && !(request.resource.data.get('requiresApproval', false) == true && request.resource.data.status == 'done');
+    }
+    // Whoever makes a company task or changes who sees it always keeps in: the assignees, the
+    // owner, and their own manager when they work on it themselves.
+    function namesSuperiors(p, d) {
+      let boss = get(memberPath(p.orgId, uid())).data.get('managerId', null);
+      return d.visibleTo.hasAll(d.assigneeIds)
+        && get(orgPath(p.orgId)).data.ownerId in d.visibleTo
+        && (!(uid() in d.assigneeIds) || boss == null || boss in d.visibleTo || !exists(memberPath(p.orgId, boss)));
+    }
+    // People stop seeing a task only when a lead, or a change of assignees, takes them off it.
+    function keepsVisibility(p, t) {
+      let next = request.resource.data;
+      return next.get('visibleTo', []) == t.get('visibleTo', [])
+        || (namesSuperiors(p, next) && t.createdBy in next.visibleTo
+          && (isLead(p.orgId) || next.visibleTo.hasAll(t.visibleTo) || !next.assigneeIds.hasAll(t.assigneeIds)));
+    }
+    // Employees take people off a task they made, or put themselves on it; they never assign others.
+    function keepsAssignees(p, t) {
+      let next = request.resource.data.assigneeIds;
+      return next == t.assigneeIds || isLead(p.orgId)
+        || (next.size() > 0 && t.assigneeIds.concat([uid()]).hasAll(next));
+    }
+    // What holds for every free edit of a company task. An approval carries the name of who gives it.
+    function followsCompany(p, t) {
+      return p.scope != 'org' || (
+        request.resource.data.get('scope', null) == t.get('scope', null)
+        && request.resource.data.get('approvedBy', null) in [null, uid(), t.get('approvedBy', null)]
+        && (isOrgOwner(p.orgId) || (keepsAssignees(p, t) && keepsVisibility(p, t))));
     }
     // Assignees only move their own work (never to Done when approval is required).
     function assigneeMovesTask(t) {
@@ -257,7 +301,7 @@ service cloud.firestore {
     function leaverHandsOver(p, t) {
       let next = request.resource.data.assigneeIds;
       let successors = [get(memberPath(p.orgId, uid())).data.managerId, get(orgPath(p.orgId)).data.ownerId].toSet();
-      return p.scope == 'org' && uid() in t.get('assigneeIds', []) && !(uid() in next)
+      return p.scope == 'org' && uid() in t.get('assigneeIds', []) && !(uid() in next) && next.size() > 0
         && changedOnly(['assigneeIds', 'visibleTo', 'updatedAt'])
         && t.assigneeIds.toSet().difference(next.toSet()) == [uid()].toSet()
         && next.toSet().difference(t.assigneeIds.toSet()).difference(successors).size() == 0
@@ -272,10 +316,24 @@ service cloud.firestore {
         && request.resource.data.assigneeIds == (rest.size() > 0 ? rest : [p.ownerId]);
     }
     // Delegated pieces follow their parent's title, and are unlinked when it is deleted.
-    function parentLinkUpdate() {
-      return changedOnly(['parentTitle', 'parentTaskId', 'updatedAt'])
+    function parentLinkUpdate(p) {
+      return writesBoard(p) && changedOnly(['parentTitle', 'parentTaskId', 'updatedAt'])
+        && isText(request.resource.data.get('parentTitle', ''), 200)
         && (request.resource.data.get('parentTaskId', null) == resource.data.get('parentTaskId', null)
           || request.resource.data.get('parentTaskId', null) == null);
+    }
+
+    // ── Notes and history of a task ──
+    function taskOf(pid, tid) { return get(/databases/$(database)/documents/projects/$(pid)/tasks/$(tid)).data; }
+    // A company task's notes are written by people who see the task, and seen by the same people.
+    function followsTask(p, pid, c) {
+      let t = taskOf(pid, c.taskId);
+      return seesTask(p, t) && c.visibleTo.toSet() == t.visibleTo.toSet();
+    }
+    // "Approved" and "asked for a revision" come only from someone who may approve.
+    function trueKind(p, pid, c) {
+      return c.get('kind', 'comment') in ['comment', 'handover', 'delegate', 'submit', 'request']
+        || (c.kind in ['approve', 'revision'] && p.scope == 'org' && editsTask(p, taskOf(pid, c.taskId)));
     }
 
     match /projects/{pid} {
@@ -289,9 +347,10 @@ service cloud.firestore {
         && isText(request.resource.data.name, 80)
         && isColorOrNull(request.resource.data.get('color', null))
         && request.resource.data.scope in ['personal', 'shared', 'org']
+        && startsEmpty(request.resource.data)
         && (request.resource.data.scope != 'org' || isLead(request.resource.data.orgId));
       allow update: if signedIn() && isColorOrNull(request.resource.data.get('color', null)) && keepsBoardIdentity() && (
-        managesBoard(resource.data)
+        (managesBoard(resource.data) && addsNobody())
         // join a shared board with an invite: add only yourself
         || (changedOnly(['scope', 'members', 'memberIds', 'editorIds', 'joinInviteId'])
           && resource.data.scope != 'org'
@@ -319,6 +378,8 @@ service cloud.firestore {
           && request.resource.data.get('approvedBy', null) == null
           && (boardOf(pid).scope != 'org' || (
             uid() in request.resource.data.visibleTo
+            && namesSuperiors(boardOf(pid), request.resource.data)
+            && request.resource.data.get('scope', 'org') == 'org'
             && request.resource.data.orgId == boardOf(pid).orgId
             // employees only create tasks for themselves
             && (isLead(boardOf(pid).orgId) || request.resource.data.assigneeIds == [uid()])));
@@ -328,15 +389,15 @@ service cloud.firestore {
           && request.resource.data.get('orgId', null) == resource.data.get('orgId', null)
           && isText(request.resource.data.title, 200)
           && (
-            editsTask(boardOf(pid), resource.data)
-            || ownTaskUpdate(resource.data)
+            ((editsTask(boardOf(pid), resource.data) || ownTaskUpdate(boardOf(pid), resource.data))
+              && followsCompany(boardOf(pid), resource.data))
             || assigneeMovesTask(resource.data)
             || leaverHandsOver(boardOf(pid), resource.data)
             || viewerHandsBack(boardOf(pid), resource.data)
-            || parentLinkUpdate()
+            || parentLinkUpdate(boardOf(pid))
           );
         allow delete: if signedIn() && seesTask(boardOf(pid), resource.data)
-          && (resource.data.createdBy == uid()
+          && ((resource.data.createdBy == uid() && writesBoard(boardOf(pid)))
             || boardOf(pid).ownerId == uid()
             || (boardOf(pid).scope == 'org' && isOrgOwner(boardOf(pid).orgId)));
       }
@@ -346,14 +407,19 @@ service cloud.firestore {
         allow create: if signedIn() && seesTask(boardOf(pid), request.resource.data)
           && request.resource.data.projectId == pid
           && request.resource.data.userId == uid()
-          && isText(request.resource.data.get('text', ''), 2000);
-        allow update: if signedIn() && seesTask(boardOf(pid), resource.data) && changedOnly(['visibleTo']);
+          && isText(request.resource.data.get('text', ''), 2000)
+          && (boardOf(pid).scope != 'org' || followsTask(boardOf(pid), pid, request.resource.data))
+          && trueKind(boardOf(pid), pid, request.resource.data);
+        // Only who sees it changes, and only to who sees its task now (the task is changed first).
+        allow update: if signedIn() && seesTask(boardOf(pid), resource.data) && changedOnly(['visibleTo'])
+          && boardOf(pid).scope == 'org'
+          && request.resource.data.visibleTo.toSet() == taskOf(pid, resource.data.taskId).visibleTo.toSet();
         // Comments are removed before their task (author, board owner, company owner or the task's creator).
         allow delete: if signedIn() && seesTask(boardOf(pid), resource.data) && (
           resource.data.userId == uid()
           || boardOf(pid).ownerId == uid()
           || (boardOf(pid).scope == 'org' && isOrgOwner(boardOf(pid).orgId))
-          || get(/databases/$(database)/documents/projects/$(pid)/tasks/$(resource.data.taskId)).data.createdBy == uid());
+          || (taskOf(pid, resource.data.taskId).createdBy == uid() && writesBoard(boardOf(pid))));
       }
     }
 

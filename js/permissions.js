@@ -135,6 +135,11 @@ const PermissionGuard = (() => {
     return (task.assigneeIds || []).some(a => a !== u && OrgManager.isAncestor(task.orgId, u, a));
   }
 
+  /** Switch off the approval a company task needs: the owner, or a reviewer who does not work on it (firestore.rules says the same). */
+  function canLiftApproval(task) {
+    return !!task && (!task.requiresApproval || isOwner(task.orgId) || (!isAssignee(task) && canReview(task)));
+  }
+
   function canMoveTask(task, toStatus) {
     if (!task) return false;
     if (task.scope === 'shared') return canEditTask(task) || isAssignee(task);
@@ -178,7 +183,7 @@ const PermissionGuard = (() => {
   return {
     roleIn, isOwner, isLead, isAssignee, canManageOrg, canSeeManagement, canViewWorkloadOf, visibleMemberIds,
     projectRole, canViewProject, canCreateProject, canDeleteProject, canManageProjectMembers, canCreateTaskIn,
-    assignableUserIds, canAssignTo, assignableForProject, ownsPersonalTask, canViewTask, canEditTask, canDeleteTask, canReview, canMoveTask,
+    assignableUserIds, canAssignTo, assignableForProject, ownsPersonalTask, canViewTask, canEditTask, canDeleteTask, canReview, canLiftApproval, canMoveTask,
     movesIntoReviewInstead, canSubmitForReview, canRequestChange, canComment, canDelegate, canViewPlan
   };
 })();

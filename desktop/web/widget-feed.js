@@ -21,6 +21,9 @@ const WidgetFeed = (() => {
   const projectOf = task => (task ? ProjectManager.getById(task.projectId) : null);
   const colorOf = task => Utils.safeColor(projectOf(task)?.color);
 
+  /** done; locked too when it is the task that is done, not a tick: there is nothing to untick. */
+  const doneIn = item => (PersonalPlanner.isFinished(item) ? { done: true, ...(item.done ? {} : { locked: true }) } : { done: false });
+
   function blocksFor(plan) {
     return plan.blocks
       .slice()
@@ -33,7 +36,7 @@ const WidgetFeed = (() => {
           hour: b.hour,
           time: Utils.hourLabel(b.hour),
           title: task ? task.title : String(b.title || ''),
-          done: !!b.done,
+          ...doneIn(b),
           taskId: task ? task.id : null,
           board: task ? task.projectId : null,
           status: task ? task.status : null,
@@ -46,7 +49,7 @@ const WidgetFeed = (() => {
     return plan.top
       .map((s, slot) => {
         const task = s && s.taskId ? TaskManager.getById(s.taskId) : null;
-        return { slot, title: PersonalPlanner.focusTitle(s), done: !!(s && s.done), taskId: task ? task.id : null, board: task ? task.projectId : null };
+        return { slot, title: PersonalPlanner.focusTitle(s), ...doneIn(s), taskId: task ? task.id : null, board: task ? task.projectId : null };
       })
       .filter(f => f.title);
   }

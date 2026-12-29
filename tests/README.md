@@ -9,7 +9,7 @@ parts that run side by side, each in its own terminal (every browser run has its
 ```bash
 VERTEX_ONLY='UC-[A-G]' node tests/app/usecases.test.mjs     # also 'UC-[H-M]' and 'UC-[N-Z]'
 VERTEX_ONLY='UI-([1-9]|[1-4][0-9]) ' node tests/app/browser.test.mjs
-VERTEX_ONLY='UI-([5-8][0-9]) ' node tests/app/browser.test.mjs
+VERTEX_ONLY='UI-([5-9][0-9]|1[0-9][0-9]) ' node tests/app/browser.test.mjs
 ```
 
 In PowerShell set it first, `$env:VERTEX_ONLY = 'UC-[A-G]'`, and clear it afterwards, `Remove-Item Env:VERTEX_ONLY`,
@@ -50,6 +50,8 @@ node tests/app/usecases.test.mjs
 | UC-D3 | `visibleTo` = assignee + assigner + owner + managers above |
 | UC-D4 | Colleagues do not see each other's tasks; managers see their team |
 | UC-D5 | Assignees request changes instead of editing |
+| UC-D6 | Whoever works on their own task cannot switch off the approval asked for it; the owner and the manager above can |
+| UC-D7 | Giving a company task to someone else and showing it to them is one change; its comments follow |
 | UC-E1 | Sharing turns a board and its tasks into shared ones |
 | UC-E2 | Editors add and assign; viewers only move their own tasks |
 | UC-E3 | Leaving returns open tasks to the owner; private again only when empty |
@@ -91,6 +93,7 @@ node tests/app/usecases.test.mjs
 | UC-L7 | Closing the day changes only your own plan |
 | UC-L8…10 | A handover note goes on the day's open company tasks only, as one line of up to 200 characters; the others on the task hear about it |
 | UC-L11 | A note the server refuses leaves no trace, nobody hears of it, and the caller learns which one |
+| UC-L12 | A finished task is not unfinished work: its unticked block and Top 3 slot stay on their day |
 | UC-M1 | Quiet hours: outside your working window is quiet, inside is not; the window's time zone is yours; off means never quiet |
 | UC-M2 | A window over midnight (a night shift, 22:00–07:00) is quiet outside its hours |
 | UC-M3 | Focus silences notifications even inside your window, and ends by itself |
@@ -129,6 +132,7 @@ node tests/app/usecases.test.mjs
 | UC-R3…5 | Finishing one opens the next, once, and the finished one stays as history; Undo takes the next one back unless it is in use |
 | UC-R6…7 | Repeating needs a due date; company tasks, sub-tasks and duplicates do not repeat; it also works from the form and for finished tasks |
 | UC-R8 | Shared board: the same people get the next one; after an assigned viewer finishes, an editor opens it |
+| UC-R9 | Undo leaves a next task alone that was there before |
 | UC-T1 | The How to Use tour reads a line as quick add does; an empty one is no task |
 | UC-T2 | Every scene of the tour has one start and one end; In Review comes only with the company |
 | UC-T3 | What you typed in the tour is shown as text, never as markup |
@@ -170,6 +174,7 @@ node tests/app/security.test.mjs
 | SEC-32…33 | A text from someone else can only make plain http(s) links: no script, markup, `bank.com@evil.com` or invisible characters; a text made to be slow is handled at once |
 | SEC-34 | A handover note tells nothing about your plan, and only people who can see the task can read or write one |
 | SEC-35 | A repetition written by someone else's client cannot freeze the page, choose a path, or overwrite a task |
+| SEC-36…37 | A broken field in someone else's document (board, task, comment, profile, notification, invitation) never stops your page; only that field is emptied |
 
 To try the app with the production headers (CSP and friends) before deploying:
 
@@ -204,6 +209,7 @@ cd desktop/src-tauri && cargo test     # Rust unit tests
 | DESK-27 | The menu and the page change settings through one checked place, off the main thread; every colour and opacity Rust accepts has its look |
 | DESK-28 | The four kinds: Up next with what follows it, the Top 3, what is due; a small Day shows Up next; no tick box on tasks |
 | DESK-29 | Several widgets: each hears only its own events and keeps its own tab, all get the feed, a removed one lets go of the desktop |
+| DESK-30 | A finished task is done in the widget too: not "Now", not "Up next", and its box is locked |
 | DESK-13 | Positions change one at a time, in click order, and end with a synchronous `SetWindowPos` (tao's asynchronous one can be dropped) |
 | DESK-14 | The app window turns off Tauri's file-drop handler (`dragDropEnabled: false`), so cards can be dropped on another column and tasks on the day planner |
 | DESK-15 | "On the desktop" makes the desktop window (Progman) the widget's owner, so Win+D does not hide it; other modes clear the owner first; a foreground hook puts it back just above the desktop (synchronously) and ties it to a new desktop window after an Explorer restart |
@@ -273,9 +279,11 @@ keyboard are not used, and nothing appears on screen.
 | UI-92 | The widget's menu button and right-click, what board, parts and colour change, and an earlier version's position handed over once |
 | UI-93 | Up next, Top 3 and Due at five sizes and in both themes: nothing cut off, readable, *+N more*, adding a task for today |
 | UI-94 | A second widget: only its own events, its own tab, and not the first one's old position |
+| UI-100 | A block whose task is done: its box is locked, and the arrow keys still pass over it |
 | UI-30 | My account saves everything as JSON and the chosen board as a table (real downloads) |
 | UI-31…32 | Links in descriptions, comments and review notes open one new tab and nothing else; readable in both themes; long addresses wrap |
 | UI-33…34 | Close the day asks for handover notes by keyboard; cancelling keeps the text and the day; a note that was not saved waits in the task's comment box |
+| UI-101 | The approval box of your own company task is locked once approval was asked for; for the owner it is not |
 | UI-35 | Company badges, avatars and the task form's name tags are readable (WCAG AA) on each of the 8 avatar colours, light and dark; UI-12 sees only the colours the random ids pick |
 | UI-36…37 | A repeating task from the form to its next one and back with Undo; company tasks do not offer it; readable in both themes |
 | UI-38…40 | Workload numbers and bars open their tasks: one opens at once, more are listed; person, live update, keyboard, way back; both themes, phone width |
@@ -389,6 +397,12 @@ earlier, a removed manager turning a company board into a personal one, and reop
 fail and the legitimate action next to it must work. `node takeover.test.mjs company` runs one group (`company`, `board`,
 `removedManager`, `reopening`).
 
-`client.test.mjs` (C1–C10) runs the real app code in cloud mode against the rules: four people found a company, invite, join,
+`authority.test.mjs` (A1–A13) covers who may do what inside a board or a company: putting people on a board without an
+invite, opening an approval gate or signing for someone else, hiding work from the people above, forged or hidden notes,
+and what a viewer may still change. Each attack must fail and the legitimate action next to it must work. It runs one
+group too (`boards`, `approval`, `hiding`, `comments`, `viewers`).
+
+`client.test.mjs` (C1–C14) runs the real app code in cloud mode against the rules: four people found a company, invite, join,
 accept, decline, cancel, share, leave, delete, hand over and finish repeating tasks; a viewer
-leaves with open tasks, and removed people hear nothing more. No write may be refused, so a rule change cannot break the live app unnoticed.
+leaves with open tasks, and removed people hear nothing more; a company task is reassigned with its notes, reviewed, split
+and handed over. No write may be refused, so a rule change cannot break the live app unnoticed.

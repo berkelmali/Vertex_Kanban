@@ -201,6 +201,46 @@ const CloudBackend = (() => {
     return [...merged.values()];
   }
 
+  /* ── What other people's clients wrote ──
+     Someone on your board, or anyone who sends you a notification or an invitation, writes documents
+     the pages here read, and firestore.rules do not check the type of every field. A field of the
+     wrong type is emptied before the app sees it, so it can never stop a page or carry markup.
+       text      a string when it is there
+       always    a string even when it is missing
+       ids       a list of strings
+       number    a number when it is there */
+  const SHAPES = {
+    users: { always: ['name'], text: ['handle', 'avatarColor', 'avatarPhoto', 'lastOrgId', 'createdAt'] },
+    orgs: { always: ['name'], text: ['ownerId', 'createdAt'] },
+    members: { text: ['orgId', 'userId', 'role', 'managerId', 'department', 'jobTitle', 'joinedAt'] },
+    invites: {
+      always: ['createdAt'], number: ['expiresAtMs', 'uses'],
+      text: ['type', 'code', 'orgId', 'projectId', 'targetUserId', 'role', 'managerId', 'targetName', 'inviterName', 'ownerId', 'createdBy', 'expiresAt', 'status']
+    },
+    projects: { always: ['name', 'createdAt'], text: ['description', 'color', 'scope', 'orgId', 'ownerId'], ids: ['memberIds', 'editorIds'] },
+    tasks: {
+      always: ['title', 'createdAt'], number: ['revisionCount', 'repeatDay'], ids: ['assigneeIds', 'visibleTo', 'labels'],
+      text: ['description', 'status', 'priority', 'scope', 'projectId', 'orgId', 'parentTaskId', 'parentTitle', 'createdBy', 'assignedBy', 'approvedBy', 'approvedAt',
+        'submittedAt', 'submittedBy', 'completedAt', 'updatedAt', 'dueDate', 'reminder', 'repeat', 'repeatOf']
+    },
+    comments: { always: ['createdAt'], text: ['taskId', 'projectId', 'userId', 'kind', 'text'], ids: ['visibleTo'] },
+    notifications: { always: ['createdAt'], text: ['actorId', 'actorName', 'type', 'text', 'taskTitle', 'detail', 'taskId', 'projectId', 'orgId', 'link'] }
+  };
+  const isText = v => typeof v === 'string';
+
+  function sound(collection, doc) {
+    const { always = [], text = [], number = [], ids = [] } = SHAPES[collection] || {};
+    const there = k => doc[k] !== undefined && doc[k] !== null;
+    always.forEach(k => { if (!isText(doc[k])) doc[k] = ''; });
+    text.forEach(k => { if (there(k) && !isText(doc[k])) doc[k] = ''; });
+    number.forEach(k => { if (there(k) && !Number.isFinite(doc[k])) doc[k] = 0; });
+    ids.forEach(k => { if (there(k)) doc[k] = Array.isArray(doc[k]) ? doc[k].filter(isText) : []; });
+    if (collection === 'projects' && there('members')) {
+      doc.members = Array.isArray(doc.members) ? doc.members.filter(m => m && isText(m.userId) && isText(m.role)) : [];
+    }
+    return doc;
+  }
+
   function rememberLocal(collection, doc) {
     const all = (sources[collection] = sources[collection] || new Map());
     if (!all.has(LOCAL)) all.set(LOCAL, new Map());
@@ -236,7 +276,7 @@ const CloudBackend = (() => {
         const docs = new Map();
         const pending = new Set();
         const add = d => {
-          docs.set(d.id, { ...d.data(), id: d.id });
+          docs.set(d.id, sound(collection, { ...d.data(), id: d.id }));
           if (d.metadata.hasPendingWrites) pending.add(d.id);
         };
         if (snap.docs) snap.docs.forEach(add);
@@ -413,7 +453,7 @@ const CloudBackend = (() => {
     try {
       const snap = await F.getDoc(F.doc(db, collection, id));
       if (!snap.exists()) return null;
-      const doc = { ...snap.data(), id: snap.id };
+      const doc = sound(collection, { ...snap.data(), id: snap.id });
       setSource(collection, `fetched:${id}`, new Map([[id, doc]]));
       return doc;
     } catch (e) {

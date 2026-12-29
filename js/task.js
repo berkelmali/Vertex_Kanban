@@ -263,7 +263,7 @@ const TaskManager = (() => {
     return isDay(next) ? next : null;
   }
 
-  /** Opens the task that follows a repeating one, unless it is already there. Returns it, or null when none can come. */
+  /** Opens the task that follows a repeating one, unless it is already there. Returns { task, opened: whether this call made it }, or null when none can come. */
   function openNext(task) {
     const project = ProjectManager.getById(task.projectId);
     const dueDate = mayRepeat(project, task.parentTaskId) && PermissionGuard.canCreateTaskIn(project) ? nextDue(task) : null;
@@ -272,20 +272,21 @@ const TaskManager = (() => {
     // The same id on every device: two people finishing it at once still get one next task.
     let id = `${repeatOf}_${dueDate}`;
     const there = getById(id);
-    if (there && id !== task.id && there.projectId === task.projectId && there.status !== 'done' && cleanRepeat(there.repeat)) return there;
+    if (there && id !== task.id && there.projectId === task.projectId && there.status !== 'done' && cleanRepeat(there.repeat)) return { task: there, opened: false };
     if (DataStore.get('tasks', id)) id = Utils.uid();
     const u = me();
     const assigneeIds = cleanAssignees(project, task.assigneeIds, task.assigneeIds || []);
     const at = now();
     const reminder = typeof task.reminder === 'string' && isDay(task.reminder.slice(0, 10))
       ? Utils.addDays(task.reminder.slice(0, 10), daysBetween(task.dueDate, dueDate)) + task.reminder.slice(10) : '';
-    return DataStore.insert('tasks', {
+    const next = DataStore.insert('tasks', {
       ...task, id, status: 'todo', dueDate, reminder, repeatOf, repeatDay: repeatDayOf(task),
       assigneeIds: assigneeIds.length ? assigneeIds : [u],
       createdBy: u, assignedBy: task.assignedBy && ProjectManager.roleOf(project, task.assignedBy) ? task.assignedBy : u,
       approvedBy: null, approvedAt: null, submittedAt: null, completedAt: null, revisionCount: 0,
       createdAt: at, updatedAt: at
     });
+    return { task: next, opened: true };
   }
 
   /** A finished task whose next one is still missing: someone who may not add tasks (an assigned viewer) finished it. */
@@ -297,7 +298,7 @@ const TaskManager = (() => {
 
   function repeatNow(id) {
     const task = getById(id);
-    const next = canRepeatNow(task) ? openNext(task) : null;
+    const next = canRepeatNow(task) ? openNext(task)?.task : null;
     if (!next) return fail('There is no next task to open');
     DataStore.update('tasks', id, { repeat: '', updatedAt: now() });
     return { ok: true, task: next, msg: nextText(next).trim() };
@@ -399,6 +400,9 @@ const TaskManager = (() => {
     const task = getById(id);
     if (!task) return fail('Task not found');
     if (!PermissionGuard.canEditTask(task)) return fail('Only the person who assigned this task can change it. Use "Request change" instead.');
+    if (data.requiresApproval !== undefined && !data.requiresApproval && task.scope === 'org' && !PermissionGuard.canLiftApproval(task)) {
+      return fail('Only someone who can approve this task can switch its approval off');
+    }
     const project = ProjectManager.getById(task.projectId);
 
     const patch = { updatedAt: now() };
@@ -425,14 +429,19 @@ const TaskManager = (() => {
       if (!next.length) return fail('A task needs at least one assignee');
       added = next.filter(a => !(task.assigneeIds || []).includes(a));
       patch.assigneeIds = next;
+      // In the same write as the people, so it is never theirs without them seeing it. Employees
+      // leave it alone while the people stay the same: only a lead may take someone's sight of it.
+      if (task.scope === 'org' && (!sameList(next, task.assigneeIds) || PermissionGuard.isLead(task.orgId))) {
+        patch.visibleTo = computeVisibleTo({ ...task, assigneeIds: next });
+      }
     }
 
-    let updated = DataStore.update('tasks', id, patch);
+    const updated = DataStore.update('tasks', id, patch);
     if (patch.title && patch.title !== task.title) {
       getAll().filter(c => c.parentTaskId === id && PermissionGuard.canViewTask(c))
         .forEach(c => DataStore.update('tasks', c.id, { parentTitle: patch.title }));
     }
-    if (patch.assigneeIds) { syncVisibility(updated); updated = getById(id); }
+    if (patch.visibleTo) syncVisibility(updated); // its comments follow
     if (task.scope !== 'personal') {
       if (added.length) notify(added, 'assigned', updated, 'assigned you');
       notify(watchers(updated).filter(w => !added.includes(w)), 'updated', updated, 'updated');
@@ -494,7 +503,7 @@ const TaskManager = (() => {
       patch.completedAt = now();
       if (approving) { patch.approvedBy = u; patch.approvedAt = now(); }
     }
-    const next = toStatus === 'done' ? openNext(task) : null;
+    const { task: next = null, opened: madeNext = false } = (toStatus === 'done' && openNext(task)) || {};
     if (next) patch.repeat = '';
     if (task.status === 'done' && toStatus !== 'done') {
       patch.completedAt = null; patch.approvedBy = null; patch.approvedAt = null;
@@ -526,11 +535,11 @@ const TaskManager = (() => {
       if (me() !== u || !current || current.status !== toStatus) return fail('Nothing to undo: the task has changed since');
       const patch = { status: task.status, completedAt: task.completedAt || null, updatedAt: now() };
       if (next) {
-        // The next one goes too, unless it is already in use: then the series goes on there.
+        // The next one goes too if this move made it, unless it is already in use: then the series goes on there.
         const opened = getById(next.id);
-        const unused = opened && opened.updatedAt === next.updatedAt && !getComments(next.id).length;
+        const unused = madeNext && opened && opened.updatedAt === next.updatedAt && !getComments(next.id).length;
         if (unused) DataStore.remove('tasks', next.id);
-        if (unused || !opened) patch.repeat = task.repeat;
+        if (unused || !opened || !madeNext) patch.repeat = task.repeat;
       }
       DataStore.update('tasks', id, patch);
       return { ok: true, msg: `"${current.title}" is back in ${STATUS_LABELS[task.status]}` };

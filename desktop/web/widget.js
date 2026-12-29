@@ -70,7 +70,7 @@ const WidgetView = (() => {
   /** The tick box of a time block or a Top 3 item. Tasks have none: company tasks go through approval. */
   function tickHtml(item, date) {
     const what = item.slot === undefined ? `data-block="${esc(item.id)}"` : `data-focus="${esc(item.slot)}" data-title="${esc(item.title)}"`;
-    return `<input type="checkbox" ${what} data-date="${esc(date)}" ${item.done ? 'checked' : ''} aria-label="Mark ${esc(item.title)} done">`;
+    return `<input type="checkbox" ${what} data-date="${esc(date)}" ${item.done ? 'checked' : ''}${item.locked ? ' disabled title="Its task is done"' : ''} aria-label="Mark ${esc(item.title)} done">`;
   }
 
   /** This moment as the feed counts it: { date, hour, minute }. */
@@ -352,7 +352,7 @@ const WidgetView = (() => {
     fit();
     // Go on with the first row that was not there; back at the top otherwise.
     const row = all ? hidden[0] : null;
-    if (row) row.querySelector('input, button')?.focus();
+    if (row) row.querySelector('input:enabled, button')?.focus();
     else $('wBody').querySelector('[data-more]')?.focus();
   }
 
@@ -466,7 +466,7 @@ const WidgetView = (() => {
   /* ── Keyboard (while the widget has focus) ── */
   function walk(step) {
     const rows = [...$('wBody').querySelectorAll('.w-item:not([hidden]), .w-more:not([hidden])')]
-      .map(r => (r.matches('button') ? r : r.querySelector('input, button'))).filter(Boolean);
+      .map(r => (r.matches('button') ? r : r.querySelector('input:enabled, button'))).filter(Boolean);
     if (!rows.length) return;
     const here = document.activeElement;
     const at = rows.findIndex(el => el === here || el.closest('.w-item')?.contains(here));

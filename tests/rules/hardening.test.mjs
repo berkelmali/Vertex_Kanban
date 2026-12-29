@@ -166,13 +166,13 @@ await check('H15 the manager above can approve it', () => assertSucceeds(updateD
   status: 'done', approvedBy: 'mgr', approvedAt: 'x', completedAt: 'x', updatedAt: 'x'
 })));
 await check('H15 an approved task cannot be reopened by the assignee', () => assertFails(asEmp({ status: 'inprogress', updatedAt: 'y' })));
-const newTask = (uid, assigneeIds) => setDoc(doc(db(uid), 'projects', 'web', 'tasks', `new-${uid}-${assigneeIds.join('-')}`), {
+const newTask = (uid, assigneeIds, managers = []) => setDoc(doc(db(uid), 'projects', 'web', 'tasks', `new-${uid}-${assigneeIds.join('-')}`), {
   id: 'x', projectId: 'web', orgId: 'acme', scope: 'org', title: 'New', status: 'todo', priority: 'medium',
   assigneeIds, createdBy: uid, assignedBy: uid, requiresApproval: false, approvedBy: null, approvedAt: null,
-  visibleTo: [...new Set([uid, ...assigneeIds, 'owner'])]
+  visibleTo: [...new Set([uid, ...assigneeIds, ...managers, 'owner'])]
 });
 await check('H16 an employee cannot assign a colleague', () => assertFails(newTask('emp', ['emp2'])));
-await check('H16 an employee can create a task for themselves', () => assertSucceeds(newTask('emp', ['emp'])));
+await check('H16 an employee can create a task for themselves', () => assertSucceeds(newTask('emp', ['emp'], ['mgr'])));
 await check('H16 a task cannot be created already approved', () => assertFails(setDoc(doc(db('emp'), 'projects', 'web', 'tasks', 'pre-approved'), {
   id: 'x', projectId: 'web', orgId: 'acme', scope: 'org', title: 'New', status: 'done', assigneeIds: ['emp'], createdBy: 'emp',
   assignedBy: 'emp', requiresApproval: false, approvedBy: 'emp', approvedAt: 'x', visibleTo: ['emp', 'owner']

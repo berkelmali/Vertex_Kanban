@@ -126,7 +126,7 @@ public static class VertexWin {
   [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
-  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint kind);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
@@ -142,7 +142,8 @@ public static class VertexWin {
   public struct RECT { public int L, T, R, B; }
 
   // The place among the windows of the widget with this in its title: on top, its z-order next to the app window's, its owner,
-  // and whether it is what you see (and click) at its centre.
+  // and whether it is what you see (and click) at the point nearest its centre that no widget of another Vertex covers: an
+  // installed Vertex may have its own on the desktop, in the same corner. cover: what is there instead, when it is not.
   public static string Layer(uint pid, string name) {
     SetThreadDpiAwarenessContext(new IntPtr(-4));
     int i = 0, widget = -1, main = -1; bool top = false; IntPtr w = IntPtr.Zero;
@@ -151,14 +152,23 @@ public static class VertexWin {
       if (p == pid && t.StartsWith("Vertex ") && t.Contains(name)) { widget = i; w = h; top = (GetWindowLong(h, -20) & 8) != 0; }
       if (p == pid && t == "Vertex") main = i;
       i++; return true; }, IntPtr.Zero);
-    var owner = new StringBuilder(64); bool shown = false;
+    var owner = new StringBuilder(64); bool shown = false; string cover = "";
     if (w != IntPtr.Zero) {
       var o = GetWindow(w, 4); if (o != IntPtr.Zero) GetClassName(o, owner, 64);
       RECT r; GetWindowRect(w, out r);
-      for (var k = WindowFromPoint(new POINT { X = (r.L + r.R) / 2, Y = (r.T + r.B) / 2 }); k != IntPtr.Zero; k = GetParent(k)) if (k == w) { shown = true; break; }
+      cover = "only widgets of another Vertex"; double nearest = double.MaxValue;
+      for (int c = 1; c < 10; c++) for (int d = 1; d < 10; d++) {
+        double far = (c - 5) * (c - 5) + (d - 5) * (d - 5);
+        if (far >= nearest) continue;
+        var k = GetAncestor(WindowFromPoint(new POINT { X = r.L + (r.R - r.L) * c / 10, Y = r.T + (r.B - r.T) * d / 10 }), 2);
+        uint p; GetWindowThreadProcessId(k, out p); var s = new StringBuilder(256); GetWindowText(k, s, 256);
+        string from = ""; try { from = System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch { }
+        if (p != pid && from.ToLower().StartsWith("vertex") && s.ToString().StartsWith("Vertex ")) continue;
+        nearest = far; shown = k == w; cover = shown ? "" : from;
+      }
     }
     return "{\\"topmost\\":" + (top ? "true" : "false") + ",\\"widget\\":" + widget + ",\\"main\\":" + main
-      + ",\\"owner\\":\\"" + owner + "\\",\\"shown\\":" + (shown ? "true" : "false") + "}";
+      + ",\\"owner\\":\\"" + owner + "\\",\\"shown\\":" + (shown ? "true" : "false") + ",\\"cover\\":\\"" + cover + "\\"}";
   }
 
   // The menus open in the app, the innermost first.

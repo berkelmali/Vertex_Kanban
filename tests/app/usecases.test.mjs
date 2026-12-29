@@ -315,6 +315,43 @@ await test('UC-D5 assignees request changes instead of editing', async () => {
   ok(w.NotificationManager.mine().some(n => n.type === 'request'), 'assigner not told');
 });
 
+await test('UC-D6 whoever works on their own task cannot switch off the approval asked for it; the owner and the manager above can', async () => {
+  const { w, project } = await company();
+  const T = w.TaskManager;
+  await as(w, 'can@t.io');
+  const t = T.create({ projectId: project.id, title: 'Invoice', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')] }).task;
+  await as(w, 'olga@t.io');
+  ok(T.update(t.id, { requiresApproval: true }).ok, 'the owner could not ask for approval');
+  await as(w, 'can@t.io');
+  const r = T.update(t.id, { title: 'Sneaky', requiresApproval: false, status: 'done' });
+  ok(!r.ok && /approv/i.test(r.msg), 'they switched it off');
+  eq([T.getById(t.id).title, T.getById(t.id).requiresApproval, T.getById(t.id).status], ['Invoice', true, 'todo'], 'part of the refused change was kept');
+  ok(T.update(t.id, { title: 'Invoice 7', requiresApproval: true }).ok, 'they can no longer edit their own task');
+  ok(!w.PermissionGuard.canLiftApproval(T.getById(t.id)), 'the form would offer it');
+  const free = T.create({ projectId: project.id, title: 'Free', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')] }).task;
+  ok(T.update(free.id, { requiresApproval: false }).ok && T.update(free.id, { requiresApproval: true }).ok, 'a task without approval, or asking for it');
+  await as(w, 'mert@t.io');
+  ok(w.PermissionGuard.canLiftApproval(T.getById(t.id)), 'the manager above may not');
+  await as(w, 'olga@t.io');
+  ok(T.update(t.id, { requiresApproval: false }).ok && !T.getById(t.id).requiresApproval, 'the owner may not');
+});
+
+await test('UC-D7 giving a company task to someone else and showing it to them is one change', async () => {
+  const { w, project } = await company();
+  await as(w, 'mert@t.io');
+  const t = w.TaskManager.create({ projectId: project.id, title: 'Cart', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')] }).task;
+  w.TaskManager.addComment(t.id, 'half done');
+  const writes = [];
+  const real = w.DataStore.update;
+  w.DataStore.update = (name, docId, patch) => { if (docId === t.id) writes.push(Object.keys(patch)); return real(name, docId, patch); };
+  ok(w.TaskManager.update(t.id, { assigneeIds: [id(w, 'zeynep.employee')] }).ok);
+  w.DataStore.update = real;
+  ok(writes.length === 1 && writes[0].includes('assigneeIds') && writes[0].includes('visibleTo'), `writes: ${JSON.stringify(writes)}`);
+  const seen = w.TaskManager.getById(t.id).visibleTo;
+  ok(seen.includes(id(w, 'zeynep.employee')) && !seen.includes(id(w, 'can.employee')), 'the wrong people see it');
+  eq(w.TaskManager.getComments(t.id)[0].visibleTo, seen, 'the comment stayed with the old people');
+});
+
 /* ═════════ E. Shared boards ═════════ */
 group('E. Shared boards');
 
@@ -1127,6 +1164,23 @@ await test('UC-L11 a note the server refuses leaves no trace and nobody hears of
   eq([r.sent, r.failed], [1, [{ taskId: api.id, text: 'Lost?' }]]);
   eq([T.getComments(api.id).filter(c => c.kind === 'handover').length, inbox(w, api.id).length], [0, 0]);
   eq(T.getComments(design.id).filter(c => c.kind === 'handover').map(c => c.text), ['Kept']);
+});
+
+await test('UC-L12 a finished task is not unfinished work: its unticked block and Top 3 slot stay on their day', async () => {
+  const { w, P, a, b, today, tomorrow, putPlan } = await planner();
+  putPlan(today, { top: [{ text: '', taskId: a.id, done: false }, { text: '', taskId: b.id, done: false }, null], blocks: [block('b1', 9, 'Write report', a.id), block('b3', 14, 'Call bank', b.id)] });
+  w.TaskManager.moveTask(a.id, 'done');
+  const r = P.rollOver(today);
+  eq([r.moved.blocks, r.moved.top, r.kept], [1, 1, 0]);
+  eq([P.getPlan(today).blocks.map(x => x.id), P.getPlan(tomorrow).blocks.map(x => x.id)], [['b1'], ['b3']]);
+  eq([P.getPlan(today).top.map(s => s && s.taskId), P.getPlan(tomorrow).top.map(s => s && s.taskId)], [[a.id, null, null], [b.id, null, null]]);
+  ok(r.undo().ok && P.getPlan(today).blocks.length === 2, 'undo');
+  w.TaskManager.moveTask(b.id, 'done');
+  const again = P.rollOver(today);
+  ok(!again.ok && /nothing unfinished/i.test(again.msg), JSON.stringify(again));
+  // A task that was deleted is not finished: its block still moves, as before.
+  putPlan(today, { top: [null, null, null], blocks: [block('b9', 9, 'Old name', 'gone')] });
+  ok(P.rollOver(today).ok, 'a block without its task no longer moves');
 });
 
 /* ═════════ M. Quiet hours ═════════ */
@@ -2022,6 +2076,21 @@ await test('UC-R8 shared board: the same people get the next one; after a viewer
   w.ProjectManager.removeMember(board, vera);
   T.moveTask(openOnes(w, 'Bins')[0].id, 'done');
   eq(openOnes(w, 'Bins')[0].assigneeIds, [can]);
+});
+
+await test('UC-R9 Undo leaves a next task alone that was there before', async () => {
+  const { w, T, add } = await alone();
+  const first = add().task;
+  T.moveTask(first.id, 'done');
+  const next = openOnes(w, 'Report')[0];
+  T.update(next.id, { description: 'my own notes' });
+  T.moveTask(first.id, 'todo');
+  T.update(first.id, { repeat: 'weekly' });
+  const again = T.moveTask(first.id, 'done');
+  eq(openOnes(w, 'Report').map(t => t.id), [next.id], 'a second next one');
+  ok(again.undo().ok);
+  eq(T.getById(next.id)?.description, 'my own notes', 'Undo deleted a task it did not make');
+  eq([T.getById(first.id).status, T.getById(first.id).repeat], ['todo', 'weekly'], 'not as it was before');
 });
 
 /* ═════════ T. How to Use tour ═════════ */

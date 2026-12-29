@@ -169,6 +169,8 @@ const PersonalPlanner = (() => {
   /* ── Close the day ── */
   const filledSlot = s => !!(s && (s.text || s.taskId));
   const sameSlot = (a, b) => filledSlot(a) && filledSlot(b) && (a.taskId || null) === (b.taskId || null) && (a.text || '') === (b.text || '');
+  /** Ticked in the plan, or its task is done: either way there is nothing left to do. */
+  const isFinished = x => !!x && (!!x.done || (!!x.taskId && TaskManager.getById(x.taskId)?.status === 'done'));
   const dayLabel = date => (date === Utils.addDays(Utils.dayStr(), 1) ? 'tomorrow' : whenLabel(date));
 
   /** hour itself if it is free in plan, else the next free hour after it, else any free hour, else hour. */
@@ -180,7 +182,7 @@ const PersonalPlanner = (() => {
   }
 
   /**
-   * "Close the day": unticked time blocks and Top 3 slots move to the next day, with one Undo.
+   * "Close the day": unfinished time blocks and Top 3 slots move to the next day, with one Undo.
    * A block keeps its hour when that hour is free, else takes the next free one. A task that is
    * already planned for the next day, or a focus when the next day's Top 3 is full, stays where it
    * is. Only the signed-in person's own plan changes; to-dos and notes never move.
@@ -194,13 +196,13 @@ const PersonalPlanner = (() => {
     const movedTop = [];
     let kept = 0;
 
-    from.blocks.filter(b => !b.done).forEach(b => {
+    from.blocks.filter(b => !isFinished(b)).forEach(b => {
       if (b.taskId && to.blocks.some(x => x.taskId === b.taskId)) { kept++; return; }
       to.blocks.push({ ...b, hour: freeHourFrom(to, b.hour) });
       movedBlocks.push(b);
     });
     from.top.forEach((s, index) => {
-      if (!filledSlot(s) || s.done) return;
+      if (!filledSlot(s) || isFinished(s)) return;
       const free = to.top.findIndex(t => !filledSlot(t));
       if (to.top.some(t => sameSlot(t, s)) || free < 0) { kept++; return; }
       to.top[free] = { ...s };
@@ -347,7 +349,7 @@ const PersonalPlanner = (() => {
     const isToday = currentDate === today;
     const nowHour = new Date().getHours();
     const doneBlocks = plan.blocks.filter(b => b.done).length;
-    const unfinished = plan.blocks.length - doneBlocks + plan.top.filter(s => filledSlot(s) && !s.done).length;
+    const unfinished = [...plan.blocks, ...plan.top.filter(filledSlot)].filter(x => !isFinished(x)).length;
 
     const focusHtml = plan.top.map((slot, i) => {
       const task = slot && slot.taskId ? TaskManager.getById(slot.taskId) : null;
@@ -417,7 +419,7 @@ const PersonalPlanner = (() => {
             <div class="muted small">${plan.blocks.length} time block${plan.blocks.length === 1 ? '' : 's'} planned · ${doneBlocks} done</div>
           </div>
           <div class="planner-nav">
-            ${isToday && unfinished ? `<button class="btn btn-ghost btn-sm" data-plan-action="close-day" title="Move unticked time blocks and Top 3 to tomorrow, at the same hours where they are free">🌙 Close the day</button>` : ''}
+            ${isToday && unfinished ? `<button class="btn btn-ghost btn-sm" data-plan-action="close-day" title="Move unfinished time blocks and Top 3 to tomorrow, at the same hours where they are free">🌙 Close the day</button>` : ''}
             <button class="btn btn-ghost btn-sm" data-plan-nav="${Utils.addDays(currentDate, -1)}" aria-label="Previous day">‹</button>
             <button class="btn btn-ghost btn-sm" data-plan-nav="${today}" ${isToday ? 'disabled' : ''}>Today</button>
             <button class="btn btn-ghost btn-sm" data-plan-nav="${Utils.addDays(currentDate, 1)}" aria-label="Next day">›</button>
@@ -743,5 +745,5 @@ const PersonalPlanner = (() => {
     });
   }
 
-  return { getPlan, addTaskToDay, removeTaskFromPlan, rollOver, handoverTasks, leaveNotes, setBlockDone, setFocusDone, focusTitle, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
+  return { getPlan, addTaskToDay, removeTaskFromPlan, rollOver, handoverTasks, leaveNotes, setBlockDone, setFocusDone, focusTitle, isFinished, isPlanned, describePlacement, renderToday, renderWeek, plannableTasks };
 })();
