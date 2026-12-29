@@ -80,6 +80,8 @@ const stored = async (...path) => {
 };
 
 const [olga, mert, can, vera] = await Promise.all([person('olga', 'Olga Owner'), person('mert', 'Mert Manager'), person('can', 'Can Employee'), person('vera', 'Vera Viewer')]);
+/** What the app does at sign-in and every 30 seconds. */
+const finishDeletes = w => { w.ProjectManager.settleDeletes(); return true; };
 const worked = (r, what) => { ok(r.ok, `${what}: ${r.msg}`); return r; };
 
 console.log('Company');
@@ -128,9 +130,12 @@ await check('C4 a manager makes a company board and deletes it; the owner delete
   await mert.saved();
   worked(mert.ProjectManager.deleteProject(a), 'delete');
   await mert.saved();
+  await until(() => finishDeletes(olga) && !olga.DataStore.get('projects', a), 'the owner\'s app to finish the delete');
+  await olga.saved();
   await until(() => olga.ProjectManager.getById(b) && olga.OrgManager.getMember(org, 'mert'), 'the board');
   worked(olga.OrgManager.removeMember(org, 'mert'), 'remove');
   await olga.saved();
+  await until(() => olga.DataStore.boardLoaded(b), 'its tasks');
   worked(olga.ProjectManager.deleteProject(b), 'delete by owner');
   await olga.saved();
   ok(!(await stored('projects', a)) && !(await stored('projects', b)) && !(await stored('members', `${org}_mert`)), 'something is left');
@@ -361,6 +366,29 @@ await check('C14 an employee who made and works on a task leaves the company: it
   worked(eda.OrgManager.leaveOrg(org), 'leave');
   await eda.saved();
   ok((await stored('projects', site, 'tasks', task)).assigneeIds.join() === 'mia', 'not handed over');
+});
+
+await check('C15 a manager deletes a board with a task they cannot see: it is gone for everyone, and nothing stays behind', async () => {
+  const board = worked(mia.ProjectManager.create({ name: 'Fair', scope: 'org', orgId: org }), 'board').project.id;
+  await mia.saved();
+  await until(() => olga.ProjectManager.getById(board), 'the board at the owner');
+  const hidden = worked(olga.TaskManager.create({ projectId: board, title: 'Budget', assigneeIds: ['olga'] }), 'task').task.id;
+  await worked(olga.TaskManager.addComment(hidden, 'secret'), 'comment').saved;
+  const note = olga.TaskManager.getComments(hidden)[0].id;
+  const seen = worked(mia.TaskManager.create({ projectId: board, title: 'Stand', assigneeIds: ['can'] }), 'task').task.id;
+  await Promise.all([olga.saved(), mia.saved()]);
+  await until(() => can.TaskManager.getById(seen) && olga.TaskManager.getById(seen), 'the task');
+  ok(!mia.TaskManager.getById(hidden), 'the manager sees the owner\'s own task');
+
+  worked(mia.ProjectManager.deleteProject(board), 'delete');
+  await mia.saved();
+  ok(!mia.ProjectManager.getById(board) && !mia.TaskManager.getById(seen), 'still there for the manager');
+  await until(() => [olga, can].every(w => !w.ProjectManager.getById(board) && !w.TaskManager.getById(seen)), 'the board to go');
+  ok(!olga.TaskManager.getById(hidden), 'its tasks are still shown to the owner');
+  await until(() => finishDeletes(olga) && !olga.DataStore.get('projects', board), 'the owner\'s app to finish the delete');
+  await olga.saved();
+  const left = await Promise.all([stored('projects', board), stored('projects', board, 'tasks', hidden), stored('projects', board, 'tasks', seen), stored('projects', board, 'comments', note)]);
+  ok(left.every(x => !x), 'something is left on the server');
 });
 
 [mia, eda].forEach(w => w.run('CloudBackend').adapter.disconnect());

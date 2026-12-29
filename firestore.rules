@@ -367,7 +367,10 @@ service cloud.firestore {
           && request.resource.data.memberIds.toSet().difference(resource.data.memberIds.toSet()).size() == 0
           && leavesCleanly())
       );
-      allow delete: if signedIn() && managesBoard(resource.data);
+      // A manager does not see every task of a company board, so they only mark it (deletedAt);
+      // the company owner's app deletes it with all its tasks.
+      allow delete: if signedIn() && managesBoard(resource.data)
+        && (resource.data.scope != 'org' || isOrgOwner(resource.data.orgId));
 
       match /tasks/{tid} {
         allow read: if signedIn() && seesTask(boardOf(pid), resource.data);

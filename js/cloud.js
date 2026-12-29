@@ -217,7 +217,7 @@ const CloudBackend = (() => {
       always: ['createdAt'], number: ['expiresAtMs', 'uses'],
       text: ['type', 'code', 'orgId', 'projectId', 'targetUserId', 'role', 'managerId', 'targetName', 'inviterName', 'ownerId', 'createdBy', 'expiresAt', 'status']
     },
-    projects: { always: ['name', 'createdAt'], text: ['description', 'color', 'scope', 'orgId', 'ownerId'], ids: ['memberIds', 'editorIds'] },
+    projects: { always: ['name', 'createdAt'], text: ['description', 'color', 'scope', 'orgId', 'ownerId', 'deletedAt'], ids: ['memberIds', 'editorIds'] },
     tasks: {
       always: ['title', 'createdAt'], number: ['revisionCount', 'repeatDay'], ids: ['assigneeIds', 'visibleTo', 'labels'],
       text: ['description', 'status', 'priority', 'scope', 'projectId', 'orgId', 'parentTaskId', 'parentTitle', 'createdBy', 'assignedBy', 'approvedBy', 'approvedAt',

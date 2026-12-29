@@ -343,6 +343,7 @@ const NotificationManager = (() => {
 
   function checkReminders() {
     TaskManager.settleDeletes();
+    ProjectManager.settleDeletes();
     // In the cloud, only you can delete what others sent you.
     const u = me();
     if (u) prune(u.userId);

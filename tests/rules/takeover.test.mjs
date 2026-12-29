@@ -159,10 +159,12 @@ const GROUPS = {
       for (const uid of ['mgr', 'owner']) for (const p of [{ scope: 'personal' }, { scope: 'shared', orgId: null }, { orgId: 'fake' }, { ownerId: 'gone' }]) await assertFails(merge(uid, 'projects/web', p));
     });
     await check('T11 a personal board cannot be pushed into a company', () => assertFails(merge('out', 'projects/mine', { scope: 'org', orgId: 'acme' })));
-    await check('T12 an active manager makes, edits and deletes their company board', async () => {
+    await check('T12 an active manager makes, edits and closes their company board; only the owner really deletes it', async () => {
       await assertSucceeds(setDoc(at('mgr', 'projects', 'new'), { id: 'new', scope: 'org', orgId: 'acme', ownerId: 'mgr', name: 'New', color: '#0984e3', members: [], memberIds: [], editorIds: [] }));
       await assertSucceeds(merge('mgr', 'projects/new', { name: 'Renamed', color: '#22c55e' }));
-      await assertSucceeds(deleteDoc(at('mgr', 'projects', 'new')));
+      await assertFails(deleteDoc(at('mgr', 'projects', 'new')));
+      await assertSucceeds(merge('mgr', 'projects/new', { deletedAt: 'x', deletedBy: 'mgr' }));
+      await assertSucceeds(deleteDoc(at('owner', 'projects', 'new')));
     });
     await check('T12 the company owner edits and deletes a board whose creator was removed', async () => {
       await assertSucceeds(merge('owner', 'projects/old', { name: 'Renamed' }));

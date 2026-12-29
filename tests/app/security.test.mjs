@@ -544,6 +544,16 @@ await test('SEC-38 in the cloud only your newest 100 notifications are kept; one
   eq(reported, [], 'the person was told about it');
 });
 
+await test('SEC-39 a board is not deleted before its tasks have arrived, so none stays behind', async () => {
+  const p = await cloudPia();
+  const early = p.w.ProjectManager.deleteProject('b1');
+  eq([early.ok, p.deletes.length, !!p.w.ProjectManager.getById('b1')], [false, 0, true]);
+  ok(/still loading/.test(early.msg), early.msg);
+  await load(p, [TRIP]);
+  ok(p.w.ProjectManager.deleteProject('b1').ok, 'refused after loading');
+  eq(p.deletes.map(d => d.path), ['projects/b1/tasks/t1', 'projects/b1']);
+});
+
 /* ═════════ S10. Broken documents from other people ═════════ */
 group('S10. Broken documents from other people');
 
