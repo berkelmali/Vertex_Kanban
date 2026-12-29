@@ -343,6 +343,10 @@ const NotificationManager = (() => {
 
   function checkReminders() {
     TaskManager.settleDeletes();
+    ProjectManager.settleDeletes();
+    // In the cloud, only you can delete what others sent you.
+    const u = me();
+    if (u) prune(u.userId);
     // Nobody sees a toast in a background tab. The Windows app turns them into system notifications.
     if (document.hidden && document.documentElement.dataset.desktop !== 'true') return;
     const deliver = () => {

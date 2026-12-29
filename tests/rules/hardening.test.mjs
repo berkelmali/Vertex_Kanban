@@ -81,6 +81,9 @@ await check('H1 avatarColor cannot carry markup', () => assertFails(updateDoc(do
 await check('H1 avatarColor cannot carry CSS beyond a colour', () => assertFails(updateDoc(doc(db('out'), 'users', 'out'), { avatarColor: 'url(https://evil.example/x)' })));
 await check('H2 a #rrggbb avatar colour is accepted', () => assertSucceeds(updateDoc(doc(db('out'), 'users', 'out'), { avatarColor: '#1a8a7d' })));
 await check('H3 a profile cannot claim someone else’s Vertex ID', () => assertFails(updateDoc(doc(db('out'), 'users', 'out'), { handle: 'emp.x' })));
+await check('H3 a profile keeps its creation date, so an app that did not find it cannot start it anew', async () => {
+  await assertFails(setDoc(doc(db('out'), 'users', 'out'), { id: 'out', name: 'out', handle: 'out.x', avatarColor: null, createdAt: '2026-12-29' }, { merge: true }));
+});
 await check('H3 a profile can use its own Vertex ID', () => assertSucceeds(updateDoc(doc(db('out'), 'users', 'out'), { name: 'Oscar O.' })));
 
 console.log('Profile photos');

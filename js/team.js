@@ -174,7 +174,7 @@ const TeamView = (() => {
       const action = btn.dataset.teamAction;
       let r = { ok: true };
       if (action === 'invite-handle') {
-        r = InviteManager.inviteByHandle($('inviteHandle').value, { type: 'org', orgId, role: $('inviteRole').value, managerId: $('inviteManager').value });
+        r = await InviteManager.inviteByHandle($('inviteHandle').value, { type: 'org', orgId, role: $('inviteRole').value, managerId: $('inviteManager').value });
         if (r.ok) {
           // Leave the field so the pending list below updates right away.
           $('inviteHandle').value = '';

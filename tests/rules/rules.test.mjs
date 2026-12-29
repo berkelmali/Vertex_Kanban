@@ -76,7 +76,12 @@ await env.withSecurityRulesDisabled(async ctx => {
 });
 
 console.log('Profiles & Vertex IDs');
-await check('signed-in users can read profiles', () => assertSucceeds(getDoc(doc(db('out'), 'users', 'emp'))));
+await check('signed-in users can read the profile of someone whose id they know', () => assertSucceeds(getDoc(doc(db('out'), 'users', 'emp'))));
+await check('nobody can list or search the people who use Vertex', async () => {
+  await assertFails(getDocs(collection(db('out'), 'users')));
+  await assertFails(getDocs(query(collection(db('out'), 'users'), where('name', '==', 'emp'))));
+  await assertFails(getDocs(collection(db('out'), 'handles')));
+});
 await check('visitors cannot read profiles', () => assertFails(getDoc(doc(db(null), 'users', 'emp'))));
 await check('nobody edits someone else’s profile', () => assertFails(updateDoc(doc(db('out'), 'users', 'emp'), { name: 'Hacked' })));
 await check('profiles cannot carry an email', () => assertFails(setDoc(doc(db('out'), 'users', 'out'), { id: 'out', name: 'O', email: 'o@x.io' })));

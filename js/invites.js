@@ -174,8 +174,9 @@ const InviteManager = (() => {
   /**
    * target: { type: 'project', projectId, role } or { type: 'org', orgId, role, managerId, projectId? }
    */
-  function inviteByHandle(handle, target) {
-    const user = AuthManager.findByHandle(handle);
+  async function inviteByHandle(handle, target) {
+    let user;
+    try { user = await AuthManager.lookupHandle(handle); } catch { return fail('Cannot check this Vertex ID. Check your connection and try again'); }
     const shown = '@' + AuthManager.normalizeHandle(handle);
     if (!user) return fail(`No one has the Vertex ID ${shown}`);
     if (user.id === me()) return fail('That is your own Vertex ID');

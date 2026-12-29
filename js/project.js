@@ -17,8 +17,15 @@ const ProjectManager = (() => {
   const now = () => new Date().toISOString();
   const fail = msg => ({ ok: false, msg });
 
-  function getAll() { return DataStore.all('projects'); }
-  function getById(projectId) { return projectId ? DataStore.get('projects', projectId) : null; }
+  /* A company board its manager deleted: hidden from everyone until the owner's app has really deleted it (settleDeletes). */
+  const isClosing = p => !!p && p.scope === 'org' && !!p.deletedAt;
+  function getClosingIds() { return DataStore.find('projects', isClosing).map(p => p.id); }
+
+  function getAll() { return DataStore.find('projects', p => !isClosing(p)); }
+  function getById(projectId) {
+    const project = projectId ? DataStore.get('projects', projectId) : null;
+    return isClosing(project) ? null : project;
+  }
 
   function byDate(a, b) { return a.createdAt.localeCompare(b.createdAt); }
 
@@ -171,14 +178,29 @@ const ProjectManager = (() => {
   function deleteProject(projectId) {
     const project = getById(projectId);
     if (!PermissionGuard.canDeleteProject(project)) return fail('You cannot delete this project');
+    // A manager does not see every task on a company board, and tasks left behind could never be deleted again.
+    if (project.scope === 'org' && DataStore.adapterName !== 'local' && !PermissionGuard.isOwner(project.orgId)) {
+      DataStore.update('projects', projectId, { deletedAt: now(), deletedBy: me() });
+      return { ok: true };
+    }
+    if (!DataStore.boardLoaded(projectId)) return fail(`"${project.name}" is still loading. Try again in a moment.`);
     if (project.scope === 'shared') {
       NotificationManager.notify((project.members || []).map(m => m.userId), { type: 'deleted', projectId, text: `deleted the board "${project.name}"` });
     }
+    if (getActive() === projectId) sessionStorage.removeItem(ACTIVE_KEY);
+    erase(projectId);
+    return { ok: true };
+  }
+
+  function erase(projectId) {
     TaskManager.deleteByProject(projectId);
     DataStore.removeWhere('invites', i => i.projectId === projectId);
     DataStore.remove('projects', projectId);
-    if (getActive() === projectId) sessionStorage.removeItem(ACTIVE_KEY);
-    return { ok: true };
+  }
+
+  /** The company owner sees every task, so their app finishes what managers deleted. Runs at sign-in and with every reminder check. */
+  function settleDeletes() {
+    DataStore.find('projects', p => isClosing(p) && PermissionGuard.isOwner(p.orgId) && DataStore.boardLoaded(p.id)).forEach(p => erase(p.id));
   }
 
   function getActive() {
@@ -194,7 +216,7 @@ const ProjectManager = (() => {
   }
 
   return {
-    MEMBER_ROLES, getAll, getById, getPersonal, getShared, getOrgProjects, getVisible, create, deleteProject,
+    MEMBER_ROLES, getAll, getById, getPersonal, getShared, getOrgProjects, getVisible, getClosingIds, create, deleteProject, settleDeletes,
     getActive, setActive, membersOf, roleOf, makeShared, makePrivate, addMember, setMemberRole, removeMember, leave, memberFields
   };
 })();

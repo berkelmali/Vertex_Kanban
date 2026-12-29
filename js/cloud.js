@@ -6,7 +6,7 @@
    step), signs people in with email + password, and keeps the
    DataStore cache in sync with Firestore through live queries:
 
-     users                     every profile (name, Vertex ID, colour, small photo)
+     users                     my profile and those of the people I share something with
      members, orgs             my memberships → my companies → their members
      projects                  boards I own, boards shared with me, company boards
      projects/{id}/tasks       per board (company boards: only tasks I may see)
@@ -163,6 +163,7 @@ const CloudBackend = (() => {
   let errorHandler = null;
   let me = null;
   let reconcileQueued = false;
+  let peopleQueued = false;
   const writes = new Map(); // "collection/id" → promise of true / false, until the server answers
 
   function notify(collection) { if (watcher) watcher(collection); }
@@ -171,6 +172,7 @@ const CloudBackend = (() => {
     (sources[collection] = sources[collection] || new Map()).set(key, docs);
     notify(collection);
     if (collection === 'members' || collection === 'projects') queueReconcile();
+    else if (['tasks', 'comments', 'invites'].includes(collection)) queuePeople();
   }
 
   function dropSource(collection, key) {
@@ -217,7 +219,7 @@ const CloudBackend = (() => {
       always: ['createdAt'], number: ['expiresAtMs', 'uses'],
       text: ['type', 'code', 'orgId', 'projectId', 'targetUserId', 'role', 'managerId', 'targetName', 'inviterName', 'ownerId', 'createdBy', 'expiresAt', 'status']
     },
-    projects: { always: ['name', 'createdAt'], text: ['description', 'color', 'scope', 'orgId', 'ownerId'], ids: ['memberIds', 'editorIds'] },
+    projects: { always: ['name', 'createdAt'], text: ['description', 'color', 'scope', 'orgId', 'ownerId', 'deletedAt'], ids: ['memberIds', 'editorIds'] },
     tasks: {
       always: ['title', 'createdAt'], number: ['revisionCount', 'repeatDay'], ids: ['assigneeIds', 'visibleTo', 'labels'],
       text: ['description', 'status', 'priority', 'scope', 'projectId', 'orgId', 'parentTaskId', 'parentTitle', 'createdBy', 'assignedBy', 'approvedBy', 'approvedAt',
@@ -327,7 +329,7 @@ const CloudBackend = (() => {
   async function connect(uid) {
     me = uid;
     await Promise.all([
-      listen('users', 'users', F.collection(db, 'users')),
+      listen(`user:${uid}`, 'users', F.doc(db, 'users', uid)),
       listen('my-memberships', 'members', q('members', where('userId', '==', uid))),
       listen('own-projects', 'projects', q('projects', where('ownerId', '==', uid))),
       listen('shared-projects', 'projects', q('projects', where('memberIds', 'array-contains', uid))),
@@ -345,6 +347,32 @@ const CloudBackend = (() => {
     if (reconcileQueued || !me) return;
     reconcileQueued = true;
     setTimeout(() => { reconcileQueued = false; reconcile(); }, 0);
+  }
+
+  /* ── The people behind the ids ──
+     Nobody can list the profiles of everyone who uses Vertex. Each one is asked for by its id, once
+     that id shows up in something I can see: a colleague, a board, a task, a note or an invitation. */
+  const MAX_PEOPLE = 1000; // other people's clients write some of these ids
+  const isUserId = id => typeof id === 'string' && /^[\w-]{1,128}$/.test(id);
+
+  function peopleIds() {
+    const ids = [me];
+    load('members').forEach(m => ids.push(m.userId));
+    load('projects').forEach(p => ids.push(p.ownerId, ...(p.memberIds || [])));
+    load('invites').forEach(i => ids.push(i.createdBy, i.targetUserId));
+    load('tasks').forEach(t => ids.push(...(t.assigneeIds || []), t.createdBy, t.assignedBy, t.approvedBy));
+    load('comments').forEach(c => ids.push(c.userId));
+    return [...new Set(ids.filter(isUserId))].slice(0, MAX_PEOPLE);
+  }
+
+  function followPeople() {
+    return Promise.all(peopleIds().map(id => listen(`user:${id}`, 'users', F.doc(db, 'users', id))));
+  }
+
+  function queuePeople() {
+    if (peopleQueued || !me) return;
+    peopleQueued = true;
+    setTimeout(() => { peopleQueued = false; if (me) followPeople(); }, 0);
   }
 
   /** Follows my companies and boards: subscribes to what I can now see, drops what I lost. */
@@ -377,6 +405,7 @@ const CloudBackend = (() => {
       if (m && !visible.has(m[2])) unlisten(key);
     });
     await Promise.all(waits);
+    if (me) await followPeople();
   }
 
   /** Stops all live queries after sign-out. Invites fetched by code survive (they are public by code). */
@@ -430,7 +459,12 @@ const CloudBackend = (() => {
       const known = load(collection).find(d => d.id === id);
       forgetLocal(collection, id);
       const ref = refFor(collection, known || { id });
-      if (ref) awaitAnswer(collection, id, F.deleteDoc(ref).then(() => true, e => { report(e, `deleting ${collection}`); return false; }));
+      if (ref) awaitAnswer(collection, id, F.deleteDoc(ref).then(() => true, e => {
+        // Another of your devices deleted the same old notification a moment earlier: nothing is lost.
+        if (collection === 'notifications') console.warn('[cloud] notification already deleted', e.code || e);
+        else report(e, `deleting ${collection}`);
+        return false;
+      }));
     });
   }
 

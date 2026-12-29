@@ -118,6 +118,17 @@ const AuthManager = (() => {
     return v ? DataStore.find('users', u => u.handle === v)[0] || null : null;
   }
 
+  /**
+   * The person with this Vertex ID, or null. In the cloud only people you share something with are
+   * loaded, so the server is asked who has it; throws when it cannot be reached.
+   */
+  async function lookupHandle(h) {
+    const v = normalizeHandle(h);
+    if (!Backend.isCloud()) return findByHandle(v);
+    const userId = HANDLE_RE.test(v) ? await CloudBackend.handleOwner(v) : null;
+    return userId ? DataStore.fetch('users', userId) : null;
+  }
+
   function isWellFormed(v) {
     return HANDLE_RE.test(v) && !/[._]$/.test(v) && !/[._]{2}/.test(v) && !RESERVED.includes(v);
   }
@@ -531,7 +542,7 @@ const AuthManager = (() => {
   return {
     MIN_PASSWORD, register, completeSignup, login, logout, getCurrentUser, getProfile, getActiveOrgId, setActiveOrg,
     switchDemoUser, getInitials, createPasswordFields, passwordStrength,
-    normalizeHandle, validateHandle, checkHandle, suggestHandle, uniqueHandle, findByHandle, ensureHandles,
+    normalizeHandle, validateHandle, checkHandle, suggestHandle, uniqueHandle, findByHandle, lookupHandle, ensureHandles,
     recentAccounts, forgetAccount, updateProfile, changePassword, requestPasswordReset,
     whenRegistered, setCloudUser, clearCloudUser, ensureCloudProfile
   };

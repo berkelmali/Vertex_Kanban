@@ -58,13 +58,17 @@ const TaskManager = (() => {
   }
 
   /* ── Queries ── */
-  /** Every task in the store, except those deleted a moment ago that can still be undone. */
+  /** Every task in the store, except those deleted a moment ago that can still be undone, and those of a board being deleted. */
   function getAll() {
     const gone = trash();
+    const closing = ProjectManager.getClosingIds();
     const all = DataStore.all('tasks');
-    return Object.keys(gone).length ? all.filter(t => !Object.hasOwn(gone, t.id)) : all;
+    return Object.keys(gone).length || closing.length ? all.filter(t => !Object.hasOwn(gone, t.id) && !closing.includes(t.projectId)) : all;
   }
-  function getById(id) { return id && !Object.hasOwn(trash(), id) ? DataStore.get('tasks', id) : null; }
+  function getById(id) {
+    const task = id && !Object.hasOwn(trash(), id) ? DataStore.get('tasks', id) : null;
+    return task && ProjectManager.getClosingIds().includes(task.projectId) ? null : task;
+  }
   function getVisible() { return getAll().filter(PermissionGuard.canViewTask); }
 
   function getByProject(projectId) {

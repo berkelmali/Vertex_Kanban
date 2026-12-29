@@ -184,13 +184,21 @@ const ShareDialog = (() => {
   }
 
   /* ── Events ── */
-  function lookup() {
-    const input = $('shareHandle');
+  let lookupSeq = 0; // only the answer for what is typed now counts
+  async function lookup() {
+    const seq = ++lookupSeq;
+    const v = AuthManager.normalizeHandle($('shareHandle')?.value);
+    const clear = $('shareHandleStatus');
+    if (clear) { clear.textContent = ''; clear.className = 'field-status'; }
+    if (!v) return;
+    let user;
+    try {
+      if (Backend.isCloud()) await new Promise(r => setTimeout(r, 300)); // one question to the server, not one per letter
+      if (seq !== lookupSeq) return;
+      user = await AuthManager.lookupHandle(v);
+    } catch { return; } // inviting says what is wrong
     const status = $('shareHandleStatus');
-    if (!input || !status) return;
-    const v = AuthManager.normalizeHandle(input.value);
-    if (!v) { status.textContent = ''; status.className = 'field-status'; return; }
-    const user = AuthManager.findByHandle(v);
+    if (seq !== lookupSeq || !status || !ProjectManager.getById(projectId)) return;
     const project = ProjectManager.getById(projectId);
     let msg = '';
     let ok = false;
@@ -217,8 +225,8 @@ const ShareDialog = (() => {
     if (action === 'invite') {
       const handle = $('shareHandle').value;
       r = isOrg
-        ? InviteManager.inviteByHandle(handle, { type: 'org', orgId: project.orgId, role: $('shareRole').value, managerId: $('shareManager').value, projectId: project.id })
-        : InviteManager.inviteByHandle(handle, { type: 'project', projectId: project.id, role: $('shareRole').value });
+        ? await InviteManager.inviteByHandle(handle, { type: 'org', orgId: project.orgId, role: $('shareRole').value, managerId: $('shareManager').value, projectId: project.id })
+        : await InviteManager.inviteByHandle(handle, { type: 'project', projectId: project.id, role: $('shareRole').value });
       if (r.ok) NotificationManager.showToast('invite', `Invitation sent to ${r.user.name} (@${r.user.handle})`);
     }
     if (action === 'link') {

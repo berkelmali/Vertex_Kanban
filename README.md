@@ -14,7 +14,7 @@ It supports solo users and whole companies: an owner can assign work down an Own
 - **🗂 Comfort / Stacked Density**: A top-bar switch folds cards into an overlapping deck that opens on hover — handy for long `Done` columns.
 - **🆔 Vertex ID**: Every account gets a unique `@username` inside Vertex (suggested from your name, e.g. `@ayla.kilic.sen`). Sign in with it or your email, share it so people can invite you, and change it any time from **My account** — records point at an internal id, so nothing breaks.
 - **📝 Richer Sign-up**: Personal, *New company* or *I'm invited* accounts; live Vertex ID availability with suggestions, password strength meter, show/hide and confirmation; recently used accounts on the device for quick sign-in.
-- **🔗 Shared Boards & Invite Links**: Share any board without a company. Invite people **by Vertex ID** (they accept or decline in the app) or with a **link** (`?invite=PJ-XXXX-XXXX`) as *Editor* or *Viewer*. Opening a link signs you up or asks you to join if you are already signed in.
+- **🔗 Shared Boards & Invite Links**: Share any board without a company. Invite people **by Vertex ID** (they accept or decline in the app) or with a **link** (`#invite=PJ-XXXX-XXXX`) as *Editor* or *Viewer*. Opening a link signs you up or asks you to join if you are already signed in.
 - **👤 My Account**: Profile, Vertex ID, profile photo (cropped, resized and re-encoded in the browser, then shown wherever you appear), avatar colour, password change, pending invitations, invite codes, and every company and shared board you belong to.
 - **💾 Backup**: From **My account**, save every board you are on, with its tasks and comments, and your day plans as one JSON file, or one board as a table that opens in Excel. A file holds only what you can already see; emails, passwords, photos and invite codes are left out. Vertex cannot load the file back yet.
 - **🌐 Clickable Links**: Web addresses in task descriptions, comments and review notes are links. They open in a new tab, or in your own browser from the Windows app. Only `http(s)` addresses count, and a link always goes where its text says.
@@ -32,7 +32,7 @@ It supports solo users and whole companies: an owner can assign work down an Own
 - **▶ How to Use tour**: Press `H` once you are signed in, or use **▶ Tour** in the sidebar; on the sign-in page choose **See how it works**. A short film follows one task from typing to approval and lets you make the three key moves yourself; it runs on its own stage and never touches your data.
 - **🌗 Light & Dark Theme**: Follows the system until you choose, from the top bar or **My account** (kept per device). Text in both is checked for WCAG AA contrast.
 - **🔎 Filter, Sort & Board Summary**: Filter by due date, priority and member, sort by due date, priority, title or last change; the line above the board shows progress, overdue and upcoming work. **⧉ Duplicate** copies a task from its ⋯ menu.
-- **🔍 Real-Time Search**, **⏰ Reminders & Overdue Alerts**, **🔐 Salted SHA-256 passwords** (older accounts are upgraded on their next login).
+- **🔍 Real-Time Search**, **⏰ Reminders & Overdue Alerts**, **🔐 Salted PBKDF2-SHA256 passwords** (older accounts are upgraded on their next login).
 
 ---
 
@@ -223,7 +223,7 @@ sequenceDiagram
 
 On the sign-in screen choose **✨ Explore the demo company**. It creates a fictional company on this device with an owner (Deniz), two managers (Mert, Elif) and three employees, plus projects, tasks in review, personal plans and a shared board ("Weekend Hackathon", owned by Can). Switch people from **Demo · view as** at the bottom of the sidebar, or open a second tab and pick someone else there to see changes arrive live.
 
-Demo accounts sign in with their Vertex ID (for example `@deniz.arslan`, `@can.ozturk`) and the password `demo`. Mert has a pending invitation to Can's board. Invite links to try: `?invite=VX-DEMO-TEAM` (joins the company under Mert) and `?invite=PJ-DEMO-HACK` (joins the hackathon board as Editor).
+Demo accounts sign in with their Vertex ID (for example `@deniz.arslan`, `@can.ozturk`) and the password `demo`. Mert has a pending invitation to Can's board. Invite links to try: `#invite=VX-DEMO-TEAM` (joins the company under Mert) and `#invite=PJ-DEMO-HACK` (joins the hackathon board as Editor).
 
 ---
 
@@ -263,6 +263,10 @@ firebase deploy --only firestore:rules
 ```
 Without this step Firestore keeps its default rules, which block the app.
 
+**Updating from 1.3.1 or earlier:** publish the website and the Windows app *before* these rules. Since then nobody can list
+all profiles any more, and an app of 1.3.1 or earlier needs that list to sign in: with the new rules it cannot
+finish signing in until it is updated (the profile stays as it was). The new app works with the old rules too.
+
 ### 4. Host it
 Any static host works (Vercel as today, or `firebase deploy --only hosting`). The sidebar shows **☁ Cloud** when a tab is connected and **💻 Local mode** otherwise.
 
@@ -286,7 +290,11 @@ With a site key set, cloud mode loads Google's reCAPTCHA. It shows its badge in 
 ### How it behaves
 - **Accounts:** sign up with email + password; the Vertex ID (`@username`) is reserved in Firestore so it stays unique. In cloud mode you sign in with your **email**; the Vertex ID is how teammates find and invite you (it is never mapped back to an email publicly).
 - **Keep me signed in:** checked keeps you signed in on the device; unchecked signs you out when the tab closes (handy for testing two accounts in two tabs).
-- **Invite links** (`?invite=VX-…` / `?invite=PJ-…`) can be opened before signing in: the page shows who invited you to what, then signs you up and joins.
+- **Who sees your profile:** your name, Vertex ID, colour and photo reach the people you share a company or a board with, and
+  whoever invites you by your Vertex ID. Nobody can list or search the people who use Vertex.
+- **Deleting a company board:** a manager may not see every task on it, so the board disappears at once for everyone and the
+  company owner's app deletes it with all its tasks the next time it runs.
+- **Invite links** (`#invite=VX-…` / `#invite=PJ-…`) can be opened before signing in: the page shows who invited you to what, then signs you up and joins.
 - **The demo** always runs in local mode in that tab ("Back to cloud sign-in" returns).
 - **Profile photos** are cropped, resized to 256 × 256 and re-encoded in the browser, then kept in the profile document (no Firebase Storage, so the free plan is enough). The rules accept only a base64 JPEG / PNG / WebP up to 64 KiB, on your own profile. `firestore.indexes.json` keeps the photo field out of the indexes: deploy it with `firebase deploy --only firestore:indexes`.
 - **Offline / blocked SDK:** if Firebase cannot load, the tab falls back to local mode and says so.
@@ -303,7 +311,7 @@ Open the app with `?emulator=1` (e.g. `http://localhost:8000/?emulator=1`).
 ## ✅ Tests
 
 - **Management use cases** (132 scenarios: accounts, invite codes, hierarchy, approval, shared boards, privacy, a sample company project, planning, quiet hours, quick add, backups, repeating tasks and the How to Use tour): `node tests/app/usecases.test.mjs` — no install needed.
-- **Security rules** (187 checks against the Firestore emulator): `cd tests/rules && npm install && npm test`.
+- **Security rules** (192 checks against the Firestore emulator): `cd tests/rules && npm install && npm test`.
 
 The full list of use cases is in [tests/README.md](tests/README.md).
 
