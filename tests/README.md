@@ -175,6 +175,9 @@ node tests/app/security.test.mjs
 | SEC-34 | A handover note tells nothing about your plan, and only people who can see the task can read or write one |
 | SEC-35 | A repetition written by someone else's client cannot freeze the page, choose a path, or overwrite a task |
 | SEC-36…37 | A broken field in someone else's document (board, task, comment, profile, notification, invitation) never stops your page; only that field is emptied |
+| SEC-38 | In the cloud only your newest 100 notifications are kept, whoever sent them; one your other device deleted first is no error |
+| SEC-39 | A board is not deleted before its tasks have arrived, so none stays behind |
+| SEC-40 | Only the profiles of people you share something with are loaded, one by one; ids that are none are left out |
 
 To try the app with the production headers (CSP and friends) before deploying:
 
@@ -284,6 +287,7 @@ keyboard are not used, and nothing appears on screen.
 | UI-31…32 | Links in descriptions, comments and review notes open one new tab and nothing else; readable in both themes; long addresses wrap |
 | UI-33…34 | Close the day asks for handover notes by keyboard; cancelling keeps the text and the day; a note that was not saved waits in the task's comment box |
 | UI-101 | The approval box of your own company task is locked once approval was asked for; for the owner it is not |
+| UI-102 | Inviting by Vertex ID in the Share window: the name shows as you type, and a late answer never replaces a newer one |
 | UI-35 | Company badges, avatars and the task form's name tags are readable (WCAG AA) on each of the 8 avatar colours, light and dark; UI-12 sees only the colours the random ids pick |
 | UI-36…37 | A repeating task from the form to its next one and back with Undo; company tasks do not offer it; readable in both themes |
 | UI-38…40 | Workload numbers and bars open their tasks: one opens at once, more are listed; person, live update, keyboard, way back; both themes, phone width |
@@ -402,7 +406,12 @@ invite, opening an approval gate or signing for someone else, hiding work from t
 and what a viewer may still change. Each attack must fail and the legitimate action next to it must work. It runs one
 group too (`boards`, `approval`, `hiding`, `comments`, `viewers`).
 
-`client.test.mjs` (C1–C14) runs the real app code in cloud mode against the rules: four people found a company, invite, join,
+`client.test.mjs` (C0–C16) runs the real app code in cloud mode against the rules: four people found a company, invite, join,
 accept, decline, cancel, share, leave, delete, hand over and finish repeating tasks; a viewer
 leaves with open tasks, and removed people hear nothing more; a company task is reassigned with its notes, reviewed, split
-and handed over. No write may be refused, so a rule change cannot break the live app unnoticed.
+and handed over; a manager deletes a board with a task they cannot see; strangers' names stay unknown until they share
+something. No write may be refused, so a rule change cannot break the live app unnoticed.
+
+Now and then the emulator sends a broken message (`RESOURCE_EXHAUSTED: Received message larger than max`). The live queries of one
+person then stand still, and `client.test.mjs` reports "timed out waiting for …" at a different check each time, or cannot
+clear the emulator at the start. Run it again: a real mistake fails at the same check every time.
