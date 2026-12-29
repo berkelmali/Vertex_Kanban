@@ -84,6 +84,13 @@ const [olga, mert, can, vera] = await Promise.all([person('olga', 'Olga Owner'),
 const finishDeletes = w => { w.ProjectManager.settleDeletes(); return true; };
 const worked = (r, what) => { ok(r.ok, `${what}: ${r.msg}`); return r; };
 
+await check('C0 signing in loads your own profile, not the other people who use Vertex', async () => {
+  for (const w of [olga, mert, can, vera]) {
+    const known = w.DataStore.all('users').map(u => u.id).join();
+    ok(known === w.uid, `${w.uid} got ${known}`);
+  }
+});
+
 console.log('Company');
 let org;
 await check('C1 found a company and invite by link; a new manager joins with it and the use is counted', async () => {
@@ -100,7 +107,7 @@ await check('C1 found a company and invite by link; a new manager joins with it 
   ok(inv.uses === 1 && (await stored('members', `${org}_mert`)).role === 'manager', 'not a manager, or the use was not counted');
 });
 await check('C2 invite by Vertex ID; the person accepts in the app', async () => {
-  const { id } = worked(olga.InviteManager.inviteByHandle('can.test', { type: 'org', orgId: org, role: 'employee' }), 'invite').invite;
+  const { id } = worked(await olga.InviteManager.inviteByHandle('can.test', { type: 'org', orgId: org, role: 'employee' }), 'invite').invite;
   await olga.saved();
   await until(() => can.InviteManager.pendingFor().length, 'the invitation');
   worked(await can.InviteManager.respond(id, true), 'accept');
@@ -108,14 +115,14 @@ await check('C2 invite by Vertex ID; the person accepts in the app', async () =>
   ok((await stored('invites', id)).status === 'accepted' && await stored('members', `${org}_can`), 'not accepted');
 });
 await check('C3 an invitation is declined, another cancelled, a link revoked', async () => {
-  const invite = () => worked(olga.InviteManager.inviteByHandle('vera.test', { type: 'org', orgId: org, role: 'employee' }), 'invite').invite.id;
-  const first = invite();
+  const invite = async () => worked(await olga.InviteManager.inviteByHandle('vera.test', { type: 'org', orgId: org, role: 'employee' }), 'invite').invite.id;
+  const first = await invite();
   await olga.saved();
   await until(() => vera.InviteManager.pendingFor().length, 'the invitation');
   worked(await vera.InviteManager.respond(first, false), 'decline');
   await vera.saved();
   await until(() => olga.DataStore.get('invites', first).status === 'declined', 'the answer');
-  const second = invite();
+  const second = await invite();
   await olga.saved();
   worked(olga.InviteManager.revoke(second), 'cancel');
   const link = worked(olga.OrgManager.createInvite(org, { role: 'employee' }), 'link').invite.code;
@@ -165,7 +172,7 @@ await check('C5 share a personal board: one joins by link, one by Vertex ID; rol
   const board = worked(olga.ProjectManager.create({ name: 'Weekend' }), 'board').project.id;
   worked(olga.TaskManager.create({ projectId: board, title: 'Buy wood' }), 'task');
   const link = worked(olga.InviteManager.createProjectLink(board, 'editor'), 'link').invite.code;
-  const direct = worked(olga.InviteManager.inviteByHandle('vera.test', { type: 'project', projectId: board, role: 'viewer' }), 'invite').invite.id;
+  const direct = worked(await olga.InviteManager.inviteByHandle('vera.test', { type: 'project', projectId: board, role: 'viewer' }), 'invite').invite.id;
   await olga.saved();
   worked(await can.InviteManager.acceptCode(link), 'join by link');
   await can.saved();
@@ -389,6 +396,21 @@ await check('C15 a manager deletes a board with a task they cannot see: it is go
   await olga.saved();
   const left = await Promise.all([stored('projects', board), stored('projects', board, 'tasks', hidden), stored('projects', board, 'tasks', seen), stored('projects', board, 'comments', note)]);
   ok(left.every(x => !x), 'something is left on the server');
+});
+
+await check('C16 names come with the people you work with: colleagues, who wrote a note, and who invited you', async () => {
+  const names = w => w.DataStore.all('users').map(u => u.id).sort().join();
+  await until(() => ['mia', 'can'].every(u => olga.OrgManager.userName(u) !== 'Former member'), 'the names of the company');
+  const zoe = await person('zoe', 'Zoe Stranger');
+  ok(names(zoe) === 'zoe' && !olga.OrgManager.getUser('zoe'), 'strangers know each other');
+  const board = worked(zoe.ProjectManager.create({ name: 'Choir' }), 'board').project.id;
+  await zoe.saved();
+  ok(!(await zoe.InviteManager.inviteByHandle('nobody.here', { type: 'project', projectId: board, role: 'viewer' })).ok, 'an unknown ID was accepted');
+  const r = worked(await zoe.InviteManager.inviteByHandle('@Olga.Test', { type: 'project', projectId: board, role: 'viewer' }), 'invite');
+  await zoe.saved();
+  ok(r.user.name === 'Olga Owner' && names(zoe) === 'olga,zoe', `zoe got ${names(zoe)}`);
+  await until(() => olga.OrgManager.getUser('zoe')?.name === 'Zoe Stranger', 'the name of who invited');
+  zoe.run('CloudBackend').adapter.disconnect();
 });
 
 [mia, eda].forEach(w => w.run('CloudBackend').adapter.disconnect());

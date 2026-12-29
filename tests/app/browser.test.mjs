@@ -1285,6 +1285,38 @@ await test('UI-34 a note that could not be saved waits in the task\'s comment bo
   await closeDetails();
 });
 
+await test('UI-102 inviting by Vertex ID in the Share window: the name shows as you type, a late answer never replaces a newer one', async () => {
+  await freshBoard();
+  const type = v => evaluate(`(() => { const i = document.getElementById('shareHandle'); i.value = '${v}'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  const status = () => evaluate(`document.getElementById('shareHandleStatus').textContent`);
+  try {
+    await evaluate(`ShareDialog.open(ProjectManager.getActive())`);
+    await until(`document.activeElement?.id === 'shareHandle'`, 'the field');
+    await type('@can.ozturk');
+    await until(`document.getElementById('shareHandleStatus').textContent.startsWith('✓ Can')`, 'the name');
+    // The server is slow about the first ID and quick about the second.
+    await evaluate(`(() => { const real = window.realLookup = AuthManager.lookupHandle;
+      AuthManager.lookupHandle = async h => { if (h === 'can.ozturk') await new Promise(r => setTimeout(r, 250)); return real(h); }; })()`);
+    await type('can.ozturk'); await type('nobody.here');
+    await sleep(450);
+    eq(await status(), 'No one has the Vertex ID @nobody.here');
+    await type('can.ozturk');
+    await key('Enter');
+    await until(`document.getElementById('shareBody').textContent.includes('waiting for reply')`, 'the invitation');
+    eq(await evaluate(`InviteManager.pendingForTarget({ projectId: ProjectManager.getActive() }).length`), 1);
+    // Closing the window while the server is still asked breaks nothing.
+    const broken = await evaluate(`(async () => {
+      const errors = []; const note = e => errors.push(String(e.reason || e.message)); addEventListener('unhandledrejection', note); addEventListener('error', note);
+      const i = document.getElementById('shareHandle'); i.value = 'can.ozturk'; i.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#shareBody [data-share="invite"]').click(); ShareDialog.close();
+      await new Promise(r => setTimeout(r, 400));
+      removeEventListener('unhandledrejection', note); removeEventListener('error', note);
+      return errors;
+    })()`);
+    eq(broken, []);
+  } finally { await evaluate(`if (window.realLookup) AuthManager.lookupHandle = window.realLookup; ShareDialog.close()`); await noToasts(); }
+});
+
 await test('UI-101 the approval box of your own company task is locked once approval was asked for; for the owner it is not', async () => {
   const signIn = email => evaluate(`AuthManager.login('${email}', DemoSeeder.DEMO_PASSWORD).then(r => r.ok)`);
   const box = task => evaluate(`(() => {

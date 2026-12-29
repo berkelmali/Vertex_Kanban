@@ -59,8 +59,11 @@ service cloud.firestore {
 
     // ── Profiles & Vertex IDs ──
     match /users/{userId} {
-      allow read: if signedIn();
+      // By id only: nobody can list or search the people who use Vertex.
+      allow get: if signedIn();
       allow create, update: if signedIn() && uid() == userId
+        // An app that could not find the profile must not start it anew over the real one.
+        && (resource == null || request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null))
         && request.resource.data.keys().hasOnly(['id', 'name', 'handle', 'avatarColor', 'avatarPhoto', 'lastOrgId', 'createdAt'])
         && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60
         && isColorOrNull(request.resource.data.get('avatarColor', null))

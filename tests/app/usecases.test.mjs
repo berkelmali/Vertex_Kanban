@@ -154,11 +154,11 @@ await test('UC-B7 invitation by Vertex ID: only the invited person can accept', 
   await signUp(w, 'Omar Other', 'omar@t.io');
   await signUp(w, 'Bora Owner', 'bora@t.io');
   const board = w.ProjectManager.create({ name: 'Board', scope: 'personal' }).project;
-  ok(!w.InviteManager.inviteByHandle('@bora.owner', { type: 'project', projectId: board.id }).ok, 'could invite yourself');
-  ok(!w.InviteManager.inviteByHandle('@nobody.here', { type: 'project', projectId: board.id }).ok, 'unknown ID accepted');
-  const inv = w.InviteManager.inviteByHandle('@tara.target', { type: 'project', projectId: board.id, role: 'editor' });
+  ok(!(await w.InviteManager.inviteByHandle('@bora.owner', { type: 'project', projectId: board.id })).ok, 'could invite yourself');
+  ok(!(await w.InviteManager.inviteByHandle('@nobody.here', { type: 'project', projectId: board.id })).ok, 'unknown ID accepted');
+  const inv = await w.InviteManager.inviteByHandle('@tara.target', { type: 'project', projectId: board.id, role: 'editor' });
   ok(inv.ok, inv.msg);
-  ok(!w.InviteManager.inviteByHandle('@tara.target', { type: 'project', projectId: board.id }).ok, 'duplicate invitation accepted');
+  ok(!(await w.InviteManager.inviteByHandle('@tara.target', { type: 'project', projectId: board.id })).ok, 'duplicate invitation accepted');
   await as(w, 'omar@t.io');
   ok(!(await w.InviteManager.respond(inv.invite.id, true)).ok, 'someone else accepted the invitation');
   await as(w, 'tara@t.io');
@@ -172,7 +172,7 @@ await test('UC-B8 declining notifies the inviter and gives no access', async () 
   await signUp(w, 'Tara Target', 'tara@t.io');
   await signUp(w, 'Bora Owner', 'bora@t.io');
   const board = w.ProjectManager.create({ name: 'Board', scope: 'personal' }).project;
-  const inv = w.InviteManager.inviteByHandle('tara.target', { type: 'project', projectId: board.id }).invite;
+  const inv = (await w.InviteManager.inviteByHandle('tara.target', { type: 'project', projectId: board.id })).invite;
   await as(w, 'tara@t.io');
   ok((await w.InviteManager.respond(inv.id, false)).declined, 'decline failed');
   eq(w.ProjectManager.roleOf(w.ProjectManager.getById(board.id)), null);

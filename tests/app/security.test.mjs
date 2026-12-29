@@ -453,12 +453,13 @@ async function cloudPia(storage) {
   ['members?userId == pia', 'projects?memberIds array-contains pia', 'plans?userId == pia', 'notifications?recipientId == pia', 'invites?targetUserId == pia', 'invites?createdBy == pia']
     .forEach(q => emit(q, []));
   queries.get('prefs/pia').next({ metadata: { fromCache: false }, exists: () => false });
-  emit('users', [{ id: 'pia', name: 'Pia', handle: 'pia.p', createdAt: '2026-12-01' }]);
+  const profile = user => queries.get(`users/${user.id}`).next({ metadata: { fromCache: false, hasPendingWrites: false }, id: user.id, exists: () => true, data: () => user });
+  profile({ id: 'pia', name: 'Pia', handle: 'pia.p', createdAt: '2026-12-01' });
   await Promise.race([connected, cloudTick()]);
   w.AuthManager.setCloudUser({ uid: 'pia', email: 'pia@t.io' });
   const checkNow = async () => { w.NotificationManager.startReminderChecker(); w.NotificationManager.stopReminderChecker(); await cloudTick(); };
   const waiting = () => w.storage.getItem('vertex_trash:pia') !== null;
-  return { w, emit, deletes, checkNow, waiting };
+  return { w, emit, profile, queries, deletes, checkNow, waiting };
 }
 const TRIP = { id: 't1', projectId: 'b1', orgId: null, scope: 'personal', title: 'Plan trip', status: 'todo', priority: 'medium', assigneeIds: ['pia'], createdBy: 'pia', dueDate: '', reminder: '', createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-02T10:00:00.000Z' };
 const load = (p, tasks, how) => { p.emit('projects/b1/tasks', tasks, how); p.emit('projects/b1/comments', [], how); return cloudTick(); };
@@ -554,6 +555,20 @@ await test('SEC-39 a board is not deleted before its tasks have arrived, so none
   eq(p.deletes.map(d => d.path), ['projects/b1/tasks/t1', 'projects/b1']);
 });
 
+await test('SEC-40 only the profiles of people you share something with are asked for, one by one; odd ids are left out', async () => {
+  const p = await cloudPia();
+  const asked = () => [...p.queries.keys()].filter(q => String(q).startsWith('users')).sort();
+  eq(asked(), ['users/pia'], 'more than her own profile at sign-in');
+  p.emit('projects?memberIds array-contains pia', [{ id: 's1', scope: 'shared', orgId: null, ownerId: 'zed', name: 'Theirs', createdAt: '2026-12-01',
+    members: [{ userId: 'pia', role: 'viewer' }, { userId: 'ann', role: 'editor' }], memberIds: ['pia', 'ann'], editorIds: ['ann'] }]);
+  await cloudTick();
+  eq(asked(), ['users/ann', 'users/pia', 'users/zed']);
+  p.emit('projects/s1/tasks', [{ ...TRIP, id: 't2', projectId: 's1', scope: 'shared', createdBy: 'left', assigneeIds: ['ann', '../plans/x', 'a/b', '', 'x'.repeat(200)] }]);
+  p.emit('projects/s1/comments', [{ id: 'c1', projectId: 's1', taskId: 't2', userId: 'gone', kind: 'comment', text: 'a', createdAt: 'x' }]);
+  await cloudTick();
+  eq(asked(), ['users/ann', 'users/gone', 'users/left', 'users/pia', 'users/zed']);
+});
+
 /* ═════════ S10. Broken documents from other people ═════════ */
 group('S10. Broken documents from other people');
 
@@ -565,12 +580,12 @@ async function besideStranger() {
   const send = ({ board = {}, task = {}, comment = {}, note = {}, invite = {}, user = {} } = {}) => {
     const aNote = { recipientId: 'pia', actorId: 'zed', actorName: 'Zed', type: 'info', text: 'hi', taskTitle: '', detail: '', read: false, createdAt: '2026-12-02' };
     const anInvite = { type: 'project', projectId: 's9', targetUserId: 'pia', status: 'pending', revoked: false, expiresAtMs: Date.now() + 86400000, createdBy: 'zed', role: 'viewer', targetName: 'X', inviterName: 'Zed', createdAt: '2026-12-02' };
-    p.emit('users', [{ id: 'pia', name: 'Pia', handle: 'pia.p', createdAt: '2026-12-01' }, { id: 'zed', name: 'Zed', handle: 'zed.z', createdAt: '2026-12-01', ...user }]);
     p.emit('projects?memberIds array-contains pia', [{ id: 's1', scope: 'shared', orgId: null, ownerId: 'zed', name: 'Theirs', color: '#0984e3', createdAt: '2026-12-01',
       members: [{ userId: 'pia', role: 'editor', addedAt: 'x' }], memberIds: ['pia'], editorIds: ['pia'], ...board }]);
     p.emit('notifications?recipientId == pia', [{ id: 'n1', ...aNote, ...note }, { id: 'n2', ...aNote }]);
     p.emit('invites?targetUserId == pia', [{ id: 'i1', ...anInvite, ...invite }, { id: 'i2', ...anInvite }]);
     return () => {
+      p.profile({ id: 'zed', name: 'Zed', handle: 'zed.z', createdAt: '2026-12-01', ...user });
       p.emit('projects/s1/tasks', [{ ...TRIP, id: 't2', projectId: 's1', scope: 'shared', title: 'Bent', createdBy: 'zed', ...task }, { ...TRIP, id: 't3', projectId: 's1', scope: 'shared', title: 'Sound', createdBy: 'zed' }]);
       p.emit('projects/s1/comments', [{ id: 'c1', projectId: 's1', taskId: 't2', userId: 'zed', kind: 'comment', text: 'a', createdAt: 'x', ...comment }, { id: 'c2', projectId: 's1', taskId: 't2', userId: 'zed', kind: 'comment', text: 'b', createdAt: 'y' }]);
     };
