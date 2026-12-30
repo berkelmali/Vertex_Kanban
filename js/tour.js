@@ -1020,7 +1020,7 @@ const Tour = (() => {
 
   /* ── Opening and closing ── */
   function start(from = document.activeElement) {
-    if (isOpen() || document.querySelector('.modal-overlay.active, .confirm-overlay.active, .boot-overlay.active')) return;
+    if (Sandbox.inside || isOpen() || document.querySelector('.modal-overlay.active, .confirm-overlay.active, .boot-overlay.active')) return;
     const root = $('tour');
     opener = from;
     root.innerHTML = FRAME;

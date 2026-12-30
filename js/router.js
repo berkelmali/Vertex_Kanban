@@ -33,6 +33,9 @@ const Router = (() => {
     else location.hash = target;
   }
 
+  /** Follows an address like "#/today" that came with a message. */
+  function follow(hash) { location.hash = hash; }
+
   /** Rewrites the current entry without adding history (used for redirects). */
   function replace(view, param) {
     history.replaceState(null, '', href(view, param));
@@ -42,5 +45,5 @@ const Router = (() => {
     window.addEventListener('hashchange', onChange);
   }
 
-  return { VIEWS, parse, href, go, replace, init };
+  return { VIEWS, parse, href, go, follow, replace, init };
 })();

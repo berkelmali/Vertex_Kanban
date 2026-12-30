@@ -58,6 +58,7 @@ async function finish(code) {
 
 /* ── DevTools connection ── */
 let send, evaluate;
+const contexts = new Map(); // frame → where its scripts run
 const events = [];
 try {
   let devtools;
@@ -72,15 +73,17 @@ try {
   const waiting = new Map();
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
-    if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } else events.push(m);
+    if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); return; }
+    if (m.method === 'Runtime.executionContextCreated' && m.params.context.auxData?.isDefault) contexts.set(m.params.context.auxData.frameId, m.params.context.id);
+    events.push(m);
   };
   send = (method, params = {}) => new Promise((done, fail) => {
     const i = ++n;
     waiting.set(i, m => (m.error ? fail(new Error(`${method}: ${m.error.message}`)) : done(m.result)));
     ws.send(JSON.stringify({ id: i, method, params }));
   });
-  evaluate = async expression => {
-    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  evaluate = async (expression, contextId) => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, ...(contextId ? { contextId } : {}) });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result.value;
   };
@@ -1668,6 +1671,86 @@ await test('UI-44 the handover window opens with its first field ready to type i
 });
 
 /* ═════════ U20. How to Use tour ═════════ */
+group('U19. The copy of the app inside the tour');
+const stores = () => evaluate(`JSON.stringify([localStorage, sessionStorage].map(s => Object.entries(s).sort()))`);
+/** Runs code inside the copy, where its modules are in reach. */
+const inCopy = async code => {
+  const { frameTree } = await send('Page.getFrameTree');
+  ok(frameTree.childFrames?.length === 1, 'there is no copy');
+  return evaluate(code, contexts.get(frameTree.childFrames[0].frame.id));
+};
+const openCopy = () => evaluate(`(async () => {
+  window.testHost = Object.assign(document.createElement('div'), { style: 'position:fixed;inset:0;z-index:3000' });
+  document.body.append(testHost);
+  try { window.testCopy = await Sandbox.open(testHost); return 'open'; } catch (e) { return String(e.message); }
+})()`);
+const closeCopy = () => evaluate(`window.testHost?.remove(); delete window.testCopy; delete window.testHost`);
+
+await test('UI-110 the copy starts with the demo company and leaves your data, session and browser history as they were', async () => {
+  await freshBoard(); await noToasts();
+  const before = await stores();
+  ok(JSON.parse(before)[0].length > 5, 'the storage is almost empty: the test shows nothing');
+  const steps = await evaluate(`history.length`);
+  try {
+    await evaluate(`window.copyWrites = []; window.realStorage = ['setItem', 'removeItem', 'clear'].map(n => [n, Storage.prototype[n]]); realStorage.forEach(([n, f]) => { Storage.prototype[n] = function (...a) { copyWrites.push(n + ' ' + a[0]); return f.apply(this, a); }; })`);
+    eq(await openCopy(), 'open');
+    eq(await inCopy(`[Backend.active, Backend.cloudAvailable(), document.getElementById('appView').classList.contains('active'), DataStore.find('orgs', o => o.isDemo).length]`), ['local', false, true, 1]);
+    const added = await inCopy(`(() => { Theme.set('dark'); Router.go('today'); Router.go('week'); Router.follow('#/account');
+      const p = ProjectManager.create({ name: 'Only in the copy' }).project; Router.go('board', p.id);
+      return TaskManager.create({ projectId: p.id, title: 'Nowhere else', status: 'todo', priority: 'low', assigneeIds: [AuthManager.getCurrentUser().userId] }).ok && document.querySelectorAll('#board .task-card').length >= 0 && localStorage.getItem('vx2:tasks').includes('Nowhere else'); })()`);
+    eq(added, true, 'the copy does not work');
+    eq(await inCopy(`location.hash.startsWith('#/board/')`), true);
+    eq(await evaluate(`[DataStore.find('tasks', t => t.title === 'Nowhere else').length, history.length]`), [0, steps]);
+  } finally {
+    await closeCopy();
+    await evaluate(`(window.realStorage || []).forEach(([n, f]) => { Storage.prototype[n] = f; })`);
+  }
+  eq(await evaluate(`copyWrites`), [], 'the copy wrote to the real storage');
+  eq(await stores() === before, true, 'the copy left something behind');
+});
+
+await test('UI-111 where the storage cannot be replaced the copy never opens: not one script of it runs', async () => {
+  await freshBoard(); await noToasts();
+  const before = await stores();
+  try {
+    // A browser that keeps its own storage: the replacement is ignored, for one of the two and for both.
+    for (const kept of [['localStorage'], ['sessionStorage'], ['localStorage', 'sessionStorage']]) {
+      await evaluate(`window.realDefine = Object.defineProperty; Object.defineProperty = (o, name, d) => (${JSON.stringify(kept)}.includes(name) ? o : realDefine(o, name, d));
+        window.copyScripts = 0; window.copyWatch = new MutationObserver(() => { copyScripts += document.querySelectorAll('iframe').length && [...document.querySelectorAll('iframe')].reduce((n, f) => n + (f.contentDocument?.scripts.length || 0), 0); }); copyWatch.observe(document.body, { childList: true, subtree: true })`);
+      const said = await openCopy();
+      ok(/storage/.test(said), `it opened with its own ${kept}: ${said}`);
+      eq(await evaluate(`[copyScripts, document.querySelectorAll('iframe').length]`), [0, 0], 'scripts ran, or the frame stayed');
+      await evaluate(`Object.defineProperty = realDefine; copyWatch.disconnect()`);
+      await closeCopy();
+    }
+  } finally { await evaluate(`if (window.realDefine) Object.defineProperty = realDefine; window.copyWatch?.disconnect()`); await closeCopy(); }
+  eq(await stores() === before, true);
+});
+
+await test('UI-112 the copy loads neither the cloud settings nor the desktop app\'s scripts', async () => {
+  const kept = await evaluate(`(() => {
+    const page = '<!DOCTYPE html><html><head><script src="js/theme.js"><\/script><link rel="stylesheet" href="css/style.css"><link rel="stylesheet" href="desktop/desktop.css"></head><body><p id="x">Hi</p>'
+      + ['js/firebase-config.js', 'js/app.js', 'desktop/widget-feed.js', 'desktop/bridge.js', 'https://example.com/x.js'].map(s => '<script src="' + s + '"><\/script>').join('') + '<script>window.inline = 1<\/script></body></html>';
+    const doc = new DOMParser().parseFromString(Sandbox.strip(page), 'text/html');
+    return [[...doc.scripts].map(s => s.getAttribute('src')), [...doc.querySelectorAll('link')].map(l => l.getAttribute('href')), !!doc.getElementById('x'), Sandbox.strip(page).startsWith('<!DOCTYPE html>')];
+  })()`);
+  eq(kept, [['js/theme.js', 'js/app.js'], ['css/style.css'], true, true]);
+});
+
+await test('UI-113 in the copy nobody can sign out, watch the tour again or reach the cloud; what others do in your browser does not reach it', async () => {
+  await freshBoard(); await noToasts();
+  try {
+    eq(await openCopy(), 'open');
+    eq(await inCopy(`['logoutBtn', 'tourBtn', 'modePill', 'backToCloud'].filter(id => document.getElementById(id).checkVisibility())`), []);
+    eq(await inCopy(`Palette.search('tour').filter(r => r.label.includes('tour')).length`), 0);
+    await inCopy(`Tour.start(); document.querySelector('#demoSwitch').blur()`);
+    eq(await inCopy(`document.getElementById('tour').hidden`), true, 'a tour inside the tour');
+    const people = await inCopy(`DataStore.all('users').length`);
+    await evaluate(`DataStore.insert('users', { name: 'Someone real', handle: 'someone.real', email: 'real@example.com' })`); await sleep(200);
+    eq(await inCopy(`[DataStore.all('users').length, DataStore.find('users', u => u.handle === 'someone.real').length]`), [people, 0]);
+  } finally { await closeCopy(); await evaluate(`DataStore.removeWhere('users', u => u.handle === 'someone.real')`); }
+});
+
 group('U20. How to Use tour');
 const tour = () => evaluate(`(() => { const t = document.getElementById('tour'); return { open: !t.hidden, scene: t.dataset.scene, phase: t.dataset.phase, paused: t.dataset.paused === 'true' }; })()`);
 const T = name => `#tour [data-tour="${name}"]`;

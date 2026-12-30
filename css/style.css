@@ -1125,6 +1125,11 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
   .scene-world{transition:none}
 }
 
+/* ═══════════════ THE COPY OF THE APP IN THE TOUR (js/sandbox.js) ═══════════════ */
+[data-copy] :is(#logoutBtn,#tourBtn,#authTourBtn,#modePill,#backToCloud){display:none!important}
+.copy-light{position:fixed;z-index:2400;pointer-events:none;border-radius:16px;box-shadow:0 0 0 3px var(--accent-cyan),0 0 0 200vmax rgba(20,14,6,.34)}
+.copy-hand{position:fixed;left:-13px;top:-13px;z-index:2450;width:26px;height:26px;pointer-events:none;border-radius:50%;background:rgba(26,138,125,.55);border:3px solid #fff;box-shadow:0 2px 10px rgba(0,0,0,.4)}
+
 /* ═══════════════ HOW TO USE TOUR (js/tour.js) ═══════════════ */
 /* Full screen over the app and its windows; messages (2500) and the boot screen (3000) stay above. */
 .auth-tour-btn{margin-top:10px}
