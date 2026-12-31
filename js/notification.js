@@ -141,7 +141,7 @@ const NotificationManager = (() => {
      Confirmations of what you did yourself (task moved, created, planned…).
      Kept only on this device, per person, never sent anywhere and not counted
      in the unread badge. Errors and hints are not activity. */
-  const ACTIVITY_TYPES = new Set(['created', 'updated', 'moved', 'deleted', 'completed', 'member', 'invite', 'planned', 'unplanned', 'undone']);
+  const ACTIVITY_TYPES = new Set(['created', 'updated', 'moved', 'deleted', 'completed', 'approved', 'member', 'invite', 'planned', 'unplanned', 'undone']);
   const ACTIVITY_MAX = 30;
   const activityKey = () => { const u = me(); return u ? `vertex_activity:${u.userId}` : null; };
 

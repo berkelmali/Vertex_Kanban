@@ -856,6 +856,22 @@ await test('UC-J3 errors and hints are not activity; the list keeps the last 30;
   eq(w.NotificationManager.myActivity(), [], 'Clear All kept the activity');
 });
 
+await test('UC-J4 approving a task says "Task Approved", not "Task Created", and is listed under your activity', async () => {
+  const { w, project } = await company();
+  const t = w.TaskManager.create({ projectId: project.id, title: 'Pricing', dueDate: '2026-12-20', assigneeIds: [id(w, 'can.employee')], requiresApproval: true }).task;
+  await as(w, 'can@t.io');
+  w.TaskManager.moveTask(t.id, 'inprogress');
+  ok(w.TaskManager.submitForReview(t.id, '').ok, 'submit failed');
+  await as(w, 'olga@t.io');
+  const shown = [];
+  const stop = w.NotificationManager.onToast(n => shown.push([n.title, n.message]));
+  ok(w.TaskManager.approve(t.id).ok, 'approve failed');
+  stop();
+  eq(shown, [['Task Approved', '"Pricing" approved']]);
+  const [latest] = w.NotificationManager.myActivity();
+  eq([latest.type, latest.text], ['approved', '"Pricing" approved']);
+});
+
 /* ═════════ K. Profile photos ═════════ */
 group('K. Profile photos');
 
