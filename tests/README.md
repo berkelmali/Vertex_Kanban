@@ -137,6 +137,8 @@ node tests/app/usecases.test.mjs
 | UC-T2 | Every scene and step of the tour has its words; a step that asks says it for the mouse and for touch |
 | UC-T3 | Outside the tour's copy of the app its lists are words only: nothing in them can act on your boards |
 | UC-T4 | The tour cannot reach your data: its code names no store, task or storage |
+| UC-T5 | Whatever the README calls a key feature is told in a named chapter of the tour; a new feature fails here until the tour tells about it |
+| UC-T6 | Every drawing a step of the tour names is there |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -319,6 +321,12 @@ keyboard are not used, and nothing appears on screen.
 | UI-111 | Where the storage cannot be replaced the copy never opens: not one script of it runs |
 | UI-112 | The copy loads neither the cloud settings nor the desktop app's scripts |
 | UI-113 | In the copy nobody can sign out, watch the tour again or reach the cloud; what others do in your browser does not reach it |
+| UI-120 | Your day and Share and join: the buttons alone lead through them, and each step does in the copy what it says; nothing is left behind and nothing fails |
+| UI-121 | Your company: delegate, send for review and approve really happen in the copy |
+| UI-122 | Find and adjust and Your account: the look goes back afterwards, the sign-up form is only to look at, and no file is saved |
+| UI-123 | Everywhere is drawn, says so, fits and is readable; the app behind a drawing takes no keys, and comes back after it |
+| UI-124 | Your own way counts too: Ctrl+K with the keyboard, a revision with a note, and a day closed with a line written |
+| UI-125 | On a phone Today stays as wide as the screen, so + can be reached; Stacked, which needs a mouse, is only shown there |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in

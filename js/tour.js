@@ -54,6 +54,7 @@ const Tour = (() => {
       <div class="tour-camera"></div>
       <div class="tour-dark"></div>
       <div class="tour-3d" aria-hidden="true"></div>
+      <div class="tour-drawing" hidden></div>
       <div class="tour-list" hidden></div>
     </div>
     <footer class="tour-foot">
@@ -74,6 +75,7 @@ const Tour = (() => {
   /* ═════════ SCREENS ═════════ */
   const chapterNow = () => CHAPTERS.find(c => c.id === at.chapter);
   const stepNow = () => chapterNow()?.steps[at.step];
+  const askNow = () => stepNow()?.ask?.[hasMouse() ? 0 : 1] || ''; // what you are asked to do, if anything
 
   /** Ends what was going on and shows the words and buttons of another screen. */
   function turnTo(next) {
@@ -90,9 +92,11 @@ const Tour = (() => {
     inTour('.tour-title').textContent = scene ? scene.title : step ? chapterNow().title : 'How Vertex works';
     inTour('.tour-count').textContent = scene ? `${at.scene + 1} / ${FILM.length}` : step ? `${at.step + 1} / ${chapterNow().steps.length}` : '';
     say(scene?.say || step?.say || { open: OPENING, list: 'Try it yourself. Nothing you do here is saved.', lost: 'The live tour could not open here.' }[at.screen]);
-    hint(step?.ask ? step.ask[hasMouse() ? 0 : 1] : '');
+    hint(askNow());
+    inTour('.tour-drawing').innerHTML = step?.drawing ? TourDrawings[step.drawing]() : '';
+    inTour('.tour-drawing').hidden = !step?.drawing;
     inTour('.tour-list').hidden = !['list', 'lost'].includes(at.screen);
-    if (copy) copy.frame.inert = at.screen !== 'step';
+    if (copy) copy.frame.inert = at.screen !== 'step' || !!step.drawing;
     showButtons();
   }
 
@@ -104,7 +108,7 @@ const Tour = (() => {
   function showButtons() {
     const { screen } = at;
     const { done, away } = $('tour').dataset;
-    const asked = screen === 'step' && !!stepNow().ask && !done;
+    const asked = !!askNow() && !done;
     const shown = {
       back: screen === 'step' || (screen === 'film' && at.scene > 0),
       pause: !steps && ['open', 'film'].includes(screen),
@@ -202,6 +206,7 @@ const Tour = (() => {
 
   /* ── Chapters ── */
   function list() {
+    const last = CHAPTERS.findIndex(c => c.id === at.chapter);
     turnTo({ screen: 'list' });
     plainStage();
     copy.endFilm();
@@ -214,7 +219,8 @@ const Tour = (() => {
           <span><strong>${c.title}</strong><small>${c.line}</small><small class="tour-minutes">About ${c.minutes} min${finished.has(c.id) ? ' · done' : ''}</small></span>
         </button>`).join('')}</div>
       ${waysOn('<button type="button" class="btn btn-ghost btn-sm" data-tour="replay">Watch the intro again</button>')}`;
-    (inTour('.tour-chapter:not(.done)') || inTour('.tour-ways button')).focus({ preventScroll: true });
+    const open = [...CHAPTERS.slice(last + 1), ...CHAPTERS].find(c => !finished.has(c.id)); // the next one, else one you left out
+    inTour(open ? `[data-chapter="${open.id}"]` : '.tour-ways button').focus();
   }
 
   /** The copy did not open: at least the ways on. */
@@ -240,8 +246,9 @@ const Tour = (() => {
     turnTo({ screen: 'step', chapter, step: index });
     plainStage();
     copy.endFilm();
+    if (stepNow().drawing) { copy.leave(); focusOn('next'); return; }
     copy.step(chapter, index);
-    const asked = !!stepNow().ask;
+    const asked = !!askNow();
     if (!asked) focusOn('next');
     // A focused field would open the keyboard of a touch screen over the tour.
     else if (!hasMouse() || !copy.focus()) keepFocus();
@@ -260,7 +267,7 @@ const Tour = (() => {
       if (away !== !!$('tour').dataset.away) {
         if (away) $('tour').dataset.away = 'true';
         else delete $('tour').dataset.away;
-        hint(away ? 'You have gone somewhere else. Look around, and come back when you like.' : stepNow().ask[hasMouse() ? 0 : 1]);
+        hint(away ? 'You have gone somewhere else. Look around, and come back when you like.' : askNow());
         showButtons();
       }
       watch();

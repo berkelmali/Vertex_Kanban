@@ -2106,7 +2106,8 @@ await test('UC-T2 every scene and step has its words; a step that asks says it f
   const steps = CHAPTERS.flatMap(c => c.steps);
   ok(FILM.length > 3 && steps.length > 5);
   [...FILM, ...steps].forEach(s => ok(/^[A-Z].*[.?]$/.test(s.say), `not a sentence: ${s.say}`));
-  steps.filter(s => s.ask).forEach(s => ok(s.ask.length === 2 && s.ask.every(a => a.startsWith('Your turn: ')) && !/click|press Undo|drag/.test(s.ask[1]), s.ask.join()));
+  // null for touch: what only a mouse can do is shown there, not asked.
+  steps.filter(s => s.ask).forEach(s => ok(s.ask.length === 2 && s.ask[0] && s.ask.every(a => a === null || a.startsWith('Your turn: ')) && !/click|press Undo|drag/.test(s.ask[1]), s.ask.join()));
   CHAPTERS.forEach(c => ok(c.title && c.line && c.minutes > 0, c.id));
   [FILM, CHAPTERS].forEach(list => eq(new Set(list.map(x => x.id)).size, list.length, 'two with one id'));
 });
@@ -2123,6 +2124,49 @@ await test('UC-T3 outside the copy the lists are words only: nothing in them can
 await test('UC-T4 the tour cannot reach your data: its code names no store, task or storage', async () => {
   const code = readFileSync(new URL('../../js/tour.js', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
   eq(code.match(/\b(DataStore|LocalAdapter|CloudBackend|TaskManager|ProjectManager|PersonalPlanner|NotificationManager|BoardRenderer|OrgManager|localStorage|sessionStorage|indexedDB|fetch)\b/g) || [], []);
+});
+
+await test('UC-T5 whatever the README calls a key feature is told in the chapter named here', async () => {
+  const { CHAPTERS } = newWorld().run('TourSteps');
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
+  // The titles: "- **📊 Title**: …", or several in one line. Each begins with a sign.
+  const features = [...readme.split('## 🚀 Key Features')[1].split(/\r?\n---/)[0].matchAll(/(?:^- |\*\*, )\*\*[^\p{L}\p{N}*]+([^*]+)(?=\*\*)/gmu)].map(m => m[1]);
+  const TOLD = {
+    'Modern Kanban Board Interface': ['board', /To Do to In Progress to Done/],
+    'Spotlight Hover Cards & Ink Threads': ['company', /Threads lead from the card/],
+    'Cascade Delegation': ['company', /hands out a piece/],
+    'Comfort / Stacked Density': ['find', /Stacked folds/],
+    'Vertex ID': ['account', /Vertex ID is your name/],
+    'Richer Sign-up': ['account', /Sign up just for yourself/],
+    'Shared Boards & Invite Links': ['share', /send a link/],
+    'My Account': ['account', /Under My account/],
+    'Backup': ['account', /save all of it as a file/],
+    'Clickable Links': ['board', /Web addresses become links/],
+    'Companies, Roles & Hierarchy': ['company', /Owner, Managers and Employees/],
+    'Hierarchical Assignment': ['company', /Owners can choose anyone/],
+    'Approval Workflow': ['company', /approves it, or asks for a revision/],
+    'Private Personal Planning': ['day', /Nobody else can see it/],
+    'Team Workload Dashboard': ['company', /Workload shows/],
+    'Targeted Notifications': ['share', /The bell keeps/],
+    'Cloud Sync with Firebase': ['everywhere', /cloud account/],
+    'Quick Add': ['board', /Type a task/],
+    'Repeating Tasks': ['board', /Repeat for work that comes back/],
+    'Command Palette & Shortcuts': ['find', /One search finds every/],
+    'Light & Dark Theme': ['find', /Light or dark/],
+    'Filter, Sort & Board Summary': ['find', /filter and sort/],
+    'Real-Time Search': ['find', /as you type/],
+    'Reminders & Overdue Alerts': ['board', /reminder/]
+  };
+  const NOT_TOLD = ['How to Use tour', 'Live Multi-User on One Device', 'Salted PBKDF2-SHA256 passwords']; // the tour itself, and how it works inside
+  eq(features.filter(f => !TOLD[f] && !NOT_TOLD.includes(f)), [], 'a feature the tour does not tell about');
+  eq([...Object.keys(TOLD), ...NOT_TOLD].filter(f => !features.includes(f)), [], 'no longer in the README');
+  eq(Object.entries(TOLD).filter(([, [id, words]]) => !CHAPTERS.find(c => c.id === id).steps.some(s => words.test(s.say))).map(([f]) => f), []);
+});
+
+await test('UC-T6 every drawing a step names is there', async () => {
+  const w = newWorld();
+  const named = w.run('TourSteps').CHAPTERS.flatMap(c => c.steps).map(s => s.drawing).filter(Boolean);
+  eq(named.sort(), w.run('Object.keys(TourDrawings)').sort());
 });
 
 process.exit(summary() ? 1 : 0);

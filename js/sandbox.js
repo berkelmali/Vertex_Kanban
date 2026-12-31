@@ -87,6 +87,8 @@ const Sandbox = (() => {
 
   /* What only a page of its own needs, or what would get in the way here. */
   let muted = 0;
+  Backup.saveEverything = Backup.saveBoard = () => ({ ok: false, msg: 'In your own account this saves a file to your downloads.' });
+  Utils.copyText = async () => false; // your clipboard keeps what you had; the message then shows the link itself
   AuthManager.createPasswordFields = async () => ({}); // nobody signs in with one, and hashing takes long
   NotificationManager.startReminderChecker = () => {};
   const { showToast, onStoreChange } = NotificationManager;
@@ -140,10 +142,10 @@ const Sandbox = (() => {
 
   const boardNamed = name => ProjectManager.getVisible().find(p => p.name === name);
 
-  /** Is this person on this page (and on this board, if it is one)? */
+  /** Is this person on this page (and on this board, if it is one)? Without a view any page will do. */
   function isAt({ who, view, board }) {
     const now = Router.parse();
-    return !!AuthManager.getCurrentUser()?.name.startsWith(`${who} `) && now.view === view && (!board || now.param === boardNamed(board)?.id);
+    return !!AuthManager.getCurrentUser()?.name.startsWith(`${who} `) && (!view || now.view === view) && (!board || now.param === boardNamed(board)?.id);
   }
 
   function goTo({ who, view, board }) {

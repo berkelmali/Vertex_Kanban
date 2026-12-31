@@ -1145,7 +1145,7 @@ html:has(.tour:not([hidden])){overflow:hidden} /* the page behind stays where it
 .tour-actions{margin-left:auto;display:flex;gap:8px}
 /* Back to front: the app, the dark that covers it at first, the 3D board, the chapters. */
 .tour-stage{flex:1;min-height:0;position:relative;overflow:clip;background:#17130f} /* clip: the copy, scrolling something into view, must not scroll the stage */
-.tour-camera,.tour-dark,.tour-3d,.tour-list{position:absolute;inset:0}
+.tour-camera,.tour-dark,.tour-3d,.tour-drawing,.tour-list{position:absolute;inset:0}
 .tour-camera iframe{display:block;width:100%;height:100%;border:0;background:var(--bg-deep)}
 .tour-dark,.tour-3d{pointer-events:none}
 .tour-dark{opacity:0;background:#17130f radial-gradient(ellipse 60% 62% at 50% 52%,#4a3a25,#2a2118 45%,#17130f 85%)}
@@ -1178,19 +1178,78 @@ html:has(.tour:not([hidden])){overflow:hidden} /* the page behind stays where it
 .tour-list::before,.tour-list::after{content:'';flex:1} /* in the middle, yet all of it can be scrolled to */
 .tour-list h3{font-size:24px;font-weight:800;line-height:1.3;margin-bottom:18px}
 .tour-list>p:not(.tour-keys){max-width:46ch;line-height:1.55;color:var(--text-secondary)}
-.tour-chapters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:12px;width:100%;max-width:920px}
-.tour-chapters:has(>:only-child){max-width:440px}
+.tour-chapters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:12px;width:100%;max-width:1160px}
 .tour-chapter{display:flex;gap:14px;align-items:flex-start;padding:16px;text-align:left;border-radius:var(--radius-lg);border:1px solid var(--line);background:var(--paper);color:var(--text-primary);box-shadow:var(--shadow-sm);transition:border-color .15s,box-shadow .15s}
 .tour-chapter:hover{border-color:var(--accent-cyan);box-shadow:var(--shadow-md)}
 .tour-chapter strong{display:block;font-size:16px}
 .tour-chapter small{display:block;margin-top:3px;font-size:13.5px;line-height:1.45;color:var(--text-secondary)}
 .tour-chapter-mark{flex:none;width:30px;height:30px;border-radius:50%;background:var(--tint-accent);color:var(--ink-accent);font-weight:800;line-height:30px;text-align:center}
 .tour-chapter.done .tour-chapter-mark{background:var(--tint-good);color:var(--ink-good)}
+.tour-drawing{overflow:auto;background:var(--bg-deep);color:var(--text-primary);padding:22px 20px;display:grid;place-items:center}
+.tour-drawing[hidden]{display:none}
+.draw{width:100%;max-width:960px;margin:0;font-size:13.5px;line-height:1.4}
+.draw figcaption{margin-top:12px;text-align:center;font-size:12.5px;color:var(--text-secondary)}
+.draw ul{list-style:none;margin:0;padding:0}
+.draw-board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:start}
+.draw-col{min-height:118px;padding:8px;border-radius:10px;background:var(--soft);border-top:4px solid var(--status-todo);display:grid;gap:7px;align-content:start}
+.draw-col.progress{border-color:var(--status-progress)}
+.draw-col.done{border-color:var(--status-done)}
+.draw-col strong{font-size:12px}
+.draw-card{padding:8px 9px;border-radius:8px;background:var(--paper);border:1px solid var(--line);font-size:12.5px}
+.draw-card.moves{border-color:var(--accent-cyan);box-shadow:var(--shadow-md);font-weight:600}
+.draw-cloud .draw-picture{display:grid;grid-template-columns:minmax(0,1fr) 96px 214px;align-items:center}
+.draw-device{padding:12px;border-radius:18px;background:var(--paper);border:8px solid #2c2418;box-shadow:var(--shadow-md)}
+[data-theme="dark"] .draw-device{border-color:#6b5f50}
+.draw-device small{display:block;margin-bottom:8px;font-size:12px;color:var(--text-secondary)}
+.draw-device.phone .draw-board{grid-template-columns:1fr}
+.draw-device.phone .draw-col{min-height:126px}
+.draw-device.phone .draw-col.done{display:none}
+.draw-link{position:relative;text-align:center}
+.draw-link::before{content:'';position:absolute;left:0;right:0;top:50%;border-top:3px dotted var(--accent-cyan)}
+.draw-link span{position:relative;display:inline-block;width:58px;height:58px;line-height:56px;border-radius:50%;background:var(--paper);border:1px solid var(--line);font-size:28px;color:var(--ink-accent)}
+.draw-cloud .moves{animation:drawMove .9s 1.4s cubic-bezier(.5,0,.2,1) backwards}
+.draw-cloud .phone .moves{animation-delay:1.75s}
+.draw-cloud .laptop .moves{--from:calc(-100% - 26px),0}
+.draw-cloud .phone .moves{--from:0,-134px}
+@keyframes drawMove{from{transform:translate(var(--from))}}
+.draw-who{max-width:720px}
+.draw-who table{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--paper);overflow:hidden;font-size:15px;line-height:1.55;text-align:left}
+.draw-who :is(th,td){padding:13px 18px;vertical-align:top}
+.draw-who tbody :is(th,td){border-top:1px solid var(--line-soft)}
+.draw-who thead th{font-size:12.5px;color:var(--text-secondary);background:var(--soft)}
+.draw-who tbody th{width:38%;font-weight:700}
+.draw-windows .draw-picture,.draw-widgets .draw-picture{border-radius:16px;overflow:hidden;background:linear-gradient(140deg,#1f6f86,#274a78 55%,#3b3568);box-shadow:var(--shadow-md)}
+.draw-desk{display:flex;flex-wrap:wrap;gap:18px;padding:22px}
+.draw-window{flex:1 1 380px;min-width:0;border-radius:10px;overflow:hidden;background:var(--paper);box-shadow:0 14px 40px rgba(0,0,0,.35)}
+.draw-window .draw-board{padding:12px}
+.draw-bar{display:flex;justify-content:space-between;padding:8px 12px;font-size:12.5px;font-weight:600;background:var(--soft)}
+.draw-bar i{font-style:normal;letter-spacing:4px;color:var(--text-secondary)}
+.draw-corner{flex:0 1 230px;display:flex;flex-direction:column;justify-content:flex-end;gap:12px}
+.draw-note,.draw-menu{border-radius:10px;background:var(--paper);box-shadow:0 10px 26px rgba(0,0,0,.3);padding:11px 13px}
+.draw-note{border-left:4px solid var(--accent-cyan)}
+.draw .draw-menu{padding:6px 13px}
+.draw-menu li{padding:4px 0}
+.draw-taskbar{display:flex;justify-content:flex-end;align-items:center;gap:14px;padding:7px 22px;background:rgba(12,16,26,.72);color:#fff;font-size:12.5px}
+.draw-logo{width:22px;height:22px;line-height:22px;border-radius:6px;background:#167a6e;color:#fff;font-weight:800;text-align:center}
+.draw-widgets .draw-desk{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.draw-widget{padding:13px 15px;border-radius:16px;background:var(--paper);box-shadow:0 10px 26px rgba(0,0,0,.28)}
+.draw-widget>strong{display:block;margin-bottom:7px;font-size:12.5px;color:var(--ink-accent)}
+.draw-widget.day{grid-row:span 2}
+.draw-widget.due{grid-column:span 2}
+.draw-widget li{display:flex;gap:8px;align-items:flex-start;padding:4px 0}
+.draw-widget li b{font-variant-numeric:tabular-nums;font-weight:500;color:var(--text-secondary)}
+.draw-widget li.done span{text-decoration:line-through;color:var(--text-secondary)}
+.draw-tick{flex:none;width:17px;height:17px;line-height:15px;border-radius:5px;border:1.5px solid var(--accent-cyan);font-style:normal;font-size:12px;font-weight:800;text-align:center;color:var(--ink-accent)}
+.draw-widget p{padding:3px 0}
+.draw-widget.next p{font-size:16px;font-weight:700}
+.draw-widget small{font-size:12.5px;color:var(--text-secondary)}
+.draw-widget .late{color:var(--ink-red)}
+.draw-add{display:flex;justify-content:space-between;margin-top:9px;padding:8px 11px;border-radius:9px;border:1px solid var(--line);color:var(--text-secondary)}
 .tour-ways{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:22px}
 .tour-keys{display:none;justify-content:center;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-size:12.5px;line-height:20px;color:var(--text-secondary)}
 @media(hover:hover) and (pointer:fine){.tour-keys{display:flex}}
 @media(pointer:coarse){.tour .btn{min-height:44px}}
-@media(prefers-reduced-motion:reduce){.tour-3d *,.tour-3d *::before,.tour-3d *::after{animation:none!important}.tour-3d .box.mover .front::after{display:none}}
+@media(prefers-reduced-motion:reduce){.draw-cloud .moves,.tour-3d *,.tour-3d *::before,.tour-3d *::after{animation:none!important}.tour-3d .box.mover .front::after{display:none}}
 
 /* ═══════════════ 3D ON THE BOARD: only when something happens ═══════════════ */
 /* The view stays flat at rest; a card that changed column tips into place, and turns over once in Done. */
@@ -1261,6 +1320,17 @@ html:has(.tour:not([hidden])){overflow:hidden} /* the page behind stays where it
   .tour .btn{min-height:44px;padding-inline:12px}
   .tour-foot{flex-direction:column;align-items:stretch;gap:8px;padding:10px 14px 14px}
   .tour-text{flex:none}
+  .tour-drawing{padding:16px 12px}
+  .draw-cloud .draw-picture{grid-template-columns:1fr;gap:10px;justify-items:center}
+  .draw-device.phone{width:214px}
+  .draw-link::before{left:50%;right:auto;top:-10px;bottom:-10px;border-top:0;border-left:3px dotted var(--accent-cyan)}
+  .draw-who table{font-size:14px}
+  .draw-who :is(th,td){padding:10px 12px}
+  .draw-desk{padding:14px;gap:12px}
+  .draw-window{flex-basis:100%}
+  .draw-corner{flex:1}
+  .draw-widgets .draw-desk{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .draw-widget.day{grid-column:span 2;grid-row:auto}
   .tour-caption{font-size:16px}
   .tour-controls{justify-content:flex-start}
   .tour-controls .btn-primary{margin-left:auto}
