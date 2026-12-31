@@ -133,9 +133,9 @@ node tests/app/usecases.test.mjs
 | UC-R6…7 | Repeating needs a due date; company tasks, sub-tasks and duplicates do not repeat; it also works from the form and for finished tasks |
 | UC-R8 | Shared board: the same people get the next one; after an assigned viewer finishes, an editor opens it |
 | UC-R9 | Undo leaves a next task alone that was there before |
-| UC-T1 | The How to Use tour reads a line as quick add does; an empty one is no task |
-| UC-T2 | Every scene of the tour has one start and one end; In Review comes only with the company |
-| UC-T3 | What you typed in the tour is shown as text, never as markup |
+| UC-T1 | Quick add understands the line the How to Use tour asks you to type |
+| UC-T2 | Every scene and step of the tour has its words; a step that asks says it for the mouse and for touch |
+| UC-T3 | Outside the tour's copy of the app its lists are words only: nothing in them can act on your boards |
 | UC-T4 | The tour cannot reach your data: its code names no store, task or storage |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
@@ -294,41 +294,31 @@ keyboard are not used, and nothing appears on screen.
 | UI-41 | Shared board: Delete shows only for who added the task and the board owner, in the card menu and the details; editing stays |
 | UI-42 | A board link opened before signing in leads to that board; signing out clears the address, and someone without access gets their own board |
 | UI-43…44 | The guide mentions signing in with a Vertex ID only in local mode; the handover window opens with its first field focused |
-| UI-50 | The How to Use tour opens from the sidebar button, `H`, Ctrl+K and the sign-in page; Escape closes it and gives focus back |
-| UI-51 | While the tour is open the app behind it takes no keys and no focus, not even in a card menu left open; what was inert before stays so; `H` is in the shortcuts window |
-| UI-52 | Step by step, Next and "Do it for me" alone lead to the end; back and forward show the same scenes |
-| UI-53 | The tour goes on with what you typed and forgets it on closing; an empty line says so; markup and long words stay text |
-| UI-54 | With the mouse: a wrong column gives the card back, In Progress takes it, Approve finishes |
-| UI-55 | With the keyboard alone, from `H` to the end, the card window included |
-| UI-56 | On a phone: tap the words and Add, the card and Start, the card and Approve; while the card is to be moved, every button shown is big enough to tap |
-| UI-57 | The film runs by itself, waits at each move, and stands still while paused or hidden |
-| UI-58 | Fast skipping and closing halfway leave one scene and no running animation |
-| UI-59 | With reduced motion the tour starts step by step and nothing moves |
-| UI-60 | The film opens and closes on the 3D board and moves the camera; the boxes stay 3D |
-| UI-61 | The end offers what fits: your board when signed in, which then has the focus, an account or the demo when not |
-| UI-62 | A message shows above the tour and leads out of it, also to the page that is there already; a task opened from the desktop widget, a page change and sign-out close it; live updates do not |
-| UI-63 | The tour's card is built like the real one: new, in review and approved |
-| UI-64 | What the tour teaches works on the real board: quick add, Approve, and tap with Start or Approve |
-| UI-65 | A whole tour writes nothing to the browser's storage, and the Content-Security-Policy blocks nothing in it |
-| UI-66 | Every scene fits and is readable on phones (also on their side), a tablet and laptops; contrast in light and dark |
-| UI-67 | When nothing happens the hint asks again, once, but not during a drag or under the card window |
-| UI-68 | A drag, a double-click, a held Escape or closing with the card window open leaves nothing behind |
-| UI-69 | A move made while the film still plays counts once; your pause outlasts a tab change, not a scene |
-| UI-70 | The film leaves a message's Undo button focused, whatever scene comes |
-| UI-71 | What a move needs is in the picture; skipping, pausing and stopping leave no camera, 3D board or dark behind |
-| UI-72 | The film can start on the still first scene; a skip in the opening does not make the 3D board jump |
-| UI-73 | Typing at once leaves no 3D board behind, and the camera follows the window's size |
-| UI-74 | Turning the phone in the middle of a move and resizing in the closing leave everything in the picture |
-| UI-75 | The button the hint names is in view, with a long title and on a low screen |
-| UI-76 | At the end the 3D board's card lies in Done and stays there; on the sign-in page it keeps travelling |
-| UI-77 | The end's buttons wait for the scene to rest, take the focus unless you are using something else, and a held key presses none |
-| UI-78 | A message's Undo leaves the tour open; buttons the sign-in page does not offer are not offered |
-| UI-79 | The end's buttons fit under the picture on every screen, big enough to tap, with the keys shown only beside a mouse |
+| UI-50 | The tour opens from the sidebar, H, Ctrl+K and the sign-in page; Escape closes it and gives focus back |
+| UI-51 | While the tour is open the app behind it takes no keys and no focus, not even in a card menu left open |
+| UI-52 | Next and "Do it for me" alone lead through the whole chapter; a skipped step does not spoil the ones after it |
+| UI-54 | With the mouse: type in the copy, drag the card, open it, post a comment, press Undo |
+| UI-55 | With the keyboard alone, from H to the end of the chapter |
+| UI-56 | On a phone: tap the line and type, tap the card and Start, open it, post, Undo; every button is big enough to tap |
+| UI-57 | The overview runs by itself to the chapters, and stands still, the app in it too, while paused or hidden |
+| UI-58 | Fast skipping and closing halfway leave one screen, no copy and no running animation |
+| UI-59 | With reduced motion nothing moves or goes on by itself: each scene and each done step waits for Next |
+| UI-60 | The opening's 3D board swings flat into the app, its boxes stay 3D, and the camera moves over the app |
+| UI-61 | Beside the chapters it offers what fits: your board when signed in, which then has the focus, an account or the demo when not |
+| UI-62 | A toast shows above the tour and leads out of it; a task opened from the widget, page change and sign-out close it; live updates do not |
+| UI-65 | The overview and a chapter write nothing to the browser's storage or history, and the Content-Security-Policy blocks nothing in them |
+| UI-66 | Every screen fits and is readable: phones (also on their side), tablet, laptop, light and dark |
+| UI-70 | The tour leaves a message's Undo button focused, whatever comes, and Undo leaves the tour open |
 | UI-80 | The page behind the tour neither scrolls nor shows a scroll bar of its own, and is where you left it afterwards |
-| UI-81 | The second half of a double-click on Watch again does not skip the opening scene |
-| UI-82 | On a touch screen a quick second tap presses neither "Go to my board" at the end nor Next after Watch again; a later one does |
-| UI-83 | The hint of a move is said once: with what the focus comes to, or as a live region when the focus stays where it is (on touch) |
-| UI-84 | `Shift` + `→` moves the tour's card wherever the focus is, but not from a button of the top bar or on another scene |
+| UI-81 | The second half of a double-click, a quick second tap or a held Enter does not press what comes up next |
+| UI-85 | Without a copy in time the tour says so and offers the ways on; a copy that comes later does not show up |
+| UI-86 | You may leave the path: Back to this step puts everything in place again, even if the board, the card or the person is another |
+| UI-87 | In the copy Escape closes the app's own window first, then the tour; the app's other keys work there |
+| UI-88 | Watching the intro again plays it as at first and leaves what you made in the chapters |
+| UI-110 | The copy starts with the demo company and leaves your data, session and browser history as they were |
+| UI-111 | Where the storage cannot be replaced the copy never opens: not one script of it runs |
+| UI-112 | The copy loads neither the cloud settings nor the desktop app's scripts |
+| UI-113 | In the copy nobody can sign out, watch the tour again or reach the cloud; what others do in your browser does not reach it |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in
@@ -353,21 +343,22 @@ Checked the same way: the code was broken on purpose, one break at a time, and t
 
 | Break | Caught by |
 | :--- | :--- |
-| The typed title put into the page unescaped | UC-T3, UI-53 |
-| The card built without its `task-card-meta` class | UI-63 |
-| The tour no longer stops keys from reaching the app | UI-51 |
-| A skipped scene's animations not cancelled | UI-58 |
-| A message that leads somewhere no longer closes the tour | UI-62 |
-| A task opened from the desktop widget no longer closes the tour | UI-62 |
-| What was inert before the tour not remembered | UI-51 |
-| The hint always a live region | UI-83 |
-| Closing keeps the tour's content | UI-51, UI-58 |
+| The copy's storage not checked before its scripts are written | UI-111 |
+| The copy given the cloud's settings | UI-110, UI-112 |
+| Pages in the copy adding steps to the browser's history | UI-52, UI-65, UI-110 |
 | The tour writing to `localStorage` | UC-T4, UI-65 |
-| The page behind the tour left scrollable | UI-80 |
-| No guard against a double-click or double tap after Watch again | UI-81, UI-82 |
-| No guard against a quick second tap on a touch screen | UI-82 |
+| The tour no longer stops keys from reaching the app | UI-51 |
+| Escape in the copy always closing the tour | UI-87 |
+| The copy taking the focus while the overview plays | UI-59 |
+| "Do it for me" going on after its step | UI-58 |
+| The opening going on after the tour was closed | UI-58 |
+| Pause leaving the app in the copy running | UI-57 |
+| Pause leaving the 3D board running | UI-57 |
+| A copy that comes too late still shown | UI-85 |
+| The demo company not put back when a step finds its board deleted | UI-86 |
+| The intro, watched again, keeping none of what you made | UI-88 |
+| No guard against a double-click, a quick second tap or a held key | UI-81 |
 | No layout rules for low screens | UI-66 |
-| The approval stamp missing from the last scene | UI-66 |
 
 ## 5. Security rules (`tests/rules`)
 

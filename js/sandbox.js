@@ -95,8 +95,6 @@ const Sandbox = (() => {
     if (source === 'local') onStoreChange(collections, source);
     else { NotificationManager.primeSeen(); NotificationManager.updateBadge(); } // load() has put another state in place
   };
-  // Your other tabs change the real storage, which is not this one.
-  window.addEventListener('storage', e => { if (e.isTrusted) e.stopImmediatePropagation(); }, true);
   // Pages change without a step in the browser's history: Back belongs to the page around the copy.
   Router.go = (view, param) => { Router.replace(view, param); App.renderView(); };
   Router.follow = hash => location.replace(hash);
@@ -108,7 +106,7 @@ const Sandbox = (() => {
   });
 
   async function until(test) {
-    while (!test()) await later(20);
+    for (const end = Date.now() + 15000; !test(); await later(20)) if (Date.now() > end) throw new Error('The copy did not start');
   }
 
   copy.ready = new Promise((done, fail) => {
@@ -124,10 +122,11 @@ const Sandbox = (() => {
     });
   });
 
-  /** Runs fn without its messages: what the tour does itself is not news to the viewer. */
+  /** Runs fn, and the redraw after it, without messages: what the tour does itself is not news to you. */
   function quietly(fn) {
     muted++;
-    try { return fn(); } finally { muted--; }
+    setTimeout(() => { muted--; }, 0);
+    return fn();
   }
 
   /* ── Where the viewer is ── */
@@ -157,13 +156,14 @@ const Sandbox = (() => {
   const covered = () => !!document.querySelector(OVER);
 
   function closeWindows() {
+    document.activeElement?.blur(); // the app does not redraw what you are typing in
     ['handoverCancel', 'promptCancel', 'confirmCancel'].forEach(id => { if ($(id).closest('.active')) $(id).click(); });
     ModalController.closeTaskModal();
     ModalController.closeProjectModal();
     ModalController.closeDetailModal();
     ShareDialog.close();
     Palette.close(false);
-    ['helpModal'].forEach(id => $(id).classList.remove('active'));
+    $('helpModal').classList.remove('active');
     ['notifPanel', 'sidebar'].forEach(id => $(id).classList.remove('open'));
     $('filterPop').hidden = true;
     document.querySelectorAll('.context-menu, .popover-menu').forEach(m => m.remove());
@@ -180,6 +180,7 @@ const Sandbox = (() => {
       saved[i].forEach(([k, v]) => window[name].setItem(k, v));
     });
     keys.forEach(key => window.dispatchEvent(new StorageEvent('storage', { key })));
+    Theme.apply();
   }
 
   /* ── Hands: what the tour does here, you see it do ── */
@@ -203,6 +204,7 @@ const Sandbox = (() => {
   function newTurn() {
     turn++;
     dropHand();
+    $('toastContainer').innerHTML = ''; // news of the step before
   }
 
   /** A hand glides to the element and presses it. */
@@ -240,18 +242,22 @@ const Sandbox = (() => {
 
   function follow() {
     if (!ring) return;
-    const el = lit();
-    const r = el?.checkVisibility() ? el.getBoundingClientRect() : null;
-    const look = r ? `left:${Math.max(r.left - 6, 3)}px;top:${Math.max(r.top - 6, 3)}px;width:${Math.min(r.right + 6, innerWidth - 3) - Math.max(r.left - 6, 3)}px;height:${Math.min(r.bottom + 6, innerHeight - 3) - Math.max(r.top - 6, 3)}px` : 'display:none';
+    const all = [].concat(lit() || []).filter(el => el?.checkVisibility()).map(el => el.getBoundingClientRect());
+    const left = Math.max(Math.min(...all.map(r => r.left)) - 6, 3);
+    const top = Math.max(Math.min(...all.map(r => r.top)) - 6, 3);
+    const right = Math.min(Math.max(...all.map(r => r.right)) + 6, innerWidth - 3);
+    const bottom = Math.min(Math.max(...all.map(r => r.bottom)) + 6, innerHeight - 3);
+    const look = all.length && right > left && bottom > top ? `left:${left}px;top:${top}px;width:${right - left}px;height:${bottom - top}px` : 'display:none';
     if (ring.dataset.look !== look) { ring.dataset.look = look; ring.style.cssText = look; }
     requestAnimationFrame(follow);
   }
 
-  /** Lights the element find() returns, wherever it goes; null puts the light out. */
+  /** Lights the element (or elements) find() returns, wherever it goes; null puts the light out. */
   function light(find) {
     lit = find || (() => null);
     if (!find) { ring?.remove(); ring = null; return; }
-    lit()?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // Once it is drawn, and again when a window of the app has given its first field the focus.
+    [0, 320].forEach(ms => setTimeout(() => { if (lit === find) [].concat(lit() || []).forEach(el => el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })); }, ms));
     if (ring) return;
     ring = Object.assign(document.createElement('div'), { className: 'copy-light' });
     document.body.append(ring);
@@ -264,6 +270,9 @@ const Sandbox = (() => {
     return r && r.width ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
   }
 
-  Object.assign(copy, { covered, save, load, boxOf });
+  /** Scrolls an element to the top of what you see: a phone shows the board column by column. */
+  const bring = selector => document.querySelector(selector)?.scrollIntoView({ block: 'start', behavior: copy.calm ? 'auto' : 'smooth' });
+
+  Object.assign(copy, { covered, save, load, boxOf, bring });
   return { inside, copy, quietly, be, boardNamed, isAt, goTo, closeWindows, newTurn, pace, press, type, dropHand, light };
 })();

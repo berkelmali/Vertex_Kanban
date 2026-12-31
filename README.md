@@ -29,7 +29,7 @@ It supports solo users and whole companies: an owner can assign work down an Own
 - **⚡ Quick Add**: Type a task under any column and press Enter. `Send the offer friday !high @elif.demir` sets the due date (`today`, `tomorrow`, a weekday, `+3d`, `2027-01-15`, at the end of the line), priority and assignee; a line under the field shows what will be created.
 - **🔁 Repeating Tasks**: On personal and shared boards a task can repeat every day, weekday, week, two weeks or month. When you finish it, the next one opens in To Do with its new due date and reminder; dates that have already passed are skipped, and Undo takes it back. Sub-tasks and comments stay with the finished one. To end a series, set **Repeat** to "Does not repeat" or delete the open task.
 - **⌨ Command Palette & Shortcuts**: `Ctrl+K` finds any task, board, page or action you can reach. `N` new task, `/` search, `B` sidebar, `H` tour, `G` then a letter for pages, `Q` quick add, `F` filters, arrows to walk the cards, `Shift` + `←`/`→` to move one, `E` `C` `T` to edit, duplicate or plan it. `?` lists them all.
-- **▶ How to Use tour**: Press `H` once you are signed in, or use **▶ Tour** in the sidebar; on the sign-in page choose **See how it works**. A short film follows one task from typing to approval and lets you make the three key moves yourself; it runs on its own stage and never touches your data.
+- **▶ How to Use tour**: Press `H` once you are signed in, or use **▶ Tour** in the sidebar; on the sign-in page choose **See how it works**. It shows the real app with a demo company: an overview of about half a minute plays by itself, then you try things out step by step. All of it happens in a copy that lives in memory only and never touches your data.
 - **🌗 Light & Dark Theme**: Follows the system until you choose, from the top bar or **My account** (kept per device). Text in both is checked for WCAG AA contrast.
 - **🔎 Filter, Sort & Board Summary**: Filter by due date, priority and member, sort by due date, priority, title or last change; the line above the board shows progress, overdue and upcoming work. **⧉ Duplicate** copies a task from its ⋯ menu.
 - **🔍 Real-Time Search**, **⏰ Reminders & Overdue Alerts**, **🔐 Salted PBKDF2-SHA256 passwords** (older accounts are upgraded on their next login).
@@ -53,7 +53,9 @@ Vanilla HTML5, CSS3 and ES6+ JavaScript with no build step. Modules follow the *
 | `NotificationManager` (`notification.js`) | Per-recipient feed, toasts, reminders |
 | `PersonalPlanner` (`planner.js`) | Today planner and week calendar |
 | `QuickAdd` (`quickadd.js`), `Palette` (`palette.js`) | One-line task entry; Ctrl+K search and keyboard shortcuts |
-| `Tour` (`tour.js`) | The How to Use tour: one example task on a stage of its own, with no access to your data |
+| `Sandbox` (`sandbox.js`) | Opens the app once more in a frame, on storage that is only in memory; without that storage the copy does not open |
+| `TourSteps` (`tour-steps.js`) | What the tour shows and asks, and how it knows that you did it |
+| `Tour` (`tour.js`) | The How to Use tour: the window around that copy, with no access to your data |
 | `Backup` (`backup.js`) | Your boards and plans as a JSON file, one board as a table for Excel |
 | `Theme` (`theme.js`), `SignInScene` (`scene.js`) | Light / dark theme (loaded before the stylesheet); the CSS 3D board on the sign-in page |
 | `BoardRenderer`, `ModalController`, `WorkspaceViews`, `TeamView` | Board, dialogs, Assigned / Review / Workload views, team & org chart |
