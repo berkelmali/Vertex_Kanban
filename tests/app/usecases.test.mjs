@@ -2095,38 +2095,78 @@ await test('UC-R9 Undo leaves a next task alone that was there before', async ()
 
 /* ═════════ T. How to Use tour ═════════ */
 group('T. How to Use tour');
-const MONDAY = '2026-12-28';
 
-await test('UC-T1 the tour reads a line like quick add does; an empty one is no task', async () => {
-  const T = newWorld().run('Tour');
-  eq(T.readTask(T.EXAMPLE, MONDAY), { title: 'Send the offer', priority: 'high', dueDate: '2027-01-01' });
-  eq(T.describe(T.readTask(T.EXAMPLE, MONDAY)), 'Due Fri, Jan 1 · High');
-  eq(T.describe(T.readTask('Call the bank', MONDAY)), 'No due date · Medium');
-  for (const empty of ['', '   ', '!high']) eq(T.readTask(empty, MONDAY), null);
+await test('UC-T1 quick add understands the line the tour asks you to type', async () => {
+  const w = newWorld();
+  eq(w.run(`QuickAdd.parse(TourSteps.EXAMPLE, { today: '2026-12-28' })`), { title: 'Send the offer', priority: 'high', dueDate: '2027-01-01', assigneeIds: [] });
 });
 
-await test('UC-T2 every scene has one start and one end; In Review comes only with the company', async () => {
-  const T = newWorld().run('Tour');
-  eq(T.SCENES.map(s => [s.id, s.move]), [['open', null], ['type', 'type'], ['move', 'move'], ['day', null], ['team', 'approve'], ['end', null]]);
-  const at = (i, phase) => { const s = T.stateAt(i, phase); return [s.columns.length, s.card && [s.card.status, s.card.planned, s.card.team, s.card.approved], s.planner]; };
-  eq([at(0, 'start'), at(0, 'rest')], [[3, null, false], [3, null, false]]);
-  eq([at(1, 'start'), at(1, 'rest')], [[3, null, false], [3, null, false]]);
-  eq([at(2, 'start'), at(2, 'rest')], [[3, ['todo', false, false, false], false], [3, ['todo', false, false, false], false]]);
-  eq([at(3, 'start'), at(3, 'rest')], [[3, ['inprogress', false, false, false], false], [3, ['inprogress', true, false, false], true]]);
-  eq([at(4, 'start'), at(4, 'rest')], [[3, ['inprogress', true, false, false], false], [4, ['inreview', false, true, false], false]]);
-  eq([at(5, 'start'), at(5, 'rest')], [[4, ['inreview', false, true, false], false], [4, ['done', false, true, true], false]]);
-  eq(T.stateAt(4, 'rest').columns, ['todo', 'inprogress', 'inreview', 'done']);
+await test('UC-T2 every scene and step has its words; a step that asks says it for the mouse and for touch', async () => {
+  const { FILM, CHAPTERS } = newWorld().run('TourSteps');
+  const steps = CHAPTERS.flatMap(c => c.steps);
+  ok(FILM.length > 3 && steps.length > 5);
+  [...FILM, ...steps].forEach(s => ok(/^[A-Z].*[.?]$/.test(s.say), `not a sentence: ${s.say}`));
+  // null for touch: what only a mouse can do is shown there, not asked.
+  steps.filter(s => s.ask).forEach(s => ok(s.ask.length === 2 && s.ask[0] && s.ask.every(a => a === null || a.startsWith('Your turn: ')) && !/click|press Undo|drag/.test(s.ask[1]), s.ask.join()));
+  CHAPTERS.forEach(c => ok(c.title && c.line && c.minutes > 0, c.id));
+  [FILM, CHAPTERS].forEach(list => eq(new Set(list.map(x => x.id)).size, list.length, 'two with one id'));
 });
 
-await test('UC-T3 what you typed is shown as text, never as markup', async () => {
-  const T = newWorld().run('Tour');
-  const html = T.cardHtml(T.readTask('<img src=x onerror=alert(1)> "a"', MONDAY), T.stateAt(2).card);
-  ok(!html.includes('<img') && html.includes('&lt;img'), html);
+await test('UC-T3 outside the copy the lists are words only: nothing in them can act on your boards', async () => {
+  const w = newWorld();
+  const functions = [];
+  const walk = (x, path) => { if (typeof x === 'function') functions.push(path); else if (x && typeof x === 'object') Object.entries(x).forEach(([k, v]) => walk(v, `${path}.${k}`)); };
+  walk(w.run('TourSteps'), 'TourSteps');
+  eq(functions, []);
+  eq(w.run('Object.keys(Sandbox)').sort(), ['inside', 'open', 'strip']);
 });
 
 await test('UC-T4 the tour cannot reach your data: its code names no store, task or storage', async () => {
   const code = readFileSync(new URL('../../js/tour.js', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
   eq(code.match(/\b(DataStore|LocalAdapter|CloudBackend|TaskManager|ProjectManager|PersonalPlanner|NotificationManager|BoardRenderer|OrgManager|localStorage|sessionStorage|indexedDB|fetch)\b/g) || [], []);
+});
+
+await test('UC-T5 whatever the README calls a key feature is told in the chapter named here', async () => {
+  const { CHAPTERS } = newWorld().run('TourSteps');
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
+  // The titles: "- **📊 Title**: …", or several in one line. Each begins with a sign.
+  const features = [...readme.split('## 🚀 Key Features')[1].split(/\r?\n---/)[0].matchAll(/(?:^- |\*\*, )\*\*[^\p{L}\p{N}*]+([^*]+)(?=\*\*)/gmu)].map(m => m[1]);
+  const TOLD = {
+    'Modern Kanban Board Interface': ['board', /To Do to In Progress to Done/],
+    'Spotlight Hover Cards & Ink Threads': ['company', /Threads lead from the card/],
+    'Cascade Delegation': ['company', /hands out a piece/],
+    'Comfort / Stacked Density': ['find', /Stacked folds/],
+    'Vertex ID': ['account', /Vertex ID is your name/],
+    'Richer Sign-up': ['account', /Sign up just for yourself/],
+    'Shared Boards & Invite Links': ['share', /send a link/],
+    'My Account': ['account', /Under My account/],
+    'Backup': ['account', /save all of it as a file/],
+    'Clickable Links': ['board', /Web addresses become links/],
+    'Companies, Roles & Hierarchy': ['company', /Owner, Managers and Employees/],
+    'Hierarchical Assignment': ['company', /Owners can choose anyone/],
+    'Approval Workflow': ['company', /approves it, or asks for a revision/],
+    'Private Personal Planning': ['day', /Nobody else can see it/],
+    'Team Workload Dashboard': ['company', /Workload shows/],
+    'Targeted Notifications': ['share', /The bell keeps/],
+    'Cloud Sync with Firebase': ['everywhere', /cloud account/],
+    'Quick Add': ['board', /Type a task/],
+    'Repeating Tasks': ['board', /Repeat for work that comes back/],
+    'Command Palette & Shortcuts': ['find', /One search finds every/],
+    'Light & Dark Theme': ['find', /Light or dark/],
+    'Filter, Sort & Board Summary': ['find', /filter and sort/],
+    'Real-Time Search': ['find', /as you type/],
+    'Reminders & Overdue Alerts': ['board', /reminder/]
+  };
+  const NOT_TOLD = ['How to Use tour', 'Live Multi-User on One Device', 'Salted PBKDF2-SHA256 passwords']; // the tour itself, and how it works inside
+  eq(features.filter(f => !TOLD[f] && !NOT_TOLD.includes(f)), [], 'a feature the tour does not tell about');
+  eq([...Object.keys(TOLD), ...NOT_TOLD].filter(f => !features.includes(f)), [], 'no longer in the README');
+  eq(Object.entries(TOLD).filter(([, [id, words]]) => !CHAPTERS.find(c => c.id === id).steps.some(s => words.test(s.say))).map(([f]) => f), []);
+});
+
+await test('UC-T6 every drawing a step names is there', async () => {
+  const w = newWorld();
+  const named = w.run('TourSteps').CHAPTERS.flatMap(c => c.steps).map(s => s.drawing).filter(Boolean);
+  eq(named.sort(), w.run('Object.keys(TourDrawings)').sort());
 });
 
 process.exit(summary() ? 1 : 0);

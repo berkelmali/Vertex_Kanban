@@ -217,7 +217,7 @@ const NotificationManager = (() => {
       item.addEventListener('click', () => {
         document.getElementById('notifPanel').classList.remove('open');
         if (item.dataset.taskId) App.openTask(item.dataset.taskId);
-        else if (/^#\//.test(item.dataset.link)) location.hash = item.dataset.link;
+        else if (/^#\//.test(item.dataset.link)) Router.follow(item.dataset.link);
       });
     });
   }
@@ -284,7 +284,7 @@ const NotificationManager = (() => {
     };
     const duration = action ? 8000 : clickable ? 8000 : 4000;
     const arm = () => { clearTimeout(timer); timer = setTimeout(dismiss, duration); };
-    if (clickable) toast.addEventListener('click', () => { if (taskId) App.openTask(taskId); else location.hash = link; dismiss(); });
+    if (clickable) toast.addEventListener('click', () => { if (taskId) App.openTask(taskId); else Router.follow(link); dismiss(); });
     if (action) {
       const trigger = () => {
         if (answered) return;

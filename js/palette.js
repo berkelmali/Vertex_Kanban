@@ -41,7 +41,7 @@ const Palette = (() => {
     add('▤', BoardRenderer.getDensity() === 'compact' ? 'Show full cards (Comfort)' : 'Fold cards into a deck (Stacked)',
       () => BoardRenderer.setDensity(BoardRenderer.getDensity() === 'compact' ? 'comfort' : 'compact'), '', 'density compact');
     add('◧', 'Show or hide the sidebar', () => App.toggleSidebar(), 'B', 'menu');
-    add('▶', 'Watch the tour', () => Tour.start(returnFocus), 'H', 'how to use guide help learn');
+    if (!Sandbox.inside) add('▶', 'Watch the tour', () => Tour.start(returnFocus), 'H', 'how to use guide help learn');
     if (QuietHours.isQuiet() && QuietHours.get().focusUntil) add('🔔', 'End focus', () => QuietHours.endFocus(), '', 'quiet');
     else add('🔕', 'Focus for 1 hour', () => say(QuietHours.startFocus(60), 'Focus is on for an hour'), '', 'quiet mute do not disturb');
     extras.forEach(x => add(x.icon, x.label, x.run, x.key.toUpperCase(), x.words));
