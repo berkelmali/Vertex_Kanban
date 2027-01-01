@@ -185,8 +185,8 @@ const Hand = Sandbox.inside ? (() => {
     return wait(find);
   }
 
-  /** Points at it and presses. right: with the right button. */
-  async function press(find, { right = false } = {}) {
+  /** Points at it and presses. right: with the right button. ours: it is drawn by the pointer, and the app must not notice. */
+  async function press(find, { right = false, ours = false } = {}) {
     let el = await point(find);
     if (!quick()) {
       await animate(pointer.firstChild, [{ scale: 1 }, { scale: .8 }, { scale: 1 }], { duration: T.press });
@@ -198,6 +198,7 @@ const Hand = Sandbox.inside ? (() => {
       document.body.append(ring);
       ring.animate([{ scale: .3, opacity: .9 }, { scale: 1.5, opacity: 0 }], { duration: 480, easing: 'ease-out' }).finished.then(() => ring.remove(), () => ring.remove());
     }
+    if (ours) { await pace(T.after); return; }
     if (right) { mouse('contextmenu', el, { button: 2 }); await pace(T.after); return; }
     if (!el.contains(look(typing))) leaveField();
     const focused = document.activeElement; // the app may have given a field the real keyboard, and does not redraw the page meanwhile
@@ -234,6 +235,7 @@ const Hand = Sandbox.inside ? (() => {
     if (look(typing) !== look(find)) await press(find);
     const before = add ? (await wait(find)).value : '';
     if (quick()) { put(await wait(find), before + text); return; }
+    if (!text) { await keys('Delete'); put(await wait(find), ''); return; }
     pointer.classList.add('writing'); // out of the way of the text
     let nth = 0;
     for (const letter of text) {
@@ -268,7 +270,7 @@ const Hand = Sandbox.inside ? (() => {
 
   async function pick(list, item) {
     await pace(T.look / 2);
-    await press(() => (list.isConnected ? list.querySelector(item) : null));
+    await press(() => (list.isConnected ? list.querySelector(item) : null), { ours: true });
     list.remove();
   }
 
@@ -287,6 +289,34 @@ const Hand = Sandbox.inside ? (() => {
     await pace(T.after);
   }
 
+  /** The hours around this one, to pick it from. */
+  async function clock(find, value) {
+    const hours = [-2, -1, 0, 1, 2].map(n => `${String(Number(value.slice(0, 2)) + n).padStart(2, '0')}:00`);
+    await pick(drop(await wait(find), hours.map(t => `<div data-time="${t}">${t}</div>`).join('')), `[data-time="${value}"]`);
+  }
+
+  async function time(find, value) {
+    await press(find);
+    if (!quick()) await clock(find, value);
+    put(await wait(find), value);
+    done();
+    await pace(T.after);
+  }
+
+  /** Presses a button that asks for a file and gives it one. The window for files is the system's, so it is drawn here too. */
+  async function file(button, field, name, make) {
+    const stop = e => { if (e.target === look(field)) e.preventDefault(); }; // the real one stays closed
+    document.addEventListener('click', stop, true);
+    try { await press(button); } finally { document.removeEventListener('click', stop, true); }
+    if (!quick()) await pick(drop(await wait(button), `<strong>Pictures</strong><div>🖼 ${Utils.esc(name)}</div>`), 'div');
+    const files = new DataTransfer();
+    files.items.add(await make());
+    const input = look(field);
+    input.files = files.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await pace(T.after);
+  }
+
   /** Picks a day, and with value "2027-01-15T09:00" a time too. */
   async function date(find, value) {
     await press(find);
@@ -296,10 +326,7 @@ const Hand = Sandbox.inside ? (() => {
       const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
       const cells = [...Array((first.getDay() + 6) % 7).fill('<i></i>'), ...Array.from({ length: days }, (_, i) => `<div data-day="${i + 1}">${i + 1}</div>`)];
       await pick(drop(await wait(find), `<strong>${first.toLocaleDateString('en', { month: 'long', year: 'numeric' })}</strong>${['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(d => `<b>${d}</b>`).join('')}${cells.join('')}`, 'copy-days'), `[data-day="${Number(day.slice(8))}"]`);
-      if (time) {
-        const times = ['08:00', '09:00', '10:00', '11:00', '12:00'];
-        await pick(drop(await wait(find), times.map(t => `<div data-time="${t}">${t}</div>`).join('')), `[data-time="${time}"]`);
-      }
+      if (time) await clock(find, time);
     }
     put(await wait(find), value);
     done();
@@ -308,21 +335,37 @@ const Hand = Sandbox.inside ? (() => {
 
   /* ── Keys ── */
   /** Presses keys, and shows which. The last one is the key itself, those before it are held. */
-  async function keys(...names) {
-    const key = names.at(-1);
-    const held = names.slice(0, -1);
+  const keys = (...names) => tap(names.slice(0, -1), [names.at(-1)]);
+  /** Two keys, one right after the other. */
+  const chord = (first, second) => tap([], [first, second]);
+
+  async function tap(held, pressed) {
     const target = look(typing) || (document.activeElement?.closest?.('.copy-list') ? document.body : document.activeElement) || document.body;
     let cap = null;
     if (!quick()) {
-      cap = Object.assign(document.createElement('div'), { className: 'copy-key', innerHTML: names.map(n => `<kbd>${{ ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc' }[n] || Utils.esc(n)}</kbd>`).join(' + ') });
+      const caps = names => names.map(n => `<kbd>${{ ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc' }[n] || Utils.esc(n.length === 1 ? n.toUpperCase() : n)}</kbd>`);
+      cap = Object.assign(document.createElement('div'), { className: 'copy-key', innerHTML: [...caps(held), caps(pressed).join(' ')].join(' + ') });
       document.body.append(cap);
       await pace(T.key / 2);
     }
-    const options = { key, bubbles: true, cancelable: true, ctrlKey: held.includes('Ctrl'), shiftKey: held.includes('Shift') };
-    const free = target.dispatchEvent(new KeyboardEvent('keydown', options));
-    if (free && key === 'Enter' && target.form && target.matches('input')) target.form.requestSubmit(); // as the browser does
-    target.dispatchEvent(new KeyboardEvent('keyup', options));
+    for (const key of pressed) {
+      const options = { key, bubbles: true, cancelable: true, ctrlKey: held.includes('Ctrl'), shiftKey: held.includes('Shift') };
+      const free = target.dispatchEvent(new KeyboardEvent('keydown', options));
+      if (free && key === 'Enter' && target.form && target.matches('input')) target.form.requestSubmit(); // as the browser does
+      target.dispatchEvent(new KeyboardEvent('keyup', options));
+    }
     try { await pace(T.key); } finally { cap?.remove(); }
+  }
+
+  /** Goes to a card with Tab: from then on the keys are for it, and for the card they lead to. */
+  async function take(find) {
+    await intoView(find);
+    if (!quick()) show();
+    leaveField();
+    await keys('Tab');
+    (await wait(find)).focus({ preventScroll: true });
+    typing = () => document.activeElement?.closest('.task-card') || null;
+    await pace(T.look / 2);
   }
 
   /* ── Dragging ── */
@@ -345,6 +388,7 @@ const Hand = Sandbox.inside ? (() => {
     }
     over = () => null;
     event('dragstart', el);
+    await intoView(where); // the page scrolls along while you hold something
     try {
       if (ghost) await glide(spot(await wait(where)), T.drag, ghost);
       const target = await wait(where);
@@ -360,7 +404,7 @@ const Hand = Sandbox.inside ? (() => {
   }
 
   return {
-    point, press, type, choose, date, keys, drag, done, pace, wait, rest, teach, setRate, look,
+    point, press, type, choose, date, time, file, keys, chord, take, drag, done, pace, wait, rest, teach, setRate, look,
     see: (n = 1) => pace(T.look * n),
     /** Runs fn without showing it. */
     async hidden(fn) {

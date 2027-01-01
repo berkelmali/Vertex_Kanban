@@ -2150,8 +2150,8 @@ await test('UC-T5 whatever the README calls a key feature is told in the chapter
   const features = [...readme.split('## 🚀 Key Features')[1].split(/\r?\n---/)[0].matchAll(/(?:^- |\*\*, )\*\*[^\p{L}\p{N}*]+([^*]+)(?=\*\*)/gmu)].map(m => m[1]);
   const TOLD = {
     'Modern Kanban Board Interface': ['board', /To Do to In Progress to Done/],
-    'Spotlight Hover Cards & Ink Threads': ['company', /Threads lead from the card/],
-    'Cascade Delegation': ['company', /hands out a piece/],
+    'Spotlight Hover Cards & Ink Threads': ['work', /Threads lead from the card/],
+    'Cascade Delegation': ['work', /hands out a piece/],
     'Comfort / Stacked Density': ['find', /Stacked folds/],
     'Vertex ID': ['account', /Vertex ID is your name/],
     'Richer Sign-up': ['account', /Sign up just for yourself/],
@@ -2160,10 +2160,10 @@ await test('UC-T5 whatever the README calls a key feature is told in the chapter
     'Backup': ['account', /save all of it as a file/],
     'Clickable Links': ['board', /Web addresses become links/],
     'Companies, Roles & Hierarchy': ['company', /Owner, Managers and Employees/],
-    'Hierarchical Assignment': ['company', /Owners can choose anyone/],
-    'Approval Workflow': ['company', /approves it, or asks for a revision/],
-    'Private Personal Planning': ['day', /Nobody else can see it/],
-    'Team Workload Dashboard': ['company', /Workload shows/],
+    'Hierarchical Assignment': ['work', /Owners can choose anyone/],
+    'Approval Workflow': ['work', /approves it, or asks for a revision/],
+    'Private Personal Planning': ['day', /nobody else can see it/],
+    'Team Workload Dashboard': ['work', /Workload shows/],
     'Targeted Notifications': ['share', /The bell keeps/],
     'Cloud Sync with Firebase': ['everywhere', /cloud account/],
     'Quick Add': ['board', /Type a task/],
@@ -2195,12 +2195,11 @@ await test('UC-T7 every control in the app belongs to a function the tour shows,
   eq(used.filter((c, i) => used.indexOf(c) !== i), [], 'in two functions');
 });
 
-await test('UC-T8 every function has its place in the tour: a step that is there and does something, a chapter still to be told anew, or a reason', async () => {
+await test('UC-T8 every function has its place in the tour: a step that is there and does something, or a reason', async () => {
   const { CHAPTERS } = newWorld().run('TourSteps');
-  for (const { name, step, later, told } of USES) {
-    eq([step, later, told].filter(Boolean).length, 1, name);
+  for (const { name, step, told } of USES) {
+    eq([step, told].filter(Boolean).length, 1, name);
     if (step) { const [id, n] = step.split('/'); ok(CHAPTERS.find(c => c.id === id)?.steps[n - 1]?.shown, `${name}: no such step, or nothing is done in it: ${step}`); }
-    if (later) ok(CHAPTERS.some(c => c.id === later && !c.story), `${name}: ${later} is told anew already, so it must be in one of its steps`);
   }
 });
 

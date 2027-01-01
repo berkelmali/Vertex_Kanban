@@ -3,7 +3,6 @@
  *
  * USES      every function: what you use for it in the app, and
  *             step   where the tour really does it, with the pointer ("chapter/step")
- *             later  the chapter that will show it (still in the older form, which does not show all of it)
  *             told   why it can only be told or drawn
  * controls  the list of controls, read from the app's own code. A new button that is in no function
  *           fails UC-T7, so the tour cannot fall behind the app unnoticed.
@@ -43,7 +42,7 @@ export function controls() {
   for (const [, key] of js['workspace.js'].matchAll(/\btab\('(\w+)'/g)) found.add(`[data-assigned-filter="${key}"]`);
   // What is done with no button of its own.
   found.add('drag').add('right-click').add('.quick-add-input').add('.task-card-title');
-  found.add('[data-load]').add('[data-member-role]').add('.toast-action').add('[data-color]').add('.assignee-chip button');
+  found.add('[data-load]').add('[data-member-role]').add('.toast-action').add('[data-color]').add('.assignee-tag button').add('drag to an hour');
   const keys = html.split('class="key-list"')[1].split('</dl>')[0];
   for (const [, dt] of keys.matchAll(/<dt>(.*?)<\/dt>/g)) found.add(`key ${[...dt.matchAll(/<kbd>(.*?)<\/kbd>/g)].map(m => m[1]).join(' ')}`);
   for (const [, label] of js['palette.js'].matchAll(/\badd\('[^']+', (?:[^,?]*\? )?['`]([^'`$]+)/g)) found.add(`find ${label.trim()}`);
@@ -52,7 +51,6 @@ export function controls() {
 
 const f = (name, where, ...uses) => ({ name, uses, ...where });
 const step = s => ({ step: s });
-const later = s => ({ later: s });
 const told = s => ({ told: s });
 
 export const USES = [
@@ -83,49 +81,88 @@ export const USES = [
   f('Delete a board', step('cards/10'), 'right-click'),
 
   /* ── Your day ── */
-  f('Pages of your own space', later('day'), '[data-nav]'),
-  f('The three that matter most', later('day'), '[data-focus-input]', '[data-plan-action="clear-focus"]', '[data-plan-action="toggle-focus"]'),
-  f('Time blocks', later('day'), '[data-plan-action="add-block"]', '[data-plan-action="toggle-block"]', '[data-plan-action="remove-block"]', '[data-plan-action="quick-plan"]', '[data-plan-action="unplan"]', '[data-plan-action="open-task"]'),
-  f('Checklist and notes of the day', later('day'), '[data-plan-todo-input]', '[data-plan-action="toggle-todo"]', '[data-plan-action="remove-todo"]', '[data-plan-notes]'),
-  f('Another day', later('day'), '[data-plan-nav]', 'key , .'),
-  f('The week', later('day'), '[data-week-nav]', '[data-week-open]'),
-  f('Close the day, with a handover note', later('day'), '[data-plan-action="close-day"]', '#handoverOk', '#handoverCancel'),
+  f('Pages of your own space', step('day/1'), '[data-nav]'),
+  f('The three that matter most', step('day/2'), '[data-focus-input]', '[data-plan-action="clear-focus"]', '[data-plan-action="toggle-focus"]'),
+  f('Say what you do at an hour', step('day/3'), '[data-plan-action="add-block"]'),
+  f('A task into the day, and out again', step('day/4'), '[data-plan-action="quick-plan"]', '[data-plan-action="unplan"]'),
+  f('Drag a task onto an hour', step('day/5'), 'drag to an hour'),
+  f('Tick, open and remove what is planned', step('day/6'), '[data-plan-action="toggle-block"]', '[data-plan-action="open-task"]', '[data-plan-action="remove-block"]'),
+  f('To-dos', step('day/7'), '[data-plan-todo-input]', '[data-plan-action="toggle-todo"]', '[data-plan-action="remove-todo"]'),
+  f('Notes', step('day/8'), '[data-plan-notes]'),
+  f('Another day', step('day/9'), '[data-plan-nav]', 'key , .'),
+  f('The week, and from it to a day', step('day/11'), '[data-week-nav]', '[data-week-open]'),
+  f('Close the day', step('day/12'), '[data-plan-action="close-day"]'),
+  f('Leave a handover note', step('day/13'), '#handoverOk', '#handoverCancel'),
 
   /* ── Share and join ── */
-  f('A board to share', later('share'), '[data-new-project="shared"]', 'find New shared board', '#shareBtn', '#shareClose', '[data-share="done"]', '[data-share="private"]'),
-  f('Invite by @name, and take an invitation back', later('share'), '#shareHandle', '#shareRole', '#shareManager', '[data-share="invite"]', '[data-share="cancel"]'),
-  f('Board links', later('share'), '#shareLinkRole', '#shareLinkManager', '[data-share="link"]', '[data-share="copy"]', '[data-share="copy-url"]', '[data-share="revoke"]'),
-  f('Change a role, remove somebody, leave', later('share'), '[data-member-role]', '[data-share="remove"]', '[data-share="leave"]', '[data-acc="leave-board"]'),
-  f('Open the next one, after a viewer has finished a task that repeats', later('share'), '[data-detail-action="repeat"]'),
-  f('Accept or decline an invitation', later('share'), '[data-acc="accept"]', '[data-acc="decline"]', '[data-acc="open-board"]'),
-  f('Join with a code', later('share'), '#accCode', '[data-acc="join-code"]'),
+  f('A board to share', step('share/1'), '[data-new-project="shared"]', 'find New shared board'),
+  f('Invite by @name', step('share/2'), '#shareHandle', '#shareRole', '[data-share="invite"]'),
+  f('Take an invitation back', step('share/3'), '[data-share="cancel"]'),
+  f('A link to a board', step('share/4'), '#shareLinkRole', '[data-share="link"]', '[data-share="copy"]'),
+  f('Take a link back', step('share/5'), '[data-share="revoke"]', '[data-share="done"]', '#shareClose'),
+  f('See it as somebody else (in the demo company)', step('share/6'), '#demoSwitch'),
+  f('Accept or decline an invitation', step('share/7'), '[data-acc="accept"]', '[data-acc="decline"]'),
+  f('Join with a code', step('share/8'), '#accCode', '[data-acc="join-code"]'),
+  f('News', step('share/10'), '#notifBtn', '#notifCloseBtn', '#clearNotifs'),
+  f('Open a board from your account', step('share/14'), '[data-acc="open-board"]'),
+  f('Leave a board', step('share/15'), '[data-acc="leave-board"]', '[data-share="leave"]'),
+  f('Open the next one, after a viewer has finished a task that repeats', step('share/17'), '[data-detail-action="repeat"]'),
+  f('Change a role, remove somebody', step('share/18'), '#shareBtn', '[data-member-role]', '[data-share="remove"]'),
+  f('Make a board private again', step('share/19'), '[data-share="private"]'),
 
   /* ── Your company ── */
-  f('Companies: make one, join, switch, leave', later('company'), '#orgSwitcher', '[data-org-action="create"]', '[data-org-action="join"]', '[data-org-action="leave"]', '[data-switch-org]', '[data-acc="open-org"]', '[data-acc="leave-org"]'),
-  f('A company project', later('company'), '[data-new-project="org"]', 'find New company project'),
-  f('Who works for whom: invite, roles, departments', later('company'), '#inviteHandle', '#inviteManager', '#inviteRole', '[data-team-action="invite-handle"]', '[data-team-action="create-invite"]', '[data-team-action="copy-invite"]', '[data-team-action="revoke-invite"]', '[data-team-action="rename"]', '[data-team-action="remove"]', '[data-team-field="department"]', '[data-team-field="jobTitle"]', '[data-team-field="manager"]', '[data-team-field="role"]'),
-  f('Delegate to people, with or without approval', later('company'), '#assigneeInput', '.assignee-chip button', '#taskRequiresApproval'),
-  f('Ask for a change', later('company'), '[data-detail-action="request"]', '#promptInput', '#promptOk', '#promptCancel'),
-  f('Send for review, approve, ask for a revision', later('company'), '[data-card-action="submit"]', '[data-card-action="approve"]', '[data-detail-action="submit"]', '[data-detail-action="approve"]', '[data-detail-action="revise"]', '[data-ws-action="submit"]', '[data-ws-action="approve"]', '[data-ws-action="revise"]'),
-  f('What is assigned to you', later('company'), '[data-assigned-filter="active"]', '[data-assigned-filter="review"]', '[data-assigned-filter="done"]', '[data-ws-action="open"]', '[data-ws-action="start"]', '[data-ws-action="complete"]', '[data-ws-action="plan"]', '[data-ws-action="unplan"]'),
-  f('Who has too much, and giving a task to somebody else', later('company'), '#dashboardMember', '[data-load]', '[data-load-clear]', '[data-reassign]'),
+  f('Start a company', step('company/1'), '#orgSwitcher', '[data-org-action="create"]'),
+  f('Rename it', step('company/2'), '[data-team-action="rename"]'),
+  f('Invite people to it', step('company/3'), '#inviteHandle', '#inviteRole', '#inviteManager', '[data-team-action="invite-handle"]'),
+  f('A link to a company, and taking it back', step('company/4'), '[data-team-action="create-invite"]', '[data-team-action="copy-invite"]', '[data-team-action="revoke-invite"]'),
+  f('From one company to the other', step('company/7'), '[data-switch-org]'),
+  f('Leave a company', step('company/8'), '[data-acc="leave-org"]', '[data-acc="open-org"]', '[data-org-action="leave"]'),
+  f('Join a company with a code', step('company/10'), '[data-org-action="join"]'),
+  f('Who works for whom: role, department, job title', step('company/13'), '[data-team-field="role"]', '[data-team-field="manager"]', '[data-team-field="department"]', '[data-team-field="jobTitle"]'),
+  f('Remove somebody from the company', step('company/14'), '[data-team-action="remove"]'),
+  f('A company project', step('company/15'), '[data-new-project="org"]', 'find New company project'),
+  f('Share a project', step('company/16'), '[data-share="copy-url"]', '#shareManager', '#shareLinkManager'),
+
+  /* ── Work in a company ── */
+  f('Give work to people', step('work/4'), '#assigneeInput', '.assignee-tag button'),
+  f('With or without approval', step('work/5'), '#taskRequiresApproval'),
+  f('What is assigned to you', step('work/8'), '[data-assigned-filter="active"]', '[data-assigned-filter="review"]', '[data-assigned-filter="done"]'),
+  f('Start and plan it from there', step('work/9'), '[data-ws-action="start"]', '[data-ws-action="plan"]', '[data-ws-action="unplan"]', '[data-ws-action="complete"]'),
+  f('Ask for a change', step('work/10'), '[data-detail-action="request"]', '#promptInput', '#promptOk', '#promptCancel'),
+  f('Send for review', step('work/11'), '[data-ws-action="submit"]', '[data-card-action="submit"]', '[data-detail-action="submit"]'),
+  f('Approve, or ask for a revision', step('work/13'), '[data-ws-action="open"]', '[data-ws-action="approve"]', '[data-ws-action="revise"]', '[data-card-action="approve"]', '[data-detail-action="approve"]', '[data-detail-action="revise"]'),
+  f('From a number to its tasks', step('work/15'), '[data-load]', '[data-load-clear]'),
+  f('Look at one person, and give a task to somebody else', step('work/16'), '#dashboardMember', '[data-reassign]'),
 
   /* ── Find and adjust ── */
-  f('Find anything', later('find'), '#paletteBtn', '#paletteInput', 'key Ctrl K', 'find New task on'),
-  f('Search, filter and sort a board', later('find'), '#searchInput', '#filterBtn', '#filterPriority', '#filterDue', '#filterAssignee', '#filterSort', '#filterClear', '[data-clear-filters]', '[data-due-chip]', 'key /'),
-  f('Full cards or stacked', later('find'), '[data-density="comfort"]', '[data-density="compact"]', 'find Show full cards (Comfort)', 'key Q F V'),
-  f('Light, dark or as the system', later('find'), '#themeBtn', '[data-acc="theme"]', 'find Switch to light theme', 'find Use the system theme'),
-  f('The sidebar', later('find'), '#menuToggle', '#guideToggle', 'find Show or hide the sidebar', 'key B'),
-  f('Keys for pages and cards', later('find'), 'key N', 'key G T W A', 'key G R L E', 'key ← ↑ ↓ →', 'key Shift ← →', 'key E C T', 'key Ctrl Z', 'find Keyboard shortcuts', '#helpClose'),
-  f('News', later('find'), '#notifBtn', '#notifCloseBtn', '#clearNotifs'),
+  f('Find anything', step('find/1'), '#paletteInput', '#paletteBtn', 'key Ctrl K', 'find New task on'),
+  f('Search a board', step('find/2'), '#searchInput', 'key /'),
+  f('Filter and sort a board', step('find/3'), '#filterBtn', '#filterPriority', '#filterAssignee', '#filterSort', '#filterClear'),
+  f('Filter by date', step('find/3'), '#filterDue'),
+  f('Only what is late, or due soon', step('find/4'), '[data-due-chip]', '[data-clear-filters]'),
+  f('Full cards or stacked', step('find/5'), '[data-density="comfort"]', '[data-density="compact"]', 'find Show full cards (Comfort)', 'key Q F V'),
+  f('Light or dark', step('find/6'), '#themeBtn', 'find Switch to light theme', 'find Use the system theme'),
+  f('The sidebar, and the guide in it', step('find/7'), '#menuToggle', '#guideToggle', 'find Show or hide the sidebar', 'key B'),
+  f('All the keys', step('find/8'), '#helpClose', 'find Keyboard shortcuts'),
+  f('A new task and the pages by key', step('find/9'), 'key G T W A', 'key G R L E', 'key N'),
+  f('Walk from card to card, move them, and undo', step('find/10'), 'key Shift ← →', 'key ← ↑ ↓ →', 'key Ctrl Z'),
+  f('Edit, complete and plan by key', step('find/11'), 'key E C T'),
 
   /* ── Your account ── */
-  f('Your name, @name and photo', later('account'), '#accountLink', '[data-nav="account"]', '#accName', '#accHandle', '[data-use-handle]', '[data-acc="copy-id"]', '#accPhotoPick', '#accPhotoFile', '#accPhotoCancel', '#accPhotoRemove', '[data-acc="photo-pick"]', '[data-acc="photo-cancel"]', '[data-acc="photo-remove"]'),
-  f('Quiet hours and focus', later('account'), '#accQuietOn', '#accQuietStart', '#accQuietEnd', '[data-acc="focus-hour"]', '[data-acc="focus-end"]', 'find End focus', 'find Focus for 1 hour'),
+  f('Ways to sign up', step('account/1'), '#registerTab', '[data-tab="register"]', '[value="personal"]', '[value="create"]', '[value="join"]', '#regInviteCode', '#regOrgName'),
+  f('Sign up', step('account/2'), '#regName', '#regHandle', '#regEmail', '#regPassword', '#regPassword2', '#regKeep'),
+  f('See the password you type', step('account/2'), '[data-toggle-pw="regPassword"]'),
+  f('Your account', step('account/4'), '#accountLink', '[data-nav="account"]'),
+  f('Your name', step('account/5'), '#accName'),
+  f('Your @name', step('account/5'), '#accHandle', '[data-use-handle]', '[data-acc="copy-id"]'),
+  f('Your photo and colour', step('account/6'), '#accPhotoPick', '#accPhotoFile', '[data-acc="photo-pick"]'),
+  f('Remove the photo, or leave it', step('account/6'), '#accPhotoRemove', '#accPhotoCancel', '[data-acc="photo-remove"]', '[data-acc="photo-cancel"]'),
+  f('Quiet hours', step('account/7'), '#accQuietOn', '#accQuietStart', '#accQuietEnd'),
+  f('Focus for an hour', step('account/8'), '[data-acc="focus-hour"]', '[data-acc="focus-end"]', 'find End focus', 'find Focus for 1 hour'),
+  f('Light, dark or as the device', step('account/9'), '[data-acc="theme"]'),
 
   /* ── What can only be told or drawn ── */
-  f('Sign up and sign in', told('the form is shown filled in, but not sent: in the copy nobody should type a real password'), '#loginTab', '#registerTab', '[data-tab="login"]', '[data-tab="register"]', '#loginEmail', '#loginPassword', '#loginKeep', '#forgotPassword', '[data-toggle-pw="loginPassword"]', '[data-toggle-pw="regPassword"]', '#regName', '#regEmail', '#regHandle', '#regPassword', '#regPassword2', '#regKeep', '#regInviteCode', '#regOrgName', '[value="personal"]', '[value="create"]', '[value="join"]', '#demoBtn', '[data-pick-account]', '#logoutBtn', '#backToCloud'),
+  f('Sign in, and out', told('nobody should type a real password into a copy; signing up is shown with an example'), '#loginTab', '[data-tab="login"]', '#loginEmail', '#loginPassword', '#loginKeep', '#forgotPassword', '[data-toggle-pw="loginPassword"]', '#demoBtn', '[data-pick-account]', '#logoutBtn', '#backToCloud'),
   f('Change your e-mail or password', told('the fields can be shown, but not used: the same reason'), '#accEmail', '#accPwCurrent', '#accPwNew', '#accPwConfirm'),
-  f('Save a backup file', told('the button can be pressed, but the copy must not put a file in your downloads'), '#accBackupBoard', '[data-acc="backup-all"]', '[data-acc="backup-board"]'),
-  f('Be somebody else in the demo company', told('only the demo has this: the tour uses it to show both sides of a job'), '#demoSwitch')
+  f('Save a backup file', told('the button can be pressed, but the copy must not put a file in your downloads'), '#accBackupBoard', '[data-acc="backup-all"]', '[data-acc="backup-board"]')
 ];

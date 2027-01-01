@@ -142,13 +142,19 @@ const Sandbox = (() => {
 
   const boardNamed = name => ProjectManager.getVisible().find(p => p.name === name);
 
-  /** Is this person on this page (and on this board, if it is one)? Without a view any page will do. */
-  function isAt({ who, view, board }) {
+  const signedOut = () => $('authView').classList.contains('active');
+
+  /** Is this person (without who: anybody) on this page, and on this board, if it is one? Without a view any page will do. */
+  function isAt({ who, view, board, out }) {
+    if (out) return signedOut();
     const now = Router.parse();
-    return !!AuthManager.getCurrentUser()?.name.startsWith(`${who} `) && (!view || now.view === view) && (!board || now.param === boardNamed(board)?.id);
+    return !signedOut() && (!who || !!AuthManager.getCurrentUser()?.name.startsWith(`${who} `)) && (!view || now.view === view) && (!board || now.param === boardNamed(board)?.id);
   }
 
-  function goTo({ who, view, board }) {
+  function goTo({ who, view, board, out }) {
+    // To look at only: nobody should type a password of theirs here.
+    $('authView').inert = true;
+    if (out) { $('loginTab').click(); $('logoutBtn').click(); return; }
     be(who);
     if (!isAt({ who, view, board })) Router.go(view, board ? boardNamed(board).id : null);
   }
@@ -176,6 +182,7 @@ const Sandbox = (() => {
 
   /** Puts a saved state back, as if another tab had written it. */
   function load(saved) {
+    AuthManager.logout(); // it remembers who was here, and in which company
     const keys = new Set([...save()[0], ...saved[0]].map(([k]) => k));
     STORES.forEach((name, i) => {
       window[name].clear();
@@ -231,5 +238,5 @@ const Sandbox = (() => {
   }
 
   Object.assign(copy, { covered, save, load });
-  return { inside, copy, quietly, be, boardNamed, isAt, goTo, closeWindows, newTurn, during, light };
+  return { inside, copy, quietly, boardNamed, isAt, goTo, closeWindows, newTurn, during, light };
 })();

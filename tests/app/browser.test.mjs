@@ -1870,7 +1870,7 @@ await test('UI-51 while the tour is open the app behind it takes no keys and no 
 await test('UI-52 trying it: Next and "Show me" alone lead through both board chapters; a skipped step does not spoil the ones after it', async () => {
   await leavesNothing(async () => {
     await speed(6);
-    eq(await evaluate(`TourSteps.CHAPTERS.map(c => [c.id, c.steps.length])`), [['board', STEPS], ['cards', 10], ['day', 7], ['share', 6], ['company', 10], ['find', 6], ['account', 5], ['everywhere', 4]]);
+    eq(await evaluate(`TourSteps.CHAPTERS.map(c => [c.id, c.steps.length])`), [['board', STEPS], ['cards', 10], ['day', 13], ['share', 19], ['company', 16], ['work', 16], ['find', 11], ['account', 10], ['everywhere', 4]]);
     await through('board', [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], {
       3: [`(() => { const t = ${taskIn('Send the offer')}; return [t.status, t.priority, !!t.dueDate]; })()`, ['todo', 'high', true]],
       7: [`(() => { const t = ${taskIn('Write the weekly report')}; return [t.status, t.priority, t.repeat, !!t.reminder]; })()`, ['inprogress', 'high', 'weekly', true]],
@@ -1959,21 +1959,6 @@ await test('UI-55 with the keyboard alone, from H into the steps, and out of the
   } finally { await evaluate(`Tour.close()`); }
 });
 
-await test('UI-69 each step of the board chapters really uses what the inventory says it shows', async () => {
-  const shown = USES.filter(u => /^(board|cards)\//.test(u.step));
-  ok(shown.length > 20);
-  try {
-    await openList();
-    // What is pressed, typed in, chosen or dropped in the copy, and during which step.
-    await inCopy(`window.used = []; for (const type of ['click', 'input', 'change', 'keydown', 'drop', 'contextmenu']) document.addEventListener(type, e => { if (e.target.closest) used.push([parent.document.getElementById('tour').dataset.at, type, e.target, e.key, ${JSON.stringify(shown.flatMap(u => u.uses).filter(u => /^[#.[]/.test(u)))}.filter(s => e.target.closest(s))]); }, true)`);
-    await evaluate(`document.querySelector('#tour [data-tour="chapter"][data-chapter="board"]').click()`); await speed(8);
-    await tourAt('step', 'cards/10', false, 90000); await tourAt('step', 'day/1', false, 20000);
-    const used = await inCopy(`used.map(([at, type, , key, controls]) => [at, type, key || '', controls])`);
-    const did = (at, what) => used.some(([where, type, key, on]) => where === at && (what === 'drag' ? type === 'drop' : what === 'right-click' ? type === 'contextmenu' : what === 'key Esc' ? key === 'Escape' : on.includes(what)));
-    eq(shown.filter(u => !u.uses.some(what => did(u.step, what))).map(u => `${u.step}: ${u.name}`), [], 'said to be shown, but not used there');
-  } finally { await evaluate(`Tour.close()`); }
-});
-
 /** Brings it into view in the copy, as a finger would, and taps it. */
 async function tapIn(selector) { await inCopy(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center', behavior: 'instant' })`); await sleep(150); await tap(await centreIn(selector)); }
 
@@ -2049,15 +2034,25 @@ await test('UI-67 a person\'s speed: a line is typed letter by letter, a caption
   } finally { await evaluate(`Tour.close()`); }
 });
 
-await test('UI-68 left alone it plays every chapter to the end, one after the other, each under its title', async () => {
+await test('UI-68 left alone it plays every chapter to the end, one after the other, each under its title, and really uses what the inventory says it shows', async () => {
+  const shown = USES.filter(u => u.step);
+  ok(shown.length > 80);
   await leavesNothing(async () => {
     await inCopy(`window.said = []; const { error, warn } = console; console.error = (...a) => { said.push(a.join(' ')); error(...a); }; console.warn = (...a) => { said.push(a.join(' ')); warn(...a); }`);
     await evaluate(`window.tourSaid = []; window.realWarn = [console.warn, console.error]; console.warn = (...a) => tourSaid.push(a.map(String).join(' ')); console.error = console.warn; window.tourTitles = []; window.titleWatch = new MutationObserver(() => { const t = document.querySelector('.tour-opens strong')?.textContent; if (t && tourTitles.at(-1) !== t) tourTitles.push(t); }); titleWatch.observe(document.querySelector('.tour-opens'), { childList: true })`);
-    await clickNow('replay'); await speed(8);
-    for (const { id, n } of await evaluate(`TourSteps.CHAPTERS.map(c => ({ id: c.id, n: c.steps.length }))`)) await tourAt('step', `${id}/${n}`, false, 90000);
+    // What is pressed, typed in, chosen or dropped in the copy, and during which step.
+    await inCopy(`window.used = []; for (const type of ['click', 'input', 'change', 'keydown', 'drop', 'contextmenu']) document.addEventListener(type, e => { if (e.target.closest) used.push([parent.document.getElementById('tour').dataset.at, type, e.key || '', ${JSON.stringify(shown.flatMap(u => u.uses).filter(u => /^[#.[]/.test(u)))}.filter(s => e.target.closest(s))]); }, true)`);
+    await clickNow('replay'); await speed(12);
+    for (const { id, n } of await evaluate(`TourSteps.CHAPTERS.map(c => ({ id: c.id, n: c.steps.length }))`)) await tourAt('step', `${id}/${n}`, false, 120000);
     await tourAt('list');
-    eq(await evaluate(`[tourSaid, tourTitles.length, document.querySelectorAll('.tour-chapter.done').length]`), [[], 8, 8]);
+    eq(await evaluate(`[tourSaid, tourTitles.length, document.querySelectorAll('.tour-chapter.done').length]`), [[], 9, 9]);
     eq(await inCopy(`said`), []);
+    const used = await inCopy(`used`);
+    const KEYS = { 'Esc': 'Escape', '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown' };
+    const isKey = (what, key) => what.split(' ').slice(1).filter(k => !['Ctrl', 'Shift', 'G'].includes(k)).some(k => (KEYS[k] || k.toLowerCase()) === key);
+    const did = (at, what) => used.some(([where, type, key, on]) => where === at && (what.startsWith('drag') ? type === 'drop' : what === 'right-click' ? type === 'contextmenu' : what.startsWith('key ') ? type === 'keydown' && isKey(what, key) : on.includes(what)));
+    eq(shown.filter(u => !u.uses.some(what => did(u.step, what))).map(u => `${u.step}: ${u.name}`), [], 'said to be shown, but not used there');
+    if (process.env.VERTEX_TOUR_UNUSED) console.log(shown.flatMap(u => u.uses.filter(what => /^[#.[]/.test(what) && !used.some(([, , , on]) => on.includes(what)))).join('\n'));
   }).finally(() => evaluate(`window.titleWatch?.disconnect(); if (window.realWarn) [console.warn, console.error] = realWarn`));
 });
 
@@ -2364,6 +2359,7 @@ async function clickIn(selector) {
 function taskIn(title) { return `TaskManager.getAll().find(t => t.title === '${title}')`; }
 /** Goes through a chapter with Next and "Do it for me" alone. checks: { step: [code in the copy, what it should give] }, looked at once the step is done. */
 async function through(id, asked, checks = {}) {
+  await speed(8); // a step may take a person half a minute
   await chapter(id);
   const seen = [], dark = [];
   const count = await evaluate(`TourSteps.CHAPTERS.find(c => c.id === '${id}').steps.length`);
@@ -2393,47 +2389,101 @@ async function leavesNothing(fn) {
   } finally { await evaluate(`Tour.close()`); }
 }
 
-await test('UI-120 Your day and Share and join: the buttons alone lead through them, and each step does in the copy what it says', async () => {
+/** 1 to n, without some. */
+const steps = (n, ...but) => Array.from({ length: n }, (_, i) => i + 1).filter(i => !but.includes(i));
+const board = name => `DataStore.find('projects', p => p.name === '${name}')[0]`;
+const company = name => `OrgManager.getMembers(DataStore.find('orgs', o => o.name === '${name}')[0].id).map(m => OrgManager.userName(m.userId).split(' ')[0]).sort()`;
+
+await test('UI-120 Your day: the buttons alone lead through it, and each step does in the copy what it says', async () => {
   await leavesNothing(async () => {
-    await through('day', [2, 6, 7], {
-      6: [`document.getElementById('handoverOverlay').classList.contains('active')`, true],
-      7: [`document.querySelectorAll('#viewToday .plan-block:not(.done)').length`, 0]
+    const plan = 'PersonalPlanner.getPlan(Utils.dayStr())';
+    await through('day', steps(13), {
+      2: [`[${plan}.top[1], ${plan}.top[2].text]`, [null, 'Call the bank']],
+      3: [`${plan}.blocks.find(b => b.hour === 11).title`, 'Prepare the demo'],
+      4: [`${plan}.blocks.some(b => b.title.includes('TypeScript'))`, false],
+      5: [`${plan}.blocks.find(b => b.hour === 12).title`, 'Write a blog post about CSS :has()'],
+      6: [`[${plan}.blocks.find(b => b.hour === 11).done, ${plan}.blocks.some(b => b.title === 'Gym')]`, [true, false]],
+      7: [`${plan}.todos.map(t => t.done)`, [false, true]],
+      8: [`${plan}.notes.endsWith('Show the new totals first.')`, true],
+      12: [`document.getElementById('handoverOverlay').classList.contains('active')`, true],
+      13: [`[${plan}.blocks.every(b => PersonalPlanner.isFinished(b)), DataStore.all('tasks').some(t => TaskManager.getComments(t.id).some(c => c.text.includes('two tests are missing')))]`, [true, true]]
     });
     // The next one you have not done; after UI-68 there is none left, and the way on has the focus.
     const left = await evaluate(`[...document.querySelectorAll('.tour-chapter:not(.done) [data-tour="chapter"]')].map(b => b.dataset.chapter)`);
     eq(await evaluate(`document.activeElement.dataset.chapter || document.activeElement.dataset.tour`), left.length ? 'share' : 'board', 'the focus');
-    await through('share', [1, 4], {
-      3: [`(async () => { let wrote = 0; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { wrote++; } } }); await Utils.copyText('a link'); return wrote; })()`, 0], // your clipboard is yours
-      4: [`ProjectManager.getById(ProjectManager.getActive()).name`, 'Weekend Hackathon'],
-      6: [`document.getElementById('notifPanel').textContent.includes('joined your board')`, true]
+  });
+});
+
+await test('UI-126 Share and join: both sides really happen in the copy, and your clipboard stays yours', async () => {
+  await leavesNothing(() => through('share', steps(19), {
+    2: [`InviteManager.pendingForTarget({ projectId: ${board('Film club')}.id }).length`, 1],
+    3: [`InviteManager.pendingForTarget({ projectId: ${board('Film club')}.id }).length`, 1],
+    4: [`(async () => { let wrote = 0; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { wrote++; } } }); await Utils.copyText('a link'); return [wrote, InviteManager.listLinks({ projectId: ${board('Film club')}.id }).length]; })()`, [0, 1]],
+    5: [`InviteManager.listLinks({ projectId: ${board('Film club')}.id }).length`, 0],
+    7: [`[InviteManager.pendingFor().length, ${board('Film club')}.members.length]`, [0, 1]],
+    8: [`ProjectManager.getById(ProjectManager.getActive()).name`, 'Weekend Hackathon'],
+    12: [`${taskIn('Pick the next film')}.repeat`, 'weekly'],
+    14: [`${taskIn('Pick the next film')}.status`, 'done'],
+    15: [`ProjectManager.getShared().map(p => p.name)`, ['Film club']],
+    17: [`TaskManager.getAll().filter(t => t.title === 'Pick the next film').map(t => t.status).sort()`, ['done', 'todo']],
+    18: [`${board('Film club')}.members.length`, 0],
+    19: [`${board('Film club')}.scope`, 'personal']
+  }));
+});
+
+await test('UI-121 Your company: starting one, inviting, joining with its code, leaving and removing really happen in the copy', async () => {
+  await leavesNothing(() => through('company', steps(16), {
+    2: [`OrgManager.getOrg(AuthManager.getActiveOrgId()).name`, 'Acme Design'],
+    4: [`OrgManager.listInvites(AuthManager.getActiveOrgId()).length`, 1],
+    6: [company('Acme Design'), ['Deniz', 'Mert']],
+    8: [company('Acme Design'), ['Deniz']],
+    10: [company('Acme Design'), ['Can', 'Deniz']],
+    13: [`(m => [m.role, OrgManager.userName(m.managerId), m.department, m.jobTitle])(OrgManager.getMembers(AuthManager.getActiveOrgId()).find(m => OrgManager.userName(m.userId).startsWith('Can')))`, ['manager', 'Elif Demir', 'Design', 'Design engineer']],
+    14: [company('Vertex Demo Co.'), ['Can', 'Deniz', 'Elif', 'Mert', 'Zeynep']],
+    15: [`ProjectManager.getById(ProjectManager.getActive()).name`, 'Spring campaign']
+  }));
+});
+
+await test('UI-127 Work in a company: delegate, ask, send for review, approve, send back and give to somebody else really happen in the copy', async () => {
+  await leavesNothing(() => through('work', steps(16, 1, 6), {
+    5: [`(() => { const t = ${taskIn('Write the launch email')}; return [t.assigneeIds.map(id => OrgManager.userName(id)), TaskManager.getById(t.parentTaskId).title, t.requiresApproval]; })()`, [['Can Öztürk'], 'Conversion & analytics launch', true]],
+    9: [`${taskIn('Write the launch email')}.status`, 'inprogress'],
+    10: [`TaskManager.getComments(${taskIn('SEO audit & meta tags')}.id).some(c => c.text.includes('until Friday'))`, true],
+    11: [`['Implement pricing page', 'Write the launch email'].map(n => TaskManager.getAll().find(t => t.title === n).status)`, ['inreview', 'inreview']],
+    13: [`['Implement pricing page', 'Write the launch email'].map(n => TaskManager.getAll().find(t => t.title === n).status)`, ['inprogress', 'done']],
+    16: [`${taskIn('SEO audit & meta tags')}.assigneeIds.map(id => OrgManager.userName(id))`, ['Zeynep Şahin']]
+  }));
+});
+
+await test('UI-122 Find and adjust: what was tried is put back, and the keys do what they are said to', async () => {
+  await leavesNothing(async () => {
+    const look = await evaluate(`Theme.resolved()`);
+    await through('find', steps(11), {
+      1: [`ModalController.isDetailOpen()`, true],
+      5: [`BoardRenderer.getDensity()`, 'comfort'],
+      6: [`Theme.resolved()`, look],
+      10: [`${taskIn('Renew passport')}.status`, 'todo'],
+      11: [`[TaskManager.getAll().filter(t => t.title.startsWith('Renew passport')).length, PersonalPlanner.getPlan(Utils.dayStr()).blocks.some(b => b.title === 'Renew passport')]`, [2, true]]
     });
   });
 });
 
-await test('UI-121 Your company: delegate, send for review and approve really happen in the copy', async () => {
-  await leavesNothing(() => through('company', [4, 5, 7, 8], {
-    5: [`(() => { const t = ${taskIn('Write the launch email')}; return [t.assigneeIds.map(id => DataStore.find('users', u => u.id === id)[0].name), TaskManager.getById(t.parentTaskId).title]; })()`, [['Can Öztürk'], 'Conversion & analytics launch']],
-    7: [`${taskIn('Implement pricing page')}.status`, 'inreview'],
-    8: [`${taskIn('Implement pricing page')}.status`, 'done'],
-    10: [`!!document.querySelector('.popover-menu')`, true]
-  }));
-});
-
-await test('UI-122 Find and adjust and Your account: the look goes back afterwards, the sign-up form is only to look at, and no file is saved', async () => {
+await test('UI-128 Your account: an account is made in the copy, its form is only to look at, nobody is signed out of yours, and no file is saved', async () => {
   await leavesNothing(async () => {
-    const look = await evaluate(`Theme.resolved()`);
-    await through('find', [1, 4, 5], {
-      1: [`ModalController.isDetailOpen()`, true],
-      4: [`BoardRenderer.getDensity()`, 'compact'],
-      5: [`[Theme.resolved(), BoardRenderer.getDensity()]`, [look === 'dark' ? 'light' : 'dark', 'comfort']]
+    const you = await evaluate(`AuthManager.getCurrentUser().userId`);
+    await through('account', steps(10, 1, 2, 3, 10), {
+      1: [`[document.getElementById('authView').inert, document.getElementById('authView').classList.contains('active')]`, [true, true]],
+      4: [`[AuthManager.getCurrentUser().name, DataStore.find('projects', p => p.ownerId === AuthManager.getCurrentUser().userId).map(p => p.name)]`, ['Ayla Kılıç', ['My first board']]],
+      5: [`AuthManager.getProfile().handle`, 'ayla'],
+      6: [`AuthManager.getProfile().avatarPhoto.startsWith('data:image/')`, true],
+      7: [`[QuietHours.get().quietOutsideHours, QuietHours.get().workStart, QuietHours.get().workEnd]`, [true, '08:00', '17:00']],
+      9: [`Theme.get()`, 'system'],
+      10: [`(() => { window.saved = 0; const make = URL.createObjectURL; URL.createObjectURL = () => { saved++; return 'about:blank'; }; document.querySelector('[data-acc="backup-all"]').click(); URL.createObjectURL = make; return saved; })()`, 0]
     });
-    eq(await inCopy(`Theme.resolved()`), look, 'the copy kept the look you tried');
-    await through('account', [4], {
-      2: [`[document.getElementById('authView').inert, document.getElementById('regPassword').checkVisibility(), document.getElementById('regHandle').value]`, [true, true, 'ayla.kilic']],
-      3: [`['authView', 'appView'].map(id => document.getElementById(id).classList.contains('active'))`, [false, true]],
-      4: [`QuietHours.isQuiet()`, true],
-      5: [`(() => { window.saved = 0; const make = URL.createObjectURL; URL.createObjectURL = () => { saved++; return 'about:blank'; }; document.querySelector('[data-acc="backup-all"]').click(); URL.createObjectURL = make; return saved; })()`, 0]
-    });
+    eq(await evaluate(`AuthManager.getCurrentUser().userId`), you);
+    // And the next chapter begins with the demo company again.
+    await tryIt('day'); await tourAt('step', 'day/1'); await onStage();
+    eq(await inCopy(`[AuthManager.getCurrentUser().name, DataStore.find('users', u => u.name.startsWith('Ayla')).length]`), ['Can Öztürk', 0]);
   });
 });
 
@@ -2466,18 +2516,15 @@ await test('UI-124 your own way counts too: Ctrl+K with the keyboard, a revision
     await openList(); await chapter('find'); await tourAt('step', 'find/1'); await onStage();
     await key('k', 2); await sleep(200); await send('Input.insertText', { text: 'pricing' }); await sleep(200); await key('Enter');
     await didIt('find', 1);
-    await toList(); await chapter('company');
-    for (let i = 1; i < 8; i++) { await tourAt('step', `company/${i}`); await clickNow(await offered('skip') ? 'skip' : 'next'); }
-    await tourAt('step', 'company/8'); await onStage();
-    await clickIn('#viewReview [data-ws-action="revise"]'); await clickIn('#promptOverlay.active #promptInput');
+    const upTo = async (id, n) => { await toList(); await chapter(id); for (let i = 1; i < n; i++) { await tourAt('step', `${id}/${i}`); await clickNow(await offered('skip') ? 'skip' : 'next'); } await tourAt('step', `${id}/${n}`); await onStage(); };
+    await upTo('work', 13);
+    await clickIn('#sidebarNav [data-nav="review"]'); await clickIn('#viewReview [data-ws-action="revise"]'); await clickIn('#promptOverlay.active #promptInput');
     await send('Input.insertText', { text: 'One total is still wrong' });
-    await clickIn('#promptOk'); await didIt('company', 8);
-    eq(await inCopy(`${taskIn('Implement pricing page')}.status`), 'inprogress');
-    await toList(); await chapter('day');
-    for (let i = 1; i < 7; i++) { await tourAt('step', `day/${i}`); await clickNow(await offered('skip') ? 'skip' : 'next'); }
-    await tourAt('step', 'day/7'); await onStage();
+    await clickIn('#promptOk'); await didIt('work', 13);
+    eq(await inCopy(`TaskManager.getAll().some(t => t.status === 'inprogress' && JSON.stringify(t).includes('One total is still wrong') || TaskManager.getComments(t.id).some(c => c.text.includes('One total is still wrong')))`), true);
+    await upTo('day', 13);
     await send('Input.insertText', { text: 'Half of it stands' }); await key('Enter'); await key('Enter'); // the next line first, then the window
-    await didIt('day', 7);
+    await didIt('day', 13);
     eq(await inCopy(`DataStore.all('tasks').some(t => TaskManager.getComments(t.id).some(c => c.text.includes('Half of it stands')))`), true);
   } finally { await evaluate(`Tour.close()`); }
 });
@@ -2485,14 +2532,14 @@ await test('UI-124 your own way counts too: Ctrl+K with the keyboard, a revision
 await test('UI-125 on a phone Today stays as wide as the screen, so + can be reached; Stacked, which needs a mouse, is only shown there', async () => {
   await phone();
   try {
-    await openList(); await chapter('day'); await tourAt('step', 'day/1'); await clickNow('next'); await tourAt('step', 'day/2'); await sleep(500);
+    await openList(); await chapter('day'); for (let i = 1; i < 4; i++) { await tourAt('step', `day/${i}`); await clickNow('skip'); } await tourAt('step', 'day/4'); await onStage();
     eq(await inCopy(`(() => { const v = document.getElementById('viewToday'); return v.scrollWidth <= v.clientWidth; })()`), true, 'Today scrolls sideways');
     const plus = '#viewToday [data-plan-action="quick-plan"]';
     await inCopy(`document.querySelector('${plus}').scrollIntoView({ block: 'center' })`);
-    await sleep(300); await tap(await centreIn(plus)); await didIt('day', 2);
+    await sleep(300); await tap(await centreIn(plus)); await didIt('day', 4);
     await toList(); await chapter('find');
-    for (let i = 1; i < 4; i++) { await tourAt('step', `find/${i}`); await clickNow(await offered('skip') ? 'skip' : 'next'); }
-    await tourAt('step', 'find/4');
+    for (let i = 1; i < 5; i++) { await tourAt('step', `find/${i}`); await clickNow(await offered('skip') ? 'skip' : 'next'); }
+    await tourAt('step', 'find/5');
     eq([await offered('skip'), await offered('next'), await evaluate(`document.querySelector('.tour-hint')?.textContent.trim() || ''`)], [false, true, '']);
   } finally { await evaluate(`Tour.close()`); await phoneOff(); }
 });

@@ -366,7 +366,7 @@ const Tour = (() => {
     await ready;
     if (mine !== run) return;
     clearTimeout(watching); // the step is over when the pointer has finished, not as soon as the app holds what was asked
-    if (touched && chapterNow().story) {
+    if (touched) {
       // You have begun yourself: from the start of the step again, so that the pointer finds everything where it was.
       try { await behindCurtain(show(at.chapter, at.step)); } catch (e) { acted(e); return; }
       touched = false;
@@ -569,7 +569,7 @@ const Tour = (() => {
     }
   }
 
-  /** In the copy Escape closes what lies over the app there; with nothing left to close it closes the tour. */
+  /** In the copy Escape closes what lies over the app there; with nothing left to close it closes the tour, if it was you and not the pointer. */
   function listenIn({ window: w, frame, covered }) {
     // A window that opens there while it plays takes the focus: the keys belong to the tour then.
     w.addEventListener('focusin', e => {
@@ -579,7 +579,7 @@ const Tour = (() => {
     ['pointerdown', 'keydown'].forEach(type => w.addEventListener(type, e => { if (e.isTrusted) touched = true; }, true));
     let wasCovered = false;
     w.addEventListener('keydown', e => { if (e.key === 'Escape') wasCovered = covered(); }, true);
-    w.addEventListener('keydown', e => { if (e.key === 'Escape' && !wasCovered && !e.repeat && !e.isComposing && !e.defaultPrevented) close(); });
+    w.addEventListener('keydown', e => { if (e.key === 'Escape' && e.isTrusted && !wasCovered && !e.repeat && !e.isComposing && !e.defaultPrevented) close(); });
   }
 
   /* ── Ways on ── */

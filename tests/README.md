@@ -141,7 +141,7 @@ node tests/app/usecases.test.mjs
 | UC-T5 | Whatever the README calls a key feature is told in a named chapter of the tour; a new feature fails here until the tour tells about it |
 | UC-T6 | Every drawing a step of the tour names is there |
 | UC-T7 | Every control in the app (read from its code) belongs to a function in `tour-inventory.mjs`; a new button fails here until the tour has a place for it |
-| UC-T8 | Every one of those functions has a step that really does it, a chapter still to be told anew, or a reason why it can only be told |
+| UC-T8 | Every one of those functions has a step that really does it, or a reason why it can only be told |
 
 Invite codes look like `VX-7K2P-QM4D` (company) or `PJ-…` (board). They use 32 unambiguous characters
 (no `0/O`, `1/I`), about 10¹² combinations per prefix, drawn from the browser's secure random source
@@ -314,8 +314,7 @@ keyboard are not used, and nothing appears on screen.
 | UI-65 | Watching and trying write nothing to the browser's storage or history, and the Content-Security-Policy blocks nothing in them |
 | UI-66 | Every screen fits and is readable: phones (also on their side), tablet, laptop, light and dark |
 | UI-67 | A person's speed: a line is typed letter by letter, a caption stays long enough to read, and the speed you choose counts at once |
-| UI-68 | Left alone it plays every chapter to the end, one after the other, each under its title, and nothing fails |
-| UI-69 | While the board chapters play, each step really uses what `tour-inventory.mjs` says it shows |
+| UI-68 | Left alone it plays every chapter to the end, one after the other, each under its title; nothing fails, and each step really uses what `tour-inventory.mjs` says it shows |
 | UI-70 | The tour leaves a message's Undo button focused, whatever comes, and Undo leaves the tour open |
 | UI-80 | The page behind the tour neither scrolls nor shows a scroll bar of its own, and is where you left it afterwards |
 | UI-81 | The second half of a double-click, a quick second tap or a held Enter does not press what comes up next |
@@ -327,12 +326,15 @@ keyboard are not used, and nothing appears on screen.
 | UI-111 | Where the storage cannot be replaced the copy never opens: not one script of it runs |
 | UI-112 | The copy loads neither the cloud settings nor the desktop app's scripts |
 | UI-113 | In the copy nobody can sign out, watch the tour again or reach the cloud; what others do in your browser does not reach it |
-| UI-120 | Your day and Share and join: the buttons alone lead through them, and each step does in the copy what it says; nothing is left behind and nothing fails |
-| UI-121 | Your company: delegate, send for review and approve really happen in the copy |
-| UI-122 | Find and adjust and Your account: the look goes back afterwards, the sign-up form is only to look at, and no file is saved |
+| UI-120 | Your day: the buttons alone lead through it, and each step does in the copy what it says; nothing is left behind and nothing fails |
+| UI-121 | Your company: starting one, inviting, joining with its code, leaving and removing really happen in the copy |
+| UI-122 | Find and adjust: what was tried is put back, and the keys do what they are said to |
 | UI-123 | Everywhere is drawn, says so, fits and is readable; the app behind a drawing takes no keys, and comes back after it |
 | UI-124 | Your own way counts too: Ctrl+K with the keyboard, a revision with a note, and a day closed with a line written |
 | UI-125 | On a phone Today stays as wide as the screen, so + can be reached; Stacked, which needs a mouse, is only shown there |
+| UI-126 | Share and join: both sides really happen in the copy, and your clipboard stays yours |
+| UI-127 | Work in a company: delegate, ask, send for review, approve, send back and give to somebody else really happen in the copy |
+| UI-128 | Your account: an account is made in the copy, its form is only to look at, nobody is signed out of yours, and no file is saved |
 
 A drop redraws the board and takes the dragged card out of the page before its `dragend` arrives,
 so the board listens for `dragend` on the card itself. Before that fix, one drop left the board in
@@ -374,7 +376,7 @@ Checked the same way: the code was broken on purpose, one break at a time, and t
 | No guard against a double-click, a quick second tap or a held key | UI-81 |
 | No layout rules for low screens | UI-66 |
 | A new button in the app that the inventory does not know | UC-T7 |
-| A step that no longer uses what it is said to show | UI-69 |
+| A step that no longer uses what it is said to show | UI-68 |
 | Typing much faster than a person | UI-67 |
 | A jump to a later step that leaves another board open | UI-52 |
 

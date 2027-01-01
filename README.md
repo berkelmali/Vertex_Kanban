@@ -29,7 +29,7 @@ It supports solo users and whole companies: an owner can assign work down an Own
 - **⚡ Quick Add**: Type a task under any column and press Enter. `Send the offer friday !high @elif.demir` sets the due date (`today`, `tomorrow`, a weekday, `+3d`, `2027-01-15`, at the end of the line), priority and assignee; a line under the field shows what will be created.
 - **🔁 Repeating Tasks**: On personal and shared boards a task can repeat every day, weekday, week, two weeks or month. When you finish it, the next one opens in To Do with its new due date and reminder; dates that have already passed are skipped, and Undo takes it back. Sub-tasks and comments stay with the finished one. To end a series, set **Repeat** to "Does not repeat" or delete the open task.
 - **⌨ Command Palette & Shortcuts**: `Ctrl+K` finds any task, board, page or action you can reach. `N` new task, `/` search, `B` sidebar, `H` tour, `G` then a letter for pages, `Q` quick add, `F` filters, arrows to walk the cards, `Shift` + `←`/`→` to move one, `E` `C` `T` to edit, duplicate or plan it. `?` lists them all.
-- **▶ How to Use tour**: Press `H` once you are signed in, or use **▶ Tour** in the sidebar; on the sign-in page choose **See how it works**. It plays like a video in eight chapters, at a person's speed: a pointer uses the real app with a demo company, from your board to your company, your account and Vertex on all your devices. Pause it, go back and on, pick a chapter or another speed, or press **Try it yourself** at any step. All of it happens in a copy that lives in memory only and never touches your data.
+- **▶ How to Use tour**: Press `H` once you are signed in, or use **▶ Tour** in the sidebar; on the sign-in page choose **See how it works**. It plays like a video in nine chapters, at a person's speed: a pointer uses the real app with a demo company and goes through its functions one by one, from your board and your day to sharing, your company, its work and your account. Pause it, go back and on, pick a chapter or another speed, or press **Try it yourself** at any step. All of it happens in a copy that lives in memory only and never touches your data.
 - **🌗 Light & Dark Theme**: Follows the system until you choose, from the top bar or **My account** (kept per device). Text in both is checked for WCAG AA contrast.
 - **🔎 Filter, Sort & Board Summary**: Filter by due date, priority and member, sort by due date, priority, title or last change; the line above the board shows progress, overdue and upcoming work. **⧉ Duplicate** copies a task from its ⋯ menu.
 - **🔍 Real-Time Search**, **⏰ Reminders & Overdue Alerts**, **🔐 Salted PBKDF2-SHA256 passwords** (older accounts are upgraded on their next login).
@@ -314,7 +314,7 @@ Open the app with `?emulator=1` (e.g. `http://localhost:8000/?emulator=1`).
 
 ## ✅ Tests
 
-- **Management use cases** (135 scenarios: accounts, invite codes, hierarchy, approval, shared boards, privacy, a sample company project, planning, quiet hours, quick add, backups, repeating tasks and the How to Use tour): `node tests/app/usecases.test.mjs` — no install needed.
+- **Management use cases** (137 scenarios: accounts, invite codes, hierarchy, approval, shared boards, privacy, a sample company project, planning, quiet hours, quick add, backups, repeating tasks and the How to Use tour): `node tests/app/usecases.test.mjs` — no install needed.
 - **Security rules** (192 checks against the Firestore emulator): `cd tests/rules && npm install && npm test`.
 
 The full list of use cases is in [tests/README.md](tests/README.md).
