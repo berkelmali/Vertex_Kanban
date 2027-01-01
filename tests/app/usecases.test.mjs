@@ -3,6 +3,7 @@
  *   node tests/app/usecases.test.mjs
  * Each test name starts with its use-case id (see tests/README.md).
  */
+import { controls, USES } from './tour-inventory.mjs';
 import { readFileSync, readdirSync } from 'node:fs';
 import {
   newWorld, group, test, ok, eq, summary, signUp, as, id, PASSWORD, FakeElement, fakeDom, fakeImaging, imageFile, MAGIC
@@ -2117,15 +2118,15 @@ await test('UC-T1 quick add understands the line the tour asks you to type', asy
   eq(w.run(`QuickAdd.parse(TourSteps.EXAMPLE, { today: '2026-12-28' })`), { title: 'Send the offer', priority: 'high', dueDate: '2027-01-01', assigneeIds: [] });
 });
 
-await test('UC-T2 every scene and step has its words; a step that asks says it for the mouse and for touch', async () => {
-  const { FILM, CHAPTERS } = newWorld().run('TourSteps');
+await test('UC-T2 every step has its words; a step you can do yourself says how, for the mouse and for touch', async () => {
+  const { CHAPTERS } = newWorld().run('TourSteps');
   const steps = CHAPTERS.flatMap(c => c.steps);
-  ok(FILM.length > 3 && steps.length > 5);
-  [...FILM, ...steps].forEach(s => ok(/^[A-Z].*[.?]$/.test(s.say), `not a sentence: ${s.say}`));
+  ok(steps.length > 5);
+  steps.flatMap(s => s.say).forEach(say => ok(/^[A-Z☀].*[.?]$/u.test(say), `not a sentence: ${say}`));
   // null for touch: what only a mouse can do is shown there, not asked.
-  steps.filter(s => s.ask).forEach(s => ok(s.ask.length === 2 && s.ask[0] && s.ask.every(a => a === null || a.startsWith('Your turn: ')) && !/click|press Undo|drag/.test(s.ask[1]), s.ask.join()));
+  steps.filter(s => s.ask).forEach(s => ok(s.ask.length === 2 && s.ask[0] && s.ask.every(a => a === null || /^[A-Z]/.test(a)) && !/click|point at|drag/i.test(s.ask[1]), s.ask.join()));
   CHAPTERS.forEach(c => ok(c.title && c.line && c.minutes > 0, c.id));
-  [FILM, CHAPTERS].forEach(list => eq(new Set(list.map(x => x.id)).size, list.length, 'two with one id'));
+  eq(new Set(CHAPTERS.map(c => c.id)).size, CHAPTERS.length, 'two with one id');
 });
 
 await test('UC-T3 outside the copy the lists are words only: nothing in them can act on your boards', async () => {
@@ -2166,7 +2167,7 @@ await test('UC-T5 whatever the README calls a key feature is told in the chapter
     'Targeted Notifications': ['share', /The bell keeps/],
     'Cloud Sync with Firebase': ['everywhere', /cloud account/],
     'Quick Add': ['board', /Type a task/],
-    'Repeating Tasks': ['board', /Repeat for work that comes back/],
+    'Repeating Tasks': ['board', /work that repeats/],
     'Command Palette & Shortcuts': ['find', /One search finds every/],
     'Light & Dark Theme': ['find', /Light or dark/],
     'Filter, Sort & Board Summary': ['find', /filter and sort/],
@@ -2183,6 +2184,24 @@ await test('UC-T6 every drawing a step names is there', async () => {
   const w = newWorld();
   const named = w.run('TourSteps').CHAPTERS.flatMap(c => c.steps).map(s => s.drawing).filter(Boolean);
   eq(named.sort(), w.run('Object.keys(TourDrawings)').sort());
+});
+
+await test('UC-T7 every control in the app belongs to a function the tour shows, or one it says why it cannot show', async () => {
+  const inApp = controls();
+  const used = USES.flatMap(u => u.uses);
+  ok(inApp.length > 200, `only ${inApp.length} controls were found: the list is not read any more`);
+  eq(inApp.filter(c => !used.includes(c)), [], 'new in the app: give it a function in tour-inventory.mjs, and a step in the tour');
+  eq(used.filter(c => !inApp.includes(c)), [], 'no longer in the app');
+  eq(used.filter((c, i) => used.indexOf(c) !== i), [], 'in two functions');
+});
+
+await test('UC-T8 every function has its place in the tour: a step that is there and does something, a chapter still to be told anew, or a reason', async () => {
+  const { CHAPTERS } = newWorld().run('TourSteps');
+  for (const { name, step, later, told } of USES) {
+    eq([step, later, told].filter(Boolean).length, 1, name);
+    if (step) { const [id, n] = step.split('/'); ok(CHAPTERS.find(c => c.id === id)?.steps[n - 1]?.shown, `${name}: no such step, or nothing is done in it: ${step}`); }
+    if (later) ok(CHAPTERS.some(c => c.id === later && !c.story), `${name}: ${later} is told anew already, so it must be in one of its steps`);
+  }
 });
 
 process.exit(summary() ? 1 : 0);

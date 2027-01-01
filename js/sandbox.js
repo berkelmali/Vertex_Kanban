@@ -183,59 +183,23 @@ const Sandbox = (() => {
     });
     keys.forEach(key => window.dispatchEvent(new StorageEvent('storage', { key })));
     Theme.apply();
+    App.renderView(); // which board is open was stored too
   }
 
-  /* ── Hands: what the tour does here, you see it do ── */
+  /* ── One step at a time ── */
   let turn = 0; // a new step ends what the last one was still doing
-  let hand = null;
 
+  /** The promise, unless another step has begun meanwhile: then whatever waited for it ends there. */
   async function during(promise) {
     const mine = turn;
     await promise;
     if (mine !== turn) throw new DOMException('Another step has begun', 'AbortError');
   }
 
-  /** An animation, so that the tour can pause it. */
-  const pace = ms => during(copy.calm ? null : document.body.animate([], { duration: ms }).finished);
-
-  function dropHand() {
-    hand?.remove();
-    hand = null;
-  }
-
-  function newTurn() {
+  /** goesOn: the step begins where the last one ended, and so its messages stay. */
+  function newTurn(goesOn = false) {
     turn++;
-    dropHand();
-    $('toastContainer').innerHTML = ''; // news of the step before
-  }
-
-  /** A hand glides to the element and presses it. */
-  async function press(el) {
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    if (!copy.calm) {
-      const r = el.getBoundingClientRect();
-      const to = `translate(${r.left + Math.min(r.width / 2, 60)}px,${r.top + r.height / 2}px)`;
-      if (!hand) {
-        hand = Object.assign(document.createElement('div'), { className: 'copy-hand' });
-        hand.style.transform = `translate(${innerWidth * .6}px,${innerHeight * .8}px)`;
-        document.body.append(hand);
-      }
-      const from = hand.style.transform;
-      hand.style.transform = to;
-      await during(hand.animate([{ transform: from }, { transform: to }], { duration: 650, easing: 'cubic-bezier(.4,0,.2,1)' }).finished);
-      await during(hand.animate([{ scale: 1 }, { scale: .7 }, { scale: 1 }], { duration: 260 }).finished);
-    }
-    if (el.isConnected) el.click();
-  }
-
-  /** Types into the field find() returns; asked for each letter, for the page may redraw it. */
-  async function type(find, text) {
-    for (let i = copy.calm ? text.length : 1; i <= text.length; i++) {
-      await pace(45);
-      const field = find();
-      field.value = text.slice(0, i);
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-    }
+    if (!goesOn) $('toastContainer').innerHTML = '';
   }
 
   /* ── Light: a ring round what a step is about, the rest a little darker ── */
@@ -266,15 +230,6 @@ const Sandbox = (() => {
     follow();
   }
 
-  /** Where an element lies in the copy's window, for the camera. */
-  function boxOf(selector) {
-    const r = document.querySelector(selector)?.getBoundingClientRect();
-    return r && r.width ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
-  }
-
-  /** Scrolls an element to the top of what you see: a phone shows the board column by column. */
-  const bring = selector => document.querySelector(selector)?.scrollIntoView({ block: 'start', behavior: copy.calm ? 'auto' : 'smooth' });
-
-  Object.assign(copy, { covered, save, load, boxOf, bring });
-  return { inside, copy, quietly, be, boardNamed, isAt, goTo, closeWindows, newTurn, pace, press, type, dropHand, light };
+  Object.assign(copy, { covered, save, load });
+  return { inside, copy, quietly, be, boardNamed, isAt, goTo, closeWindows, newTurn, during, light };
 })();
