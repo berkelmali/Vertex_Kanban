@@ -2,18 +2,20 @@
    HOW TO USE TOUR — The real app, shown and tried out
    Vertex KANBAN System
 
-   An opening on the 3D board, an overview that plays by itself, and chapters in which you do
-   things yourself. The app on the stage is a copy with a demo company that forgets everything
-   (js/sandbox.js); what is shown and asked is listed in js/tour-steps.js. This file is the
-   window around it: it never touches your data, nor the copy's.
+   After an opening on the 3D board it plays like a video in chapters: a pointer uses the app as a
+   person does (js/tour-hand.js), and you can pause, go back and on, and set the speed. At every
+   step you can take over and do it yourself. The app on the stage is a copy with a demo company
+   that forgets everything (js/sandbox.js); what is shown and asked is listed in js/tour-steps.js.
+   This file is the window around it: it never touches your data, nor the copy's.
    ═══════════════════════════════════════════ */
 
 const Tour = (() => {
-  const { FILM, CHAPTERS } = TourSteps;
+  const { CHAPTERS } = TourSteps;
   const OPENING = 'Boards for your day, your team and your company.';
-  /* How long things take, in ms. ready: from pressing the button; without a copy by then the tour says so. */
-  const T = { rise: 4300, settle: 1700, ready: 6000, scene: 6800, lead: 900, camera: 1200, fade: 280, praise: 1500, look: 150 };
-  const EASE = 'cubic-bezier(.3,.7,.2,1)';
+  /* How long things take, in ms, at normal speed. ready: from pressing the button; without a copy by then the tour says so.
+     A caption stays for think + word for each of its words; the pointer starts when half of that is over. */
+  const T = { rise: 4300, settle: 1700, ready: 6000, think: 1100, word: 380, result: 1300, title: 2600, fade: 280, praise: 1500, look: 150 };
+  const SPEEDS = [.5, .75, 1, 1.5, 2];
   const SWING = 'cubic-bezier(.6,0,.2,1)'; // the camera: starts and stops softly
 
   const $ = id => document.getElementById(id);
@@ -26,9 +28,13 @@ const Tour = (() => {
   let copy = null;      // the copy of the app, once it runs
   let coming = null;    // the promise of it
   let steps = false;    // nothing goes on by itself (reduced motion)
-  let held = false;     // you paused the overview
-  let at = { screen: 'open' }; // open, film (scene), list, step (chapter, step) or lost
-  let shot = null;      // what the camera looks at
+  let hands = false;    // you do the steps yourself; otherwise you watch
+  let rate = 1;         // the speed you chose
+  let ready = null;     // the step you do yourself is on the stage
+  let touched = false;  // you have done something in the copy in this step
+  let held = false;     // you paused it
+  let at = { screen: 'open' }; // open, list, step (chapter, step) or lost
+  let lastFocus = null; // where the keyboard was, outside the copy
   let run = 0;          // whatever belongs to an earlier run is over
   let watching = 0;     // the timer that looks whether you have done it
   let shownAt = 0;      // when the buttons now on the screen came up
@@ -38,7 +44,10 @@ const Tour = (() => {
 
   const isOpen = () => !$('tour').hidden;
   const hasMouse = () => matchMedia('(hover:hover) and (pointer:fine)').matches; // asked each time: devices change
-  const narrow = () => matchMedia('(max-width:768px)').matches;
+
+  const icon = path => `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="${path}"/></svg>`;
+  const PLAY = icon('M7 4.5v15l12-7.5z');
+  const PAUSE = icon('M6 4.5h4.2v15H6zM13.8 4.5H18v15h-4.2z');
 
   const FRAME = `
     <header class="tour-top">
@@ -53,21 +62,27 @@ const Tour = (() => {
     <div class="tour-stage">
       <div class="tour-camera"></div>
       <div class="tour-dark"></div>
+      <div class="tour-curtain"><div class="tour-opens"></div></div>
       <div class="tour-3d" aria-hidden="true"></div>
       <div class="tour-drawing" hidden></div>
       <div class="tour-list" hidden></div>
     </div>
+    <div class="tour-progress" aria-hidden="true"></div>
     <footer class="tour-foot">
       <div class="tour-text">
         <p class="tour-caption" aria-live="polite"></p>
         <p class="tour-hint" aria-live="polite"></p>
       </div>
       <div class="tour-controls">
-        <button type="button" class="btn btn-ghost btn-sm" data-tour="back">Back</button>
-        <button type="button" class="btn btn-ghost btn-sm" data-tour="pause"></button>
+        <button type="button" class="btn btn-ghost btn-sm tour-icon" data-tour="back" aria-label="Back" title="Back (←)">${icon('M19 5v14L9 12zM5 5h2.6v14H5z')}</button>
+        <button type="button" class="btn btn-ghost btn-sm tour-icon" data-tour="pause"></button>
+        <button type="button" class="btn btn-ghost btn-sm tour-icon" data-tour="on" aria-label="Next" title="Next (→)">${icon('M5 5v14l10-7zM16.4 5H19v14h-2.6z')}</button>
+        <select class="tour-speed" aria-label="Speed" title="Speed">${SPEEDS.map(r => `<option value="${r}">${r}×</option>`).join('')}</select>
+        <button type="button" class="btn btn-ghost btn-sm" data-tour="watch">▶ Watch</button>
         <button type="button" class="btn btn-ghost btn-sm" data-tour="skip">Skip</button>
         <button type="button" class="btn btn-ghost btn-sm" data-tour="again">Back to this step</button>
-        <button type="button" class="btn btn-primary btn-sm" data-tour="do">Do it for me</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-tour="do">Show me</button>
+        <button type="button" class="btn btn-primary btn-sm" data-tour="try">Try it yourself</button>
         <button type="button" class="btn btn-primary btn-sm" data-tour="next">Next</button>
       </div>
     </footer>`;
@@ -75,7 +90,9 @@ const Tour = (() => {
   /* ═════════ SCREENS ═════════ */
   const chapterNow = () => CHAPTERS.find(c => c.id === at.chapter);
   const stepNow = () => chapterNow()?.steps[at.step];
-  const askNow = () => stepNow()?.ask?.[hasMouse() ? 0 : 1] || ''; // what you are asked to do, if anything
+  const words = () => { const { say: s } = stepNow(); return Array.isArray(s) ? s[hasMouse() ? 0 : 1] : s; };
+  const canDo = () => stepNow()?.ask?.[hasMouse() ? 0 : 1] || ''; // how you do this step yourself, if you can
+  const askNow = () => (hands ? canDo() : '');                    // what you are asked to do now
 
   /** Ends what was going on and shows the words and buttons of another screen. */
   function turnTo(next) {
@@ -83,22 +100,27 @@ const Tour = (() => {
     at = next;
     held = false;
     const root = $('tour');
-    const scene = FILM[at.scene];
     const step = stepNow();
+    const all = step ? chapterNow().steps : [];
     root.dataset.screen = at.screen;
-    root.dataset.at = scene?.id || (step ? `${at.chapter}/${at.step + 1}` : '');
+    root.dataset.at = step ? `${at.chapter}/${at.step + 1}` : '';
+    root.dataset.mode = step ? (hands ? 'try' : 'watch') : '';
     delete root.dataset.done;
     delete root.dataset.away;
-    inTour('.tour-title').textContent = scene ? scene.title : step ? chapterNow().title : 'How Vertex works';
-    inTour('.tour-count').textContent = scene ? `${at.scene + 1} / ${FILM.length}` : step ? `${at.step + 1} / ${chapterNow().steps.length}` : '';
-    say(scene?.say || step?.say || { open: OPENING, list: 'Try it yourself. Nothing you do here is saved.', lost: 'The live tour could not open here.' }[at.screen]);
-    hint(askNow());
+    inTour('.tour-title').textContent = step ? chapterNow().title : 'How Vertex works';
+    inTour('.tour-count').textContent = step ? `${at.step + 1} / ${all.length}` : '';
+    inTour('.tour-progress').innerHTML = all.map((_, i) => `<i class="${i < at.step ? 'over' : i === at.step ? 'now' : ''}"></i>`).join('');
+    say(step ? words() : { open: OPENING, list: 'Watch a chapter, or try it yourself. Nothing you do here is saved.', lost: 'The live tour could not open here.' }[at.screen]);
+    ask();
     inTour('.tour-drawing').innerHTML = step?.drawing ? TourDrawings[step.drawing]() : '';
     inTour('.tour-drawing').hidden = !step?.drawing;
     inTour('.tour-list').hidden = !['list', 'lost'].includes(at.screen);
-    if (copy) copy.frame.inert = at.screen !== 'step' || !!step.drawing;
+    if (copy) copy.frame.inert = !step || !hands || !!step.drawing;
     showButtons();
   }
+
+  /** What to do, when it is your turn. Where nothing moves, how the thing on the screen came about. */
+  const ask = () => hint(askNow() ? `Your turn: ${askNow()[0].toLowerCase()}${askNow().slice(1)}` : steps && canDo() ? `How: ${canDo()[0].toLowerCase()}${canDo().slice(1)}` : '');
 
   // Only when it is another text: a live region would say the same words again.
   const put = (selector, text) => { if (inTour(selector).textContent !== text) inTour(selector).textContent = text; };
@@ -108,18 +130,24 @@ const Tour = (() => {
   function showButtons() {
     const { screen } = at;
     const { done, away } = $('tour').dataset;
+    const step = screen === 'step';
     const asked = !!askNow() && !done;
+    const watching = step && !hands;
     const shown = {
-      back: screen === 'step' || (screen === 'film' && at.scene > 0),
-      pause: !steps && ['open', 'film'].includes(screen),
+      back: step,
+      pause: !steps && (watching || screen === 'open'),
+      on: watching && !steps,
+      try: watching,
+      watch: step && hands,
       skip: asked || (!steps && screen === 'open'),
-      again: screen === 'step' && !!away,
-      do: asked && !away,
-      next: (screen === 'step' && !asked) || screen === 'film' || (steps && screen === 'open'),
-      chapters: ['open', 'film', 'step'].includes(screen)
+      again: step && !!away,
+      do: step && hands && stepNow().shown && !done && !away,
+      next: (step && hands && !asked) || (steps && (watching || screen === 'open')),
+      chapters: ['open', 'step'].includes(screen)
     };
     Object.entries(shown).forEach(([name, on]) => { inTour(`[data-tour="${name}"]`).hidden = !on; });
-    inTour('[data-tour="chapters"]').textContent = screen === 'step' ? 'Chapters' : 'Skip intro';
+    inTour('.tour-speed').hidden = steps || !watching;
+    inTour('[data-tour="chapters"]').textContent = step ? 'Chapters' : 'Skip intro';
     inTour('[data-tour="do"]').disabled = false;
     shownAt = performance.now();
     showPause();
@@ -143,13 +171,12 @@ const Tour = (() => {
       fade('.tour-3d', 1, 1400);
       await swing(far, pose, T.rise, 'cubic-bezier(.15,.6,.3,1)');
       if (!await inScene(copyInTime())) { lost(); return; }
-      copy.film(0);
-      copy.frame.inert = true;
+      await inScene(copy.step(CHAPTERS[0].id, 0));
       fade('.tour-dark', 0, T.settle);
       fade('.tour-camera', 1, T.settle * .4, T.settle * .45);
       fade('.tour-3d', 0, T.settle * .35, T.settle * .65);
       await swing(pose, flat, T.settle, SWING);
-      film(0, true);
+      watch(CHAPTERS[0].id, 0, true);
     });
   }
 
@@ -165,41 +192,73 @@ const Tour = (() => {
     inTour('.tour-3d').style.opacity = 0;
     inTour('.tour-dark').style.opacity = 0;
     Object.assign(inTour('.tour-camera').style, { opacity: 1, transform: '' });
-    shot = null;
+    inTour('.tour-curtain').style.opacity = 0;
   }
 
-  /* ── Overview ── */
-  /** ready: the opening has put the scene on the stage already. */
-  async function film(scene, ready = false) {
-    turnTo({ screen: 'film', scene });
+  /* ── Watching ── */
+  /** How long you need for a caption. */
+  const reading = text => T.think + text.split(/\s+/).length * T.word;
+
+  /** Hides the stage while something else is put on it. title: a chapter that begins here. atOnce: what is there now is not to be seen. */
+  async function behindCurtain(change, title = null, atOnce = false) {
+    const c = title && CHAPTERS.find(x => x.id === title);
+    inTour('.tour-opens').innerHTML = c ? `<small>Chapter ${CHAPTERS.indexOf(c) + 1} of ${CHAPTERS.length}</small><strong>${c.title}</strong><span>${c.line}</span>` : '';
+    if (atOnce) inTour('.tour-curtain').style.opacity = 1;
+    else await fade('.tour-curtain', 1, T.fade);
+    const whole = wait(c ? T.title : 0);
+    await inScene(change());
+    plainStage();
+    inTour('.tour-curtain').style.opacity = 1;
+    await whole;
+    await fade('.tour-curtain', 0, T.fade);
+  }
+
+  const show = (chapter, index) => async () => { if (stepNow().drawing) copy.leave(); else await copy.step(chapter, index); };
+
+  /** ready: the opening has put the step on the stage already. */
+  async function watch(chapter, index, ready = false) {
+    hands = false;
+    const from = at;
+    turnTo({ screen: 'step', chapter, step: index });
+    const { drawing, shown } = stepNow();
+    const read = reading(words());
     if (steps) {
-      plainStage();
-      copy.film(scene);
-      copy.act().catch(acted).then(() => { if (at.scene === scene) lookAt(scene, 1); });
-      focusOn('next');
+      await playing(async () => {
+        plainStage();
+        await inScene(show(chapter, index)());
+        if (shown) await inScene(copy.act().catch(acted));
+        if (!drawing && !copy.look().done) copy.light();
+        focusOn('next');
+      });
       return;
     }
     keepFocus();
     await playing(async () => {
       if (ready) plainStage();
-      else {
-        await fade('.tour-camera', 0, T.fade);
-        plainStage();
-        copy.film(scene);
-        fade('.tour-camera', 1, T.fade);
-      }
-      const whole = wait(T.scene);
-      await wait(T.lead);
-      await lookAt(scene, 0);
-      await inScene(copy.act().catch(acted));
-      await wait(T.fade);
-      await lookAt(scene, 1);
+      else if (!drawing && copy.goesOn(chapter, index)) await inScene(copy.step(chapter, index));
+      else await behindCurtain(show(chapter, index), index === 0 && (from.chapter !== chapter || from.screen === 'list') ? chapter : null, from.screen !== 'step');
+      const whole = wait(read);
+      if (shown) {
+        await wait(read / 2);
+        await perform(chapter, index);
+      } else if (!drawing) copy.light();
       await whole;
+      await wait(T.result);
       next();
     });
   }
 
-  /** What came of the copy's own hands: a scene without its movement is still a scene, and another one ends it. */
+  /** What the pointer does in this step. If the app was not where it should be, everything is put in place and it does it again. */
+  async function perform(chapter, index) {
+    const e = await inScene(copy.act().then(() => null, error => error));
+    if (!e) return;
+    if (e.name === 'AbortError') throw e;
+    console.warn('[tour] Once more', e.message);
+    await behindCurtain(show(chapter, index));
+    await inScene(copy.act().catch(acted));
+  }
+
+  /** What came of the pointer's work: a step without its movement is still a step, and another one ends it. */
   function acted(e) {
     if (e.name !== 'AbortError') console.error('[tour]', e);
   }
@@ -209,18 +268,21 @@ const Tour = (() => {
     const last = CHAPTERS.findIndex(c => c.id === at.chapter);
     turnTo({ screen: 'list' });
     plainStage();
-    copy.endFilm();
     copy.leave();
     inTour('.tour-list').innerHTML = `
-      <h3>What would you like to try?</h3>
+      <h3>What would you like to see?</h3>
       <div class="tour-chapters">${CHAPTERS.map((c, i) => `
-        <button type="button" class="tour-chapter${finished.has(c.id) ? ' done' : ''}" data-tour="chapter" data-chapter="${c.id}">
+        <section class="tour-chapter${finished.has(c.id) ? ' done' : ''}">
           <span class="tour-chapter-mark" aria-hidden="true">${finished.has(c.id) ? '✓' : i + 1}</span>
-          <span><strong>${c.title}</strong><small>${c.line}</small><small class="tour-minutes">About ${c.minutes} min${finished.has(c.id) ? ' · done' : ''}</small></span>
-        </button>`).join('')}</div>
-      ${waysOn('<button type="button" class="btn btn-ghost btn-sm" data-tour="replay">Watch the intro again</button>')}`;
+          <div><h4>${c.title}</h4><small>${c.line}</small><small class="tour-minutes">About ${c.minutes} min${finished.has(c.id) ? ' · done' : ''}</small>
+            <div class="tour-chapter-ways">
+              <button type="button" class="btn btn-ghost btn-sm" data-tour="chapter" data-chapter="${c.id}" aria-label="Watch: ${c.title}">▶ Watch</button>
+              ${c.steps.some(s => s.ask) ? `<button type="button" class="btn btn-ghost btn-sm" data-tour="chapter-try" data-chapter="${c.id}" aria-label="Try it yourself: ${c.title}">Try it yourself</button>` : ''}
+            </div></div>
+        </section>`).join('')}</div>
+      ${waysOn('<button type="button" class="btn btn-ghost btn-sm" data-tour="replay">Watch everything from the start</button>')}`;
     const open = [...CHAPTERS.slice(last + 1), ...CHAPTERS].find(c => !finished.has(c.id)); // the next one, else one you left out
-    inTour(open ? `[data-chapter="${open.id}"]` : '.tour-ways button').focus();
+    inTour(open ? `[data-tour="chapter"][data-chapter="${open.id}"]` : '.tour-ways button').focus();
   }
 
   /** The copy did not open: at least the ways on. */
@@ -241,25 +303,34 @@ const Tour = (() => {
       <p class="tour-keys"><span><kbd>Ctrl</kbd> <kbd>K</kbd> find anything</span><span><kbd>?</kbd> all keys</span><span><kbd>H</kbd> this tour</span></p>`;
   }
 
-  /* ── Steps ── */
-  function step(chapter, index) {
+  /* ── Your turn ── */
+  async function attempt(chapter, index) {
+    hands = true;
+    touched = false;
+    const from = at;
     turnTo({ screen: 'step', chapter, step: index });
-    plainStage();
-    copy.endFilm();
-    if (stepNow().drawing) { copy.leave(); focusOn('next'); return; }
-    copy.step(chapter, index);
-    const asked = !!askNow();
-    if (!asked) focusOn('next');
-    // A focused field would open the keyboard of a touch screen over the tour.
-    else if (!hasMouse() || !copy.focus()) keepFocus();
-    const mine = run;
-    // A window of the app takes the focus as it opens; where nothing is asked, Next keeps it.
-    if (!asked) setTimeout(() => { if (mine === run && document.activeElement === copy.frame) focusOn('next'); }, 300);
-    else watch();
+    let begun;
+    ready = new Promise(done => { begun = done; });
+    await playing(async () => {
+      if (stepNow().drawing) { plainStage(); copy.leave(); focusOn('next'); return; }
+      if (steps || copy.goesOn(chapter, index)) { plainStage(); await inScene(copy.step(chapter, index)); } else await behindCurtain(show(chapter, index), null, from.screen !== 'step');
+      begun();
+      copy.light();
+      const asked = !!askNow();
+      if (!asked) focusOn('next');
+      // A focused field would open the keyboard of a touch screen over the tour.
+      else if (!hasMouse() || !copy.focus()) keepFocus();
+      const mine = run;
+      // A window of the app takes the focus as it opens; where nothing is asked, Next keeps it.
+      if (!asked) setTimeout(() => { if (mine === run && document.activeElement === copy.frame) focusOn('next'); }, 300);
+      else look();
+    });
   }
 
+  const go = (chapter, index) => (hands ? attempt(chapter, index) : watch(chapter, index));
+
   /** Looks at the app until it holds what the step asks for. */
-  function watch() {
+  function look() {
     clearTimeout(watching);
     watching = setTimeout(() => {
       const { done, away } = copy.look();
@@ -267,10 +338,10 @@ const Tour = (() => {
       if (away !== !!$('tour').dataset.away) {
         if (away) $('tour').dataset.away = 'true';
         else delete $('tour').dataset.away;
-        hint(away ? 'You have gone somewhere else. Look around, and come back when you like.' : askNow());
+        if (away) hint('You have gone somewhere else. Look around, and come back when you like.'); else ask();
         showButtons();
       }
-      watch();
+      look();
     }, T.look);
   }
 
@@ -292,7 +363,17 @@ const Tour = (() => {
     inTour('[data-tour="do"]').disabled = true;
     const mine = run;
     keepFocus();
+    await ready;
+    if (mine !== run) return;
+    clearTimeout(watching); // the step is over when the pointer has finished, not as soon as the app holds what was asked
+    if (touched) {
+      // You have begun yourself: from the start of the step again, so that the pointer finds everything where it was.
+      try { await behindCurtain(show(at.chapter, at.step)); } catch (e) { acted(e); return; }
+      touched = false;
+      copy.light();
+    }
     await copy.act().catch(acted);
+    if (mine === run && askNow()) look();
     // If nothing came of it, you can press it again.
     if (mine === run) setTimeout(() => { if (mine === run && isOpen()) inTour('[data-tour="do"]').disabled = false; }, 600);
   }
@@ -304,18 +385,18 @@ const Tour = (() => {
       if (!copy) hint('Getting the demo company ready…');
       const ready = copy || await copyInTime();
       if (mine !== run) return;
-      if (ready) film(0); else lost();
-    } else if (at.screen === 'film') {
-      if (at.scene + 1 < FILM.length) film(at.scene + 1); else list();
+      if (ready) watch(CHAPTERS[0].id, 0); else lost();
     } else if (at.screen === 'step') {
-      if (at.step + 1 < chapterNow().steps.length) step(at.chapter, at.step + 1);
-      else { finished.add(at.chapter); list(); }
+      if (at.step + 1 < chapterNow().steps.length) { go(at.chapter, at.step + 1); return; }
+      finished.add(at.chapter);
+      const following = CHAPTERS[CHAPTERS.indexOf(chapterNow()) + 1];
+      if (following && !hands) watch(following.id, 0); else list();
     }
   }
 
   function back() {
-    if (at.screen === 'film' && at.scene > 0) film(at.scene - 1);
-    else if (at.screen === 'step') { if (at.step > 0) step(at.chapter, at.step - 1); else list(); }
+    if (at.screen !== 'step') return;
+    if (at.step > 0) go(at.chapter, at.step - 1); else list();
   }
 
   /** To the chapters, as soon as there is a copy to try them in. */
@@ -329,13 +410,14 @@ const Tour = (() => {
     if (copy) list(); else lost();
   }
 
-  function replay() {
-    copy.startFilm();
-    film(0);
+  function setSpeed(r) {
+    rate = r;
+    moving.forEach(a => a.updatePlaybackRate(r));
+    copy?.setRate(r);
   }
 
   /* ═════════ PLAYER ═════════
-     The film is made of animations only, waits included, so that all of it can be paused, and
+     What plays is made of animations only, waits included, so that all of it can be paused, and
      cancelled when the screen changes. Then the promise a script is waiting for is rejected
      (AbortError), which ends the script right there. */
   const still = () => !steps && (held || document.hidden);
@@ -355,6 +437,7 @@ const Tour = (() => {
 
   function play(el, frames, options) {
     const animation = el.animate(frames, options);
+    animation.playbackRate = rate;
     moving.add(animation);
     if (still()) animation.pause();
     const done = inScene(animation.finished);
@@ -369,7 +452,7 @@ const Tour = (() => {
     syncPause();
   }
 
-  /** The film stands still when you paused it or cannot see it, and the app in it with it. */
+  /** It stands still when you paused it or cannot see it, and the app in it with it. */
   function syncPause() {
     moving.forEach(a => {
       if (still() && a.playState === 'running') { a.pause(); a.currentTime = a.currentTime; } // stops now, not on the next frame
@@ -387,7 +470,9 @@ const Tour = (() => {
 
   function showPause() {
     $('tour').dataset.paused = still();
-    inTour('[data-tour="pause"]').textContent = still() ? 'Play' : 'Pause';
+    const button = inTour('[data-tour="pause"]');
+    button.innerHTML = still() ? PLAY : PAUSE;
+    button.ariaLabel = button.title = still() ? 'Play' : 'Pause';
   }
 
   /** Nothing of a screen outlives it. */
@@ -408,31 +493,6 @@ const Tour = (() => {
     const from = getComputedStyle(el).opacity;
     el.style.opacity = to;
     return play(el, [{ opacity: from }, { opacity: to }], { duration, delay, fill: 'backwards' });
-  }
-
-  /** The transform that brings a part of the app near, without showing what lies beyond its edges. */
-  function aim(selector) {
-    const box = copy.boxOf(selector);
-    if (!box) return 'none';
-    const { offsetWidth: w, offsetHeight: h } = inTour('.tour-stage');
-    const k = Math.max(1, Math.min(1.5, .86 * w / box.width, .86 * h / box.height));
-    const shift = (middle, size) => size / 2 - Math.min(Math.max(middle, size / 2 / k), size - size / 2 / k);
-    return `scale(${k}) translate(${shift(box.left + box.width / 2, w)}px,${shift(box.top + box.height / 2, h)}px)`;
-  }
-
-  /** Before (0) and after (1) what happens in a scene. A phone shows little enough at a time: there the app scrolls. */
-  function lookAt(scene, i) {
-    if (narrow()) { if (FILM[scene].phone) copy.bring(FILM[scene].phone[i]); return steps ? null : wait(T.camera); }
-    return steps ? null : look(FILM[scene].shots[i], T.camera);
-  }
-
-  function look(selector, duration) {
-    shot = selector;
-    const camera = inTour('.tour-camera');
-    const from = getComputedStyle(camera).transform;
-    const to = aim(selector);
-    camera.style.transform = to;
-    return play(camera, [{ transform: from }, { transform: to }], { duration, easing: SWING });
   }
 
   /* ── The 3D board of the opening ── */
@@ -472,8 +532,7 @@ const Tour = (() => {
 
   /** The window has another size. */
   function reframe() {
-    if (at.screen === 'film' && shot) look(shot, 0);
-    else if (at.screen === 'open' && steps) { const { pose } = stands(); swing(pose, pose, 0); }
+    if (at.screen === 'open' && steps) { const { pose } = stands(); swing(pose, pose, 0); }
   }
 
   /* ═════════ FOCUS AND KEYS ═════════ */
@@ -500,7 +559,8 @@ const Tour = (() => {
     else if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); if (!e.repeat) close(); }
     // A held key must not press what comes up in the place of what it has pressed.
     else if (button && (e.key === 'Enter' || e.key === ' ') && e.repeat) e.preventDefault();
-    else if (!modified && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ['open', 'film', 'step'].includes(at.screen)) {
+    else if (e.target.matches?.('select')) return; // the speed: its own keys
+    else if (!modified && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ['open', 'step'].includes(at.screen)) {
       e.preventDefault();
       if (e.key === 'ArrowRight') next(); else back();
     } else if (e.key === ' ' && !modified && !button) {
@@ -509,13 +569,17 @@ const Tour = (() => {
     }
   }
 
-  /** In the copy Escape closes what lies over the app there; with nothing left to close it closes the tour. */
+  /** In the copy Escape closes what lies over the app there; with nothing left to close it closes the tour, if it was you and not the pointer. */
   function listenIn({ window: w, frame, covered }) {
-    // A window that opens there while the overview plays takes the focus: the keys belong to the tour then.
-    w.addEventListener('focusin', () => { if (frame.inert) (steps ? inTour('[data-tour="next"]') : $('tour')).focus({ preventScroll: true }); });
+    // A window that opens there while it plays takes the focus: the keys belong to the tour then.
+    w.addEventListener('focusin', e => {
+      if (!e.isTrusted || !frame.inert || !isOpen()) return;
+      (lastFocus?.isConnected && lastFocus.checkVisibility() ? lastFocus : $('tour')).focus({ preventScroll: true });
+    });
+    ['pointerdown', 'keydown'].forEach(type => w.addEventListener(type, e => { if (e.isTrusted) touched = true; }, true));
     let wasCovered = false;
     w.addEventListener('keydown', e => { if (e.key === 'Escape') wasCovered = covered(); }, true);
-    w.addEventListener('keydown', e => { if (e.key === 'Escape' && !wasCovered && !e.repeat && !e.isComposing && !e.defaultPrevented) close(); });
+    w.addEventListener('keydown', e => { if (e.key === 'Escape' && e.isTrusted && !wasCovered && !e.repeat && !e.isComposing && !e.defaultPrevented) close(); });
   }
 
   /* ── Ways on ── */
@@ -547,11 +611,15 @@ const Tour = (() => {
     skip: () => next(),
     back,
     next: () => next(),
+    on: () => next(),
     pause: togglePause,
     do: doIt,
-    again: () => step(at.chapter, at.step),
-    chapter: button => step(button.dataset.chapter, 0),
-    replay,
+    again: () => attempt(at.chapter, at.step),
+    try: () => attempt(at.chapter, at.step),
+    watch: () => watch(at.chapter, at.step),
+    chapter: button => watch(button.dataset.chapter, 0),
+    'chapter-try': button => attempt(button.dataset.chapter, 0),
+    replay: () => watch(CHAPTERS[0].id, 0),
     board: toBoard,
     signup: () => { leaveBy('registerTab'); $('regName').focus(); },
     demo: () => leaveBy('demoBtn')
@@ -576,6 +644,8 @@ const Tour = (() => {
     document.querySelectorAll('.context-menu, .popover-menu').forEach(m => m.remove()); // they lie outside the page's views
     behind = [...document.body.children].filter(el => !el.inert && el !== root && el !== $('toastContainer'));
     behind.forEach(el => { el.inert = true; });
+    hands = false;
+    inTour('.tour-speed').value = rate;
     steps = matchMedia('(prefers-reduced-motion: reduce)').matches;
     openedAt = performance.now();
     const mine = ++visit;
@@ -583,6 +653,7 @@ const Tour = (() => {
       if (mine !== visit) { opened.frame.remove(); return null; }
       opened.frame.inert = true;
       listenIn(opened);
+      opened.setRate(rate);
       return (copy = opened);
     }, e => {
       if (mine === visit) console.warn('[tour]', e.message);
@@ -623,6 +694,8 @@ const Tour = (() => {
     // The button itself is the opener: not every browser focuses a clicked button.
     ['tourBtn', 'authTourBtn'].forEach(id => $(id).addEventListener('click', e => start(e.currentTarget)));
     $('tour').addEventListener('click', onClick);
+    $('tour').addEventListener('change', e => { if (e.target.matches('.tour-speed')) setSpeed(Number(e.target.value)); });
+    document.addEventListener('focusin', e => { if (isOpen() && e.target !== copy?.frame) lastFocus = e.target; });
     document.addEventListener('visibilitychange', () => { if (isOpen()) syncPause(); });
     window.addEventListener('resize', () => { if (isOpen()) reframe(); });
     window.addEventListener('hashchange', () => close({ restore: false })); // another page: its own focus counts

@@ -1128,7 +1128,22 @@ kbd{font:600 10.5px/1 'Inter',system-ui,sans-serif;display:inline-block;padding:
 /* ═══════════════ THE COPY OF THE APP IN THE TOUR (js/sandbox.js) ═══════════════ */
 [data-copy] :is(#logoutBtn,#tourBtn,#authTourBtn,#modePill,#backToCloud){display:none!important}
 .copy-light{position:fixed;z-index:2400;pointer-events:none;border-radius:16px;box-shadow:0 0 0 3px var(--accent-cyan),0 0 0 200vmax rgba(20,14,6,.34)}
-.copy-hand{position:fixed;left:-13px;top:-13px;z-index:2450;width:26px;height:26px;pointer-events:none;border-radius:50%;background:rgba(26,138,125,.55);border:3px solid #fff;box-shadow:0 2px 10px rgba(0,0,0,.4)}
+.copy-hand{position:fixed;left:-4px;top:-2px;z-index:2450;pointer-events:none;filter:drop-shadow(0 2px 3px rgba(0,0,0,.45))}
+.copy-hand.writing{opacity:.25}
+.copy-hand svg{display:block;fill:#17130f;stroke:#fff;stroke-width:1.6;stroke-linejoin:round;transform-origin:15% 10%}
+.copy-press{position:fixed;z-index:2449;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;pointer-events:none;border:3px solid var(--accent-cyan);background:rgba(26,138,125,.18)}
+.copy-list{position:fixed;z-index:2440;padding:5px;border-radius:10px;border:1px solid var(--line);background:var(--paper);color:var(--text-primary);box-shadow:0 12px 34px rgba(0,0,0,.28);font-size:13.5px;pointer-events:none}
+.copy-list>div{padding:8px 12px;border-radius:6px}
+.copy-list>.on{font-weight:700}
+.copy-list>.copy-over{background:var(--accent-gradient);color:#fff}
+.copy-days{display:grid;grid-template-columns:repeat(7,34px);text-align:center;padding:10px}
+.copy-days strong{grid-column:1/-1;padding:2px 0 8px}
+.copy-days b{font-size:11px;color:var(--text-muted);padding-bottom:4px}
+.copy-days>div{padding:7px 0}
+.copy-ghost{position:fixed;left:0;top:0;z-index:2445;pointer-events:none}
+.copy-ghost>*{position:absolute;margin:0;rotate:2deg;box-shadow:var(--shadow-lift)}
+.copy-key{position:fixed;left:50%;bottom:26px;translate:-50% 0;z-index:2450;pointer-events:none;padding:12px 18px;border-radius:14px;background:rgba(23,19,15,.92);color:#fff;font-size:20px;font-weight:700;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+.copy-key kbd{display:inline-block;min-width:38px;padding:5px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.35);border-bottom-width:3px;background:#3a3026;color:#fff;font:inherit;text-align:center}
 
 /* ═══════════════ HOW TO USE TOUR (js/tour.js) ═══════════════ */
 /* Full screen over the app and its windows; messages (2500) and the boot screen (3000) stay above. */
@@ -1145,9 +1160,14 @@ html:has(.tour:not([hidden])){overflow:hidden} /* the page behind stays where it
 .tour-actions{margin-left:auto;display:flex;gap:8px}
 /* Back to front: the app, the dark that covers it at first, the 3D board, the chapters. */
 .tour-stage{flex:1;min-height:0;position:relative;overflow:clip;background:#17130f} /* clip: the copy, scrolling something into view, must not scroll the stage */
-.tour-camera,.tour-dark,.tour-3d,.tour-drawing,.tour-list{position:absolute;inset:0}
+.tour-camera,.tour-dark,.tour-curtain,.tour-3d,.tour-drawing,.tour-list{position:absolute;inset:0}
 .tour-camera iframe{display:block;width:100%;height:100%;border:0;background:var(--bg-deep)}
-.tour-dark,.tour-3d{pointer-events:none}
+.tour-dark,.tour-curtain,.tour-3d{pointer-events:none}
+.tour-curtain{opacity:0;z-index:1;display:grid;place-items:center;background:#17130f;color:#f3eadf;text-align:center;padding:20px}
+.tour-opens>*{display:block}
+.tour-opens small{font-size:14px;font-weight:700;color:#8fd3c7}
+.tour-opens strong{font-size:clamp(26px,4vw,42px);line-height:1.2;margin:8px 0 10px;text-wrap:balance}
+.tour-opens span{font-size:16px;line-height:1.5;color:#cbbfae;max-width:52ch;text-wrap:balance}
 .tour-dark{opacity:0;background:#17130f radial-gradient(ellipse 60% 62% at 50% 52%,#4a3a25,#2a2118 45%,#17130f 85%)}
 /* The 3D board of the sign-in page (js/scene.js), with one card on its way instead of many. */
 .tour-3d{opacity:0;perspective:1500px}
@@ -1171,6 +1191,14 @@ html:has(.tour:not([hidden])){overflow:hidden} /* the page behind stays where it
 .tour-controls{display:flex;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .tour .btn{min-height:40px;transition-property:transform,box-shadow,color,background-color,border-color} /* not visibility: it would come up a frame late, too late for the focus */
 .tour[data-done] .tour-hint{font-weight:700}
+.tour-progress{display:flex;gap:3px;flex-shrink:0;height:4px;padding:0 20px;background:#17130f;position:relative;z-index:1}
+.tour-progress i{flex:1;border-radius:2px;background:rgba(255,255,255,.16)}
+.tour-progress .over{background:rgba(143,211,199,.55)}
+.tour-progress .now{background:#8fd3c7}
+.tour-icon{width:44px;padding-inline:0;justify-content:center}
+.tour-speed{height:40px;padding:0 6px;border-radius:var(--radius-sm);border:1px solid var(--line);background:transparent;color:var(--text-primary);font:inherit;font-size:14px;font-weight:600}
+.tour-speed option{background:#17130f;color:#f3eadf}
+.tour-speed[hidden]{display:none}
 .tour:is([data-screen="list"],[data-screen="lost"]) .tour-controls{display:none}
 /* The chapters, over the app. */
 .tour-list{overflow-y:auto;display:flex;flex-direction:column;align-items:center;padding:28px 20px;background:var(--bg-deep);color:var(--text-primary);text-align:center}
@@ -1179,10 +1207,10 @@ html:has(.tour:not([hidden])){overflow:hidden} /* the page behind stays where it
 .tour-list h3{font-size:24px;font-weight:800;line-height:1.3;margin-bottom:18px}
 .tour-list>p:not(.tour-keys){max-width:46ch;line-height:1.55;color:var(--text-secondary)}
 .tour-chapters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:12px;width:100%;max-width:1160px}
-.tour-chapter{display:flex;gap:14px;align-items:flex-start;padding:16px;text-align:left;border-radius:var(--radius-lg);border:1px solid var(--line);background:var(--paper);color:var(--text-primary);box-shadow:var(--shadow-sm);transition:border-color .15s,box-shadow .15s}
-.tour-chapter:hover{border-color:var(--accent-cyan);box-shadow:var(--shadow-md)}
-.tour-chapter strong{display:block;font-size:16px}
+.tour-chapter{display:flex;gap:14px;align-items:flex-start;padding:16px;text-align:left;border-radius:var(--radius-lg);border:1px solid var(--line);background:var(--paper);color:var(--text-primary);box-shadow:var(--shadow-sm)}
+.tour-chapter h4{font-size:16px}
 .tour-chapter small{display:block;margin-top:3px;font-size:13.5px;line-height:1.45;color:var(--text-secondary)}
+.tour-chapter-ways{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .tour-chapter-mark{flex:none;width:30px;height:30px;border-radius:50%;background:var(--tint-accent);color:var(--ink-accent);font-weight:800;line-height:30px;text-align:center}
 .tour-chapter.done .tour-chapter-mark{background:var(--tint-good);color:var(--ink-good)}
 .tour-drawing{overflow:auto;background:var(--bg-deep);color:var(--text-primary);padding:22px 20px;display:grid;place-items:center}
@@ -1248,7 +1276,7 @@ html:has(.tour:not([hidden])){overflow:hidden} /* the page behind stays where it
 .tour-ways{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:22px}
 .tour-keys{display:none;justify-content:center;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-size:12.5px;line-height:20px;color:var(--text-secondary)}
 @media(hover:hover) and (pointer:fine){.tour-keys{display:flex}}
-@media(pointer:coarse){.tour .btn{min-height:44px}}
+@media(pointer:coarse){.tour :is(.btn,.tour-speed){min-height:44px}}
 @media(prefers-reduced-motion:reduce){.draw-cloud .moves,.tour-3d *,.tour-3d *::before,.tour-3d *::after{animation:none!important}.tour-3d .box.mover .front::after{display:none}}
 
 /* ═══════════════ 3D ON THE BOARD: only when something happens ═══════════════ */
@@ -1317,7 +1345,8 @@ html:has(.tour:not([hidden])){overflow:hidden} /* the page behind stays where it
   .tour-top{padding:8px 12px;gap:8px}
   .tour-brand strong{display:none}
   .tour-title{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .tour .btn{min-height:44px;padding-inline:12px}
+  .tour :is(.btn,.tour-speed){min-height:44px}
+  .tour .btn:not(.tour-icon){padding-inline:12px}
   .tour-foot{flex-direction:column;align-items:stretch;gap:8px;padding:10px 14px 14px}
   .tour-text{flex:none}
   .tour-drawing{padding:16px 12px}

@@ -7,6 +7,7 @@
  *   node tests/app/browser.test.mjs
  * Another browser: VERTEX_BROWSER=<path to chrome / msedge / chromium>
  */
+import { USES } from './tour-inventory.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -1752,16 +1753,16 @@ await test('UI-113 in the copy nobody can sign out, watch the tour again or reac
 });
 
 group('U20. How to Use tour');
-const tour = () => evaluate(`(() => { const t = document.getElementById('tour'); return { open: !t.hidden, screen: t.dataset.screen, at: t.dataset.at, done: !!t.dataset.done, away: !!t.dataset.away, paused: t.dataset.paused === 'true' }; })()`);
+const tour = () => evaluate(`(() => { const t = document.getElementById('tour'); return { open: !t.hidden, screen: t.dataset.screen, at: t.dataset.at, mode: t.dataset.mode, done: !!t.dataset.done, away: !!t.dataset.away, paused: t.dataset.paused === 'true' }; })()`);
 const T = name => `#tour [data-tour="${name}"]`;
 /** Is this button on the screen now? */
 const offered = name => evaluate(`!!document.querySelector('${T(name)}')?.checkVisibility()`);
 const press1 = async name => { ok(await offered(name), `no ${name} button`); await click(await centre(T(name))); };
 const clickNow = name => evaluate(`document.querySelector('${T(name)}').click()`); // press1() ends animations first
 /** Waits until the tour stands at this screen (and scene or step). It plays on meanwhile, as it does for people. */
-async function tourAt(screen, at = '', done = false) {
+async function tourAt(screen, at = '', done = false, ms = 25000) {
   let now;
-  for (const end = Date.now() + 15000; Date.now() < end; await sleep(30)) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(30)) {
     now = await tour();
     if (now.screen === screen && now.at === at && (!done || now.done)) return;
   }
@@ -1774,18 +1775,23 @@ const usableParts = () => evaluate(`[...document.body.children].filter(e => !e.i
 async function signOut() { await evaluate(`document.getElementById('logoutBtn').click()`); await until(`document.getElementById('authView').classList.contains('active')`, 'the sign-in page'); await settle(); }
 async function signInDemo() { await evaluate(`document.getElementById('demoBtn').click()`); await until(`document.getElementById('appView').classList.contains('active')`, 'the demo sign-in'); await settle(); }
 /** press() (from U8) does not end animations as key() does, so the opening is still playing afterwards. */
-const openFilm = async () => { await freshBoard(); await noToasts(); await press('h', 'KeyH', 72); };
+const openFilm = async () => { await freshBoard(); await noToasts(); await press('h', 'KeyH', 72); await speed(1); };
 /** Straight to the chapters. */
 const toList = async () => { await clickNow('chapters'); await tourAt('list'); await settle(); };
 const openList = async () => { await openFilm(); await toList(); };
-const STEPS = 10;
-/** From the chapters to step n of Your board, by the buttons alone. */
+const STEPS = 14;
+/** How fast the tour plays. Faster than anybody can choose: the tests watch it to the end. */
+const speed = rate => evaluate(`(() => { const s = document.querySelector('.tour-speed'); if (![...s.options].some(o => o.value === '${rate}')) s.add(new Option('${rate}×', '${rate}')); s.value = '${rate}'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+const tryIt = id => evaluate(`document.querySelector('#tour [data-tour="chapter-try"][data-chapter="${id}"]').click()`);
+/** From the chapters to step n of Your board, to do it yourself, by the buttons alone. */
 async function toStep(n) {
-  await clickNow('chapter');
+  await tryIt('board');
   for (let i = 1; i < n; i++) { await tourAt('step', `board/${i}`); await evaluate(`document.querySelector('${T('skip')}:not([hidden]), ${T('next')}:not([hidden])').click()`); }
   await tourAt('step', `board/${n}`);
-  await sleep(400); // the copy has drawn the step and a window in it has given its first field the focus
+  await onStage(); // and a window in the copy has given its first field the focus
 }
+/** Waits until a step to do yourself is there, lit, with nothing in front of it. */
+const onStage = async () => { await sleep(350); await until(`getComputedStyle(document.querySelector('.tour-curtain')).opacity === '0' && !!document.querySelector('#tour iframe').contentDocument.querySelector('.copy-light')?.checkVisibility()`, 'the step to be on the stage').catch(() => {}); await sleep(450); };
 /** The middle of an element in the copy, as seen on the whole page. */
 async function centreIn(selector) {
   const inner = await inCopy(`(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r && r.width ? { x: r.left + r.width / 2, y: r.top + Math.min(24, r.height / 2) } : null; })()`);
@@ -1794,9 +1800,9 @@ async function centreIn(selector) {
   return { x: Math.round(inner.x + frame.x), y: Math.round(inner.y + frame.y) };
 }
 const offer = () => inCopy(`(() => { const t = TaskManager.getAll().find(t => t.title === 'Send the offer'); return t ? [t.status, t.priority, !!t.dueDate, TaskManager.getComments(t.id).length] : null; })()`);
-/** Marks the card "Send the offer", so that it can be pointed at. */
+/** Marks the card "Send the offer", so that it can be pointed at, and brings it into view. */
 const OFFER = '#board .task-card[data-offer]';
-const markOffer = () => inCopy(`(() => { const t = TaskManager.getAll().find(t => t.title === 'Send the offer'); [...document.querySelectorAll('#board .task-card')].find(c => c.dataset.taskId === t.id).dataset.offer = ''; })()`);
+const markOffer = () => inCopy(`(() => { const t = TaskManager.getAll().find(t => t.title === 'Send the offer'); const card = [...document.querySelectorAll('#board .task-card')].find(c => c.dataset.taskId === t.id); card.scrollIntoView({ block: 'center', behavior: 'instant' }); card.dataset.offer = ''; })()`);
 async function phone() { await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true }); await send('Emulation.setTouchEmulationEnabled', { enabled: true }); await settle(); }
 async function phoneOff() { await send('Emulation.setTouchEmulationEnabled', { enabled: false }); await send('Emulation.clearDeviceMetricsOverride'); await settle(); }
 async function tap(at) { await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }); await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(400); await settle(); }
@@ -1861,101 +1867,132 @@ await test('UI-51 while the tour is open the app behind it takes no keys and no 
   } finally { await evaluate(`Tour.close(); document.getElementById('shareModal').inert = false; document.querySelectorAll('.context-menu').forEach(m => m.remove())`); }
 });
 
-await test('UI-52 Next and "Do it for me" alone lead through the whole chapter; a skipped step does not spoil the ones after it', async () => {
-  try {
-    await openList();
-    const steps = await evaluate(`history.length`);
-    eq(await evaluate(`TourSteps.CHAPTERS.map(c => [c.id, c.steps.length])`), [['board', STEPS], ['day', 7], ['share', 6], ['company', 10], ['find', 6], ['account', 5], ['everywhere', 4]]);
-    await clickNow('chapter');
-    const asked = [];
-    for (let i = 1; i <= STEPS; i++) {
-      await tourAt('step', `board/${i}`); await sleep(350);
-      ok(await inCopy(`(() => { const r = document.querySelector('.copy-light')?.getBoundingClientRect(); return !!r && r.width > 30 && r.height > 20 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; })()`), `step ${i}: nothing is lit`);
-      if (!(await offered('do'))) { await clickNow('next'); continue; }
-      asked.push(i);
-      await clickNow('do'); await tourAt('step', `board/${i}`, true);
-      if (i === 2) eq(await offer(), ['todo', 'high', true, 0]);
-      if (i === 3) eq(await offer(), ['inprogress', 'high', true, 0]);
-      if (i === 5) eq(await offer(), ['inprogress', 'high', true, 1]);
-    } // after a done step the tour goes on by itself
-    eq(asked, [2, 3, 4, 5, 9]);
-    await tourAt('list');
-    eq(await evaluate(`[document.querySelector('.tour-chapter').classList.contains('done'), history.length]`), [true, steps]);
-
-    // Straight to the later steps, and backwards: each puts in place what it needs.
-    await key('Escape'); await openList(); await toStep(5);
-    await clickNow('do'); await tourAt('step', 'board/5', true); await tourAt('step', 'board/6');
-    await clickNow('back'); await clickNow('back'); await clickNow('back'); await tourAt('step', 'board/3'); await sleep(300);
+await test('UI-52 trying it: Next and "Show me" alone lead through both board chapters; a skipped step does not spoil the ones after it', async () => {
+  await leavesNothing(async () => {
+    await speed(6);
+    eq(await evaluate(`TourSteps.CHAPTERS.map(c => [c.id, c.steps.length])`), [['board', STEPS], ['cards', 10], ['day', 13], ['share', 19], ['company', 16], ['work', 16], ['find', 11], ['account', 10], ['everywhere', 4]]);
+    await through('board', [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], {
+      3: [`(() => { const t = ${taskIn('Send the offer')}; return [t.status, t.priority, !!t.dueDate]; })()`, ['todo', 'high', true]],
+      7: [`(() => { const t = ${taskIn('Write the weekly report')}; return [t.status, t.priority, t.repeat, !!t.reminder]; })()`, ['inprogress', 'high', 'weekly', true]],
+      9: [`${taskIn('Plan team offsite')}.status`, 'inprogress'],
+      11: [`TaskManager.getComments(${taskIn('Send the offer')}.id).length`, 1],
+      12: [`${taskIn('Send the offer')}.priority`, 'critical'],
+      13: [`TaskManager.getAll().filter(t => t.title === 'Write the weekly report').map(t => t.status).sort()`, ['done', 'todo']],
+      14: [`[!!${taskIn('Send the offer')}, document.querySelectorAll('.modal-overlay.active, .confirm-overlay.active').length]`, [true, 0]]
+    });
+    await through('cards', [1, 2, 4, 5, 6, 7, 8, 9, 10], {
+      2: [`TaskManager.getChildren(${taskIn('Plan team offsite')}.id).length`, 2],
+      6: [`TaskManager.getAll().filter(t => t.title.startsWith('Renew passport')).length`, 2],
+      9: [`ProjectManager.getPersonal().map(p => p.name)`, ['Personal Goals', 'Garden']],
+      10: [`ProjectManager.getPersonal().map(p => p.name)`, ['Personal Goals']]
+    });
+    // Straight to a later step, and backwards: the steps before are done for it, unseen.
+    await toStep(12); await clickNow('do'); await tourAt('step', 'board/12', true); eq((await offer()).slice(1), ['critical', true, 1]);
+    await tourAt('step', 'board/13');
+    await clickNow('back'); await clickNow('back'); await clickNow('back'); await tourAt('step', 'board/10'); await sleep(900);
+    eq(await offer(), ['inprogress', 'high', true, 0], 'what comes later is there already');
+    await clickNow('do'); await tourAt('step', 'board/10', true);
+    // Begun by yourself, then shown: from the start of the step again, not on top of what you did.
+    await toList(); await toStep(3); await click(await centreIn('[data-focus-key="quick-todo"]')); await type('Half a sen');
     await clickNow('do'); await tourAt('step', 'board/3', true);
-  } finally { await evaluate(`Tour.close()`); }
+    eq(await inCopy(`TaskManager.getByProject(ProjectManager.getActive()).length`), 4);
+  });
 });
 
-await test('UI-54 with the mouse: type in the copy, drag the card, open it, post a comment, press Undo', async () => {
+await test('UI-54 with the mouse: type in the copy, press Start on a card, drag one, open it, post a comment, delete and Undo', async () => {
   try {
-    await openList(); await toStep(2);
-    await click(await centreIn('[data-focus-key="quick-todo"]')); await type('Send the offer friday !high'); await key('Enter');
-    await tourAt('step', 'board/3'); await sleep(400); await markOffer();
-    await drag(await centreIn(OFFER), await centreIn('#board .column[data-status="inprogress"] .column-body'));
-    await tourAt('step', 'board/4'); eq((await offer())[0], 'inprogress'); await sleep(700); await markOffer();
-    await click(await centreIn(`${OFFER} .task-card-title`));
-    await tourAt('step', 'board/5'); await sleep(400);
-    await click(await centreIn('#commentInput')); await type('On my way'); await click(await centreIn('#commentPost'));
-    await tourAt('step', 'board/6'); eq((await offer())[3], 1);
-    for (const i of [7, 8, 9]) { await press1('next'); await tourAt('step', `board/${i}`); await sleep(400); }
-    await click(await centreIn('.toast-action'));
-    await tourAt('step', 'board/9', true); await tourAt('step', 'board/10');
+    await openList(); await toStep(1);
+    await clickIn('#sidebarNav .project-item[href*="board"]:not(.active)');
+    if (!(await tour()).done) await inCopy(`[...document.querySelectorAll('#sidebarNav .project-item')].find(a => a.textContent.includes('Personal Goals')).click()`);
+    await tourAt('step', 'board/2'); await sleep(300); await clickNow('next'); await tourAt('step', 'board/3'); await sleep(600);
+    await clickIn('[data-focus-key="quick-todo"]'); await type('Send the offer friday !high'); await key('Enter');
+    await didIt('board', 3);
+    await clickNow('chapters'); await tourAt('list'); await settle(); await toStep(8); await sleep(900); await markOffer();
+    await point(await centreIn(OFFER)); await sleep(500); await clickIn(`${OFFER} [data-card-action="start"]`);
+    await tourAt('step', 'board/9'); eq((await offer())[0], 'inprogress'); await sleep(700);
+    await inCopy(`[...document.querySelectorAll('#board .task-card')].find(c => c.textContent.includes('Plan team offsite')).dataset.plan = ''`);
+    await drag(await centreIn('#board [data-plan]'), await centreIn('#board .column[data-status="inprogress"] .column-body'));
+    await tourAt('step', 'board/10'); await sleep(700); await markOffer();
+    await clickIn(`${OFFER} .task-card-title`);
+    await tourAt('step', 'board/11'); await sleep(400);
+    await clickIn('#commentInput'); await type('On my way'); await clickIn('#commentPost');
+    await tourAt('step', 'board/12'); eq((await offer())[3], 1);
+    await clickNow('skip'); await tourAt('step', 'board/13'); await clickNow('skip'); await tourAt('step', 'board/14'); await sleep(900); await markOffer();
+    await point(await centreIn(OFFER)); await sleep(400); await clickIn(`${OFFER} .task-card-menu`); await clickIn('.context-menu [data-menu="delete"]'); await clickIn('#confirmOk');
+    eq(await offer(), null); await sleep(300);
+    await inCopy(`document.querySelectorAll('.toast.has-action').forEach((t, i, all) => { if (i === all.length - 1) t.dataset.mine = ''; })`);
+    await clickIn('[data-mine] .toast-action');
+    await didIt('board', 14); ok(await offer());
   } finally { await evaluate(`Tour.close()`); }
 });
 
-await test('UI-55 with the keyboard alone, from H to the end of the chapter', async () => {
+await test('UI-55 with the keyboard alone, from H into the steps, and out of the copy again', async () => {
   try {
     await openFilm(); await sleep(100);
-    await key('Tab'); eq(await focused(), 'chapters'); await key('Enter'); await tourAt('list');
+    await until(`[...document.querySelectorAll('#tour button')].some(b => b.checkVisibility())`, 'the buttons');
+    for (let i = 0; i < 6 && await focused() !== 'chapters'; i++) await key('Tab');
+    eq(await focused(), 'chapters'); await key('Enter'); await tourAt('list');
     // The next chapter you have not done has the focus. Earlier tests may have done some; back to the first with Shift+Tab.
-    for (let i = 0; i < 8 && await evaluate(`document.activeElement.dataset.chapter`) !== 'board'; i++) await key('Tab', 8);
-    eq(await evaluate(`document.activeElement.dataset.chapter`), 'board'); await key('Enter');
-    await tourAt('step', 'board/1'); await sleep(350); eq(await focused(), 'next'); await key('Enter');
-    await tourAt('step', 'board/2'); await sleep(400); await type('Send the offer friday !high'); await key('Enter');
-    await tourAt('step', 'board/3'); await sleep(400); await key('ArrowRight', 8);
-    await tourAt('step', 'board/4'); await sleep(700); await key('Enter');
-    await tourAt('step', 'board/5'); await sleep(400); await type('On my way'); await key('Tab'); await key('Enter');
-    await tourAt('step', 'board/6'); await sleep(500); eq((await offer()).slice(0, 1).concat((await offer())[3]), ['inprogress', 1]);
-    for (const i of [7, 8, 9]) { eq(await focused(), 'next', `step ${i - 1}`); await key('Enter'); await tourAt('step', `board/${i}`); await sleep(500); }
+    const on = () => evaluate(`[document.activeElement.dataset.tour, document.activeElement.dataset.chapter].join()`);
+    for (let i = 0; i < 30 && await on() !== 'chapter-try,board'; i++) await key('Tab', 8);
+    eq(await on(), 'chapter-try,board'); await key('Enter');
+    await tourAt('step', 'board/1'); await sleep(900); await key('Enter');
+    await tourAt('step', 'board/2'); await sleep(500); eq(await focused(), 'next'); await key('Enter');
+    await tourAt('step', 'board/3'); await sleep(700); await type('Send the offer friday !high'); await key('Enter');
+    await tourAt('step', 'board/4'); await sleep(700); await key('Enter'); await sleep(400); await type('Write the weekly report'); await key('Tab'); await type('In three lines');
+    await tourAt('step', 'board/5'); await sleep(500); await key('ArrowDown'); await key('Tab'); await key('ArrowDown');
+    await tourAt('step', 'board/6'); await sleep(500);
+    await clickNow('skip'); // a date field takes the keys of the browser's language
+    await tourAt('step', 'board/7'); await sleep(1200); for (let i = 0; i < 3; i++) await key('ArrowDown');
+    for (let i = 0; i < 4 && await inCopy(`document.activeElement.id`) !== 'taskModalSave'; i++) await key('Tab');
     await key('Enter');
-    await tourAt('step', 'board/10'); await sleep(500); eq(await focused(), 'next'); await key('ArrowLeft');
-    await tourAt('step', 'board/9'); await sleep(400);
-    // Out of the copy again, backwards and forwards.
+    await tourAt('step', 'board/8'); await sleep(700); await key('ArrowRight', 8);
+    await tourAt('step', 'board/9'); await sleep(700); await key('ArrowRight', 8);
+    await tourAt('step', 'board/10'); await sleep(700); await key('Enter');
+    await tourAt('step', 'board/11'); await sleep(500); await type('On my way'); await key('Tab'); await key('Enter');
+    await tourAt('step', 'board/12'); eq(await offer(), ['inprogress', 'high', true, 1]); await sleep(500);
+    // Out of the copy again.
     let out = false;
     for (let i = 0; i < 60 && !out; i++) { await key('Tab'); out = await evaluate(`!!document.activeElement.closest('#tour .tour-foot, #tour .tour-top')`); }
     ok(out, 'Tab does not lead out of the copy');
+    await evaluate(`document.querySelector('${T('back')}').focus()`); await key('ArrowLeft'); await tourAt('step', 'board/11');
   } finally { await evaluate(`Tour.close()`); }
 });
 
-await test('UI-56 on a phone: tap the line and type, tap the card and Start, open it, post, Undo; every button is big enough to tap', async () => {
+/** Brings it into view in the copy, as a finger would, and taps it. */
+async function tapIn(selector) { await inCopy(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center', behavior: 'instant' })`); await sleep(150); await tap(await centreIn(selector)); }
+
+await test('UI-56 on a phone: open the sidebar, tap the line and type, tap the card and Start, open it, post; every button is big enough to tap', async () => {
   try {
     await phone(); await openList();
-    const small = async () => eq(await evaluate(`[...document.querySelectorAll('#tour button')].filter(b => b.checkVisibility() && b.getBoundingClientRect().height < 44).map(b => b.textContent.trim())`), [], 'too small to tap');
-    await small(); await sleep(450); await tap(await centre('.tour-chapter')); // a tap right after another is taken for a stray one
-    await tourAt('step', 'board/1'); await small();
-    await sleep(500); await tap(await centre(T('next')));
-    await tourAt('step', 'board/2'); await sleep(400); await small();
+    const small = async () => eq(await evaluate(`[...document.querySelectorAll('#tour :is(button, select)')].filter(b => b.checkVisibility() && (b.getBoundingClientRect().height < 44 || b.getBoundingClientRect().width < 44)).map(b => b.dataset.tour || b.className)`), [], 'too small to tap');
+    await small(); await sleep(450); await tap(await centre('.tour-chapter [data-tour="chapter"]')); // a tap right after another is taken for a stray one
+    await tourAt('step', 'board/1'); eq((await tour()).mode, 'watch'); await small(); await sleep(450); await tap(await centre(T('try')));
+    await until(`document.getElementById('tour').dataset.mode === 'try'`, 'your turn'); await small(); await sleep(900);
+    await tapIn('#menuToggle'); await sleep(300);
+    await inCopy(`[...document.querySelectorAll('#sidebarNav .project-item')].find(a => a.textContent.includes('Personal Goals')).dataset.goals = ''`);
+    await tapIn('[data-goals]');
+    await tourAt('step', 'board/2'); await sleep(450); await tap(await centre(T('next')));
+    await tourAt('step', 'board/3'); await sleep(900);
     ok(/tap/.test(await evaluate(`document.querySelector('.tour-hint').textContent`)), 'the hint speaks of a mouse');
-    await tap(await centreIn('[data-focus-key="quick-todo"]')); await type('Send the offer friday !high'); await key('Enter');
-    await tourAt('step', 'board/3'); await sleep(500); await markOffer(); await tap(await centreIn(OFFER));
+    await tapIn('[data-focus-key="quick-todo"]'); await type('Send the offer friday !high'); await key('Enter');
+    await tourAt('step', 'board/4'); for (const i of [5, 6, 7, 8]) { await sleep(450); await tap(await centre(T('skip'))); await tourAt('step', `board/${i}`); }
+    await sleep(900); await markOffer(); await tapIn(OFFER);
     eq([(await tour()).away, await inCopy(`ModalController.isDetailOpen()`)], [false, true], 'the way to Start counts as going astray');
-    await tap(await centreIn('[data-detail-action="start"]'));
-    await tourAt('step', 'board/4'); eq((await offer())[0], 'inprogress'); await sleep(700); await markOffer(); await tap(await centreIn(OFFER));
-    await tourAt('step', 'board/5'); await sleep(500); await tap(await centreIn('#commentInput')); await type('On my way'); await tap(await centreIn('#commentPost'));
-    await tourAt('step', 'board/6'); eq((await offer())[3], 1);
-    for (const i of [7, 8, 9]) { await sleep(450); await tap(await centre(T('next'))); await tourAt('step', `board/${i}`); }
-    await sleep(400); await tap(await centreIn('.toast-action')); await tourAt('step', 'board/10');
+    await inCopy(`document.querySelector('[data-detail-action="start"]').scrollIntoView({ block: 'center' })`); await sleep(300);
+    await tapIn('[data-detail-action="start"]');
+    await tourAt('step', 'board/9'); eq((await offer())[0], 'inprogress'); await sleep(500);
+    eq([await offered('skip'), await offered('next'), /drag/.test(await evaluate(`document.querySelector('.tour-hint').textContent`))], [false, true, false], 'dragging is asked of a finger');
+    await tap(await centre(T('next'))); await tourAt('step', 'board/10'); await sleep(900); await markOffer(); await tapIn(OFFER);
+    await tourAt('step', 'board/11'); await sleep(500); await tapIn('#commentInput'); await type('On my way'); await tapIn('#commentPost');
+    await tourAt('step', 'board/12'); eq((await offer())[3], 1);
   } finally { await evaluate(`Tour.close()`); await phoneOff(); }
 });
 
 /** Where every animation of the tour stands, and (with the app) those of the copy. */
 const clock = (withApp = true) => evaluate(`[document, ${withApp} && document.querySelector('#tour iframe')?.contentDocument].filter(Boolean).flatMap(d => d.getAnimations()).filter(a => a.effect?.target && (a.effect.target.ownerDocument !== document || a.effect.target.closest('#tour'))).map(a => [a.playState, Math.round(a.currentTime)]).join()`);
 
-await test('UI-57 the overview runs by itself to the chapters, and stands still, the app in it too, while paused or hidden', async () => {
+await test('UI-57 it plays by itself, and stands still, the app in it too, while paused or hidden', async () => {
   try {
     await openFilm(); eq((await tour()).screen, 'open');
     await press(' ', 'Space', 32);
@@ -1965,22 +2002,58 @@ await test('UI-57 the overview runs by itself to the chapters, and stands still,
     let still = await clock(false); await sleep(400);
     ok(still && await clock(false) === still, 'something moved while paused');
     await clickNow('pause'); await sleep(200);
-    ok(!(await tour()).paused && await clock(false) !== still, 'the film did not go on');
-    for (const scene of ['board', 'day', 'share', 'approve', 'load']) {
-      await tourAt('film', scene);
-      if (scene === 'board') {
-        await until(`!!document.querySelector('#tour iframe').contentDocument.querySelector('.copy-hand')`, 'the hand');
-        await evaluate(`Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange'))`);
-        eq((await tour()).paused, true, 'it plays in a hidden tab');
-        await sleep(150); still = await clock(); await sleep(400);
-        ok(still && await clock() === still, 'something moved in a hidden tab');
-        await evaluate(`delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))`);
-        eq((await tour()).paused, false);
-      }
-      await until(`document.querySelector('#tour').dataset.at !== '${scene}'`, `the end of ${scene}`);
-    }
-    await tourAt('list');
+    ok(!(await tour()).paused && await clock(false) !== still, 'it did not go on');
+    await tourAt('step', 'board/1'); eq((await tour()).mode, 'watch');
+    await until(`!!document.querySelector('#tour iframe').contentDocument.querySelector('.copy-hand')`, 'the pointer');
+    await evaluate(`Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+    eq((await tour()).paused, true, 'it plays in a hidden tab');
+    await sleep(150); still = await clock(); await sleep(400);
+    ok(still && await clock() === still, 'something moved in a hidden tab');
+    await evaluate(`delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))`);
+    eq((await tour()).paused, false);
+    await tourAt('step', 'board/2');
   } finally { await evaluate(`delete document.hidden; Tour.close()`); }
+});
+
+await test('UI-67 a person\'s speed: a line is typed letter by letter, a caption stays long enough to read, and the speed you choose counts at once', async () => {
+  try {
+    await openFilm(); await clickNow('skip'); await tourAt('step', 'board/1');
+    await clickNow('on'); await tourAt('step', 'board/2'); const began = Date.now(); await tourAt('step', 'board/3');
+    const words = await evaluate(`[].concat(TourSteps.CHAPTERS[0].steps[1].say)[0].split(' ').length`);
+    ok(Date.now() - began > words * 330, `${words} words in ${Date.now() - began} ms`);
+    const field = `document.querySelector('#board [data-quick-add="todo"] .quick-add-input').value.length`;
+    const until1 = async n => { for (const end = Date.now() + 9000; Date.now() < end; await sleep(10)) if (await inCopy(field) >= n) return Date.now(); throw new Error('nothing is typed'); };
+    const slow = -(await until1(2)) + await until1(12);
+    ok(slow > 800 && slow < 2500, `ten letters in ${slow} ms`);
+    eq(await evaluate(`[...document.querySelector('.tour-speed').options].map(o => o.text + (o.selected ? ' *' : ''))`), ['0.5×', '0.75×', '1× *', '1.5×', '2×']);
+    await clickNow('back'); await tourAt('step', 'board/2'); await clickNow('on'); await tourAt('step', 'board/3');
+    await speed(2); const fast = -(await until1(2)) + await until1(12);
+    ok(fast < slow * .8, `at double speed: ${fast} ms, before ${slow} ms`);
+    // The arrow keys belong to the list of speeds while it has the focus.
+    await evaluate(`document.querySelector('.tour-speed').focus()`); await key('ArrowLeft'); eq((await tour()).at, 'board/3');
+  } finally { await evaluate(`Tour.close()`); }
+});
+
+await test('UI-68 left alone it plays every chapter to the end, one after the other, each under its title, and really uses what the inventory says it shows', async () => {
+  const shown = USES.filter(u => u.step);
+  ok(shown.length > 80);
+  await leavesNothing(async () => {
+    await inCopy(`window.said = []; const { error, warn } = console; console.error = (...a) => { said.push(a.join(' ')); error(...a); }; console.warn = (...a) => { said.push(a.join(' ')); warn(...a); }`);
+    await evaluate(`window.tourSaid = []; window.realWarn = [console.warn, console.error]; console.warn = (...a) => tourSaid.push(a.map(String).join(' ')); console.error = console.warn; window.tourTitles = []; window.titleWatch = new MutationObserver(() => { const t = document.querySelector('.tour-opens strong')?.textContent; if (t && tourTitles.at(-1) !== t) tourTitles.push(t); }); titleWatch.observe(document.querySelector('.tour-opens'), { childList: true })`);
+    // What is pressed, typed in, chosen or dropped in the copy, and during which step.
+    await inCopy(`window.used = []; for (const type of ['click', 'input', 'change', 'keydown', 'drop', 'contextmenu']) document.addEventListener(type, e => { if (e.target.closest) used.push([parent.document.getElementById('tour').dataset.at, type, e.key || '', ${JSON.stringify(shown.flatMap(u => u.uses).filter(u => /^[#.[]/.test(u)))}.filter(s => e.target.closest(s))]); }, true)`);
+    await clickNow('replay'); await speed(12);
+    for (const { id, n } of await evaluate(`TourSteps.CHAPTERS.map(c => ({ id: c.id, n: c.steps.length }))`)) await tourAt('step', `${id}/${n}`, false, 120000);
+    await tourAt('list');
+    eq(await evaluate(`[tourSaid, tourTitles.length, document.querySelectorAll('.tour-chapter.done').length]`), [[], 9, 9]);
+    eq(await inCopy(`said`), []);
+    const used = await inCopy(`used`);
+    const KEYS = { 'Esc': 'Escape', '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown' };
+    const isKey = (what, key) => what.split(' ').slice(1).filter(k => !['Ctrl', 'Shift', 'G'].includes(k)).some(k => (KEYS[k] || k.toLowerCase()) === key);
+    const did = (at, what) => used.some(([where, type, key, on]) => where === at && (what.startsWith('drag') ? type === 'drop' : what === 'right-click' ? type === 'contextmenu' : what.startsWith('key ') ? type === 'keydown' && isKey(what, key) : on.includes(what)));
+    eq(shown.filter(u => !u.uses.some(what => did(u.step, what))).map(u => `${u.step}: ${u.name}`), [], 'said to be shown, but not used there');
+    if (process.env.VERTEX_TOUR_UNUSED) console.log(shown.flatMap(u => u.uses.filter(what => /^[#.[]/.test(what) && !used.some(([, , , on]) => on.includes(what)))).join('\n'));
+  }).finally(() => evaluate(`window.titleWatch?.disconnect(); if (window.realWarn) [console.warn, console.error] = realWarn`));
 });
 
 await test('UI-58 fast skipping and closing halfway leave one screen, no copy and no running animation', async () => {
@@ -1996,39 +2069,41 @@ await test('UI-58 fast skipping and closing halfway leave one screen, no copy an
     await openFilm(); await settle(); await sleep(100); await evaluate(`Tour.close(); letGo()`); await sleep(1500);
     eq(await evaluate(`[document.querySelectorAll('iframe').length, tourErrors]`), [0, []], 'closed while waiting for the copy');
     await evaluate(`window.fetch = realFetch`);
-    await openFilm(); await clickNow('skip'); await tourAt('film', 'board');
-    await until(`document.querySelector('#tour iframe').contentDocument.querySelectorAll('#board .task-card').length > 3`, 'the first scene after a skipped opening', 3000);
-    for (let i = 0; i < 4; i++) { await clickNow('next'); await sleep(40); }
-    await tourAt('film', 'load'); await clickNow('back'); await clickNow('back'); await tourAt('film', 'share'); await sleep(900);
-    eq([(await tour()).at, await inCopy(`[Router.parse().view, document.querySelectorAll('.copy-hand').length <= 1]`)], ['share', ['board', true]]);
+    await openFilm(); await clickNow('skip'); await tourAt('step', 'board/1');
+    await until(`document.querySelector('#tour iframe').contentDocument.querySelectorAll('#board .task-card').length > 3`, 'the first step after a skipped opening', 3000);
+    for (let i = 0; i < 9; i++) { await clickNow('on'); await sleep(40); }
+    await tourAt('step', 'board/10'); await clickNow('back'); await clickNow('back'); await tourAt('step', 'board/8'); await sleep(900);
+    eq([(await tour()).at, await offer(), await inCopy(`[Router.parse().view, document.querySelectorAll('.copy-hand').length <= 1]`)], ['board/8', ['todo', 'high', true, 0], ['board', true]]);
     await clickNow('chapters'); await tourAt('list'); await sleep(400);
     eq(await inCopy(`document.querySelectorAll('.copy-hand, .copy-light, .modal-overlay.active').length`), 0);
     // Do it for me, and away in the middle of it.
-    await toStep(2); await clickNow('do'); await sleep(300); await clickNow('chapters'); await tourAt('list'); await sleep(2600);
+    await toStep(3); await clickNow('do'); await sleep(300); await clickNow('chapters'); await tourAt('list'); await sleep(2600);
     eq(await offer(), null, 'the hand went on after its step');
     await evaluate(`Tour.close()`);
     eq(await evaluate(`tourErrors`), []);
   } finally { await evaluate(`Tour.close(); if (window.realFetch) window.fetch = realFetch`); }
 });
 
-await test('UI-59 with reduced motion nothing moves or goes on by itself: each scene and each done step waits for Next', async () => {
+await test('UI-59 with reduced motion nothing moves or goes on by itself: each step shows what came of it, says how, and waits for Next', async () => {
   try {
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await openFilm();
     eq([await focused(), await offered('pause'), await evaluate(`document.getAnimations().filter(a => a.effect?.target?.closest?.('#tour') && a.effect.getTiming().duration > 0).length`)], ['next', false, 0]);
-    for (const scene of ['board', 'day', 'share', 'approve', 'load']) {
-      await key('Enter'); await tourAt('film', scene); await sleep(300);
-      eq([(await tour()).at, await focused(), await inCopy(`document.querySelectorAll('.copy-hand').length`)], [scene, 'next', 0]);
+    for (let i = 1; i <= STEPS; i++) {
+      await key('Enter'); await tourAt('step', `board/${i}`); await sleep(500);
+      eq([(await tour()).at, await focused(), await offered('pause'), await inCopy(`[document.querySelectorAll('.copy-hand').length, !!document.querySelector('.copy-light')?.checkVisibility(), document.querySelectorAll('.toast').length < 4]`)], [`board/${i}`, 'next', false, [0, true, true]]);
+      if (i === 3) { eq((await offer())?.[0], 'todo', 'the result is not there'); ok(/^How: type/.test(await evaluate(`document.querySelector('.tour-hint').textContent`))); }
     }
-    await key('Enter'); await tourAt('list'); await toStep(2); await key('Enter'); await sleep(200);
+    eq(await offer(), ['inprogress', 'critical', true, 1], 'at the end of the chapter');
+    await toList(); await toStep(3); await key('Enter'); await sleep(200);
     eq((await tour()).done, false, 'an empty line counts');
-    await clickNow('do'); await tourAt('step', 'board/2', true); await sleep(2000);
-    eq([(await tour()).at, await focused()], ['board/2', 'next'], 'it went on by itself');
-    await key('Enter'); await tourAt('step', 'board/3');
+    await clickNow('do'); await tourAt('step', 'board/3', true); await sleep(2000);
+    eq([(await tour()).at, await focused()], ['board/3', 'next'], 'it went on by itself');
+    await key('Enter'); await tourAt('step', 'board/4');
   } finally { await evaluate(`Tour.close()`); await send('Emulation.setEmulatedMedia', { features: [] }); }
 });
 
-await test('UI-60 the opening\'s 3D board swings flat into the app, its boxes stay 3D, and the camera moves over the app', async () => {
+await test('UI-60 the opening\'s 3D board swings flat into the app, and its boxes stay 3D', async () => {
   try {
     await openFilm();
     eq(await evaluate(`[document.querySelectorAll('#tour .tour-3d .scene-world').length, document.querySelectorAll('#authScene .scene-world').length]`), [1, 1]);
@@ -2039,12 +2114,8 @@ await test('UI-60 the opening\'s 3D board swings flat into the app, its boxes st
     const end = await evaluate(`(() => { const c = document.querySelector('.tour-camera'); c.getAnimations().forEach(a => a.pause()); c.getAnimations().forEach(a => { a.currentTime = a.effect.getComputedTiming().endTime - .01; });
       const a = c.getBoundingClientRect(), b = c.parentElement.getBoundingClientRect(); const off = ['left', 'top', 'right', 'bottom'].map(k => Math.abs(a[k] - b[k])); c.getAnimations().forEach(x => x.play()); return Math.max(...off); })()`);
     ok(end < 3, `the app is ${end}px off its place`);
-    await tourAt('film', 'board');
-    eq(await evaluate(`document.querySelector('.tour-3d').innerHTML`), '', 'the 3D board is still there');
-    const camera = () => evaluate(`document.querySelector('.tour-camera').style.transform`);
-    await until(`document.querySelector('.tour-camera').style.transform.includes('scale')`, 'the camera'); const near = await camera();
-    await until(`document.querySelector('.tour-camera').style.transform !== ${JSON.stringify(near)}`, 'the camera to move on');
-    await clickNow('chapters'); await tourAt('list'); eq(await camera(), '');
+    await tourAt('step', 'board/1');
+    eq(await evaluate(`[document.querySelector('.tour-3d').innerHTML, document.querySelector('.tour-camera').style.transform]`), ['', ''], 'the 3D board is still there');
   } finally { await evaluate(`Tour.close()`); }
 });
 
@@ -2053,7 +2124,7 @@ const ways = () => evaluate(`[...document.querySelectorAll('#tour .tour-ways [da
 await test('UI-61 beside the chapters it offers what fits: your board when signed in, which then has the focus, an account or the demo when not', async () => {
   try {
     await openList();
-    eq(await ways(), ['Go to my board', 'Watch the intro again']);
+    eq(await ways(), ['Go to my board', 'Watch everything from the start']);
     await press1('board'); eq([(await tour()).open, await focused(), await inertParts()], [false, 'board', []], 'from the board');
     await evaluate(`Router.go('today')`); await until(`document.body.dataset.view === 'today'`, 'Today');
     await key('h'); await toList();
@@ -2062,12 +2133,12 @@ await test('UI-61 beside the chapters it offers what fits: your board when signe
     await signOut();
     const fromSignIn = async () => { await evaluate(`Tour.start()`); await toList(); };
     await fromSignIn();
-    eq(await ways(), ['Create an account', 'Try the demo company', 'Watch the intro again']);
+    eq(await ways(), ['Create an account', 'Try the demo company', 'Watch everything from the start']);
     await press1('signup');
     eq(await evaluate(`[document.getElementById('tour').hidden, document.getElementById('registerForm').classList.contains('hidden')]`), [true, false]);
     eq([await focused(), await inertParts()], ['regName', []]);
     await evaluate(`document.getElementById('loginTab').click(); document.getElementById('demoBtn').hidden = true`);
-    await fromSignIn(); eq(await ways(), ['Create an account', 'Watch the intro again'], 'a button the sign-in page does not offer');
+    await fromSignIn(); eq(await ways(), ['Create an account', 'Watch everything from the start'], 'a button the sign-in page does not offer');
     await evaluate(`Tour.close(); document.getElementById('demoBtn').hidden = false`);
     await fromSignIn(); await press1('demo');
     await until(`document.getElementById('appView').classList.contains('active')`, 'the demo');
@@ -2108,7 +2179,7 @@ await test('UI-62 a toast shows above the tour and leads out of it; a task opene
   } finally { await evaluate(`Tour.close()`); if (await evaluate(`!AuthManager.getCurrentUser()`)) await signInDemo(); await closeDetails(); await noToasts(); }
 });
 
-await test('UI-65 the overview and a chapter write nothing to the browser\'s storage or history, and the Content-Security-Policy blocks nothing in them', async () => {
+await test('UI-65 watching and trying write nothing to the browser\'s storage or history, and the Content-Security-Policy blocks nothing in them', async () => {
   await freshBoard(); await noToasts();
   try {
     const before = await stores();
@@ -2116,11 +2187,10 @@ await test('UI-65 the overview and a chapter write nothing to the browser\'s sto
     // Writes are noted too: an earlier tour may have left the same thing there already.
     await evaluate(`window.tourWrites = []; window.realStorage = ['setItem', 'removeItem', 'clear'].map(n => [n, Storage.prototype[n]]); realStorage.forEach(([n, f]) => { Storage.prototype[n] = function (...a) { tourWrites.push(n + ' ' + a[0]); return f.apply(this, a); }; });
       window.tourBlocked = []; document.addEventListener('securitypolicyviolation', window.tourCsp = e => tourBlocked.push(e.effectiveDirective))`);
-    await press('h', 'KeyH', 72); await clickNow('skip'); await tourAt('film', 'board');
+    await press('h', 'KeyH', 72); await clickNow('skip'); await tourAt('step', 'board/1');
     await inCopy(`window.blocked = []; document.addEventListener('securitypolicyviolation', e => blocked.push(e.effectiveDirective)); window.storedIn = Object.getOwnPropertyDescriptor(Storage.prototype, 'length') && !(localStorage instanceof Storage)`);
-    for (let i = 0; i < 5; i++) { await sleep(250); await clickNow('next'); }
-    await tourAt('list'); await clickNow('chapter');
-    for (let i = 1; i <= STEPS; i++) { await tourAt('step', `board/${i}`); if (await offered('do')) await clickNow('do'); else await clickNow('next'); }
+    await speed(8); await tourAt('step', 'board/8'); await clickNow('chapters'); await tourAt('list'); await tryIt('cards');
+    for (let i = 1; i <= 10; i++) { await tourAt('step', `cards/${i}`); await sleep(300); if (await offered('skip')) await clickNow('do'); else await clickNow('next'); }
     await tourAt('list');
     eq(await inCopy(`[storedIn, blocked]`), [true, []]);
     await key('Escape');
@@ -2141,14 +2211,14 @@ await test('UI-66 every screen fits and is readable: phones (also on their side)
         await settle();
         const r = await evaluate(`(() => { const t = document.getElementById('tour');
           const seen = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); };
-          return [t.scrollWidth <= innerWidth, ...[...t.querySelectorAll('.tour-top button, .tour-foot button, .tour-caption')].filter(e => e.checkVisibility()).map(seen), t.querySelector('.tour-stage').offsetHeight > innerHeight * .65]; })()`); // the bars leave the app the most of it
+          return [t.scrollWidth <= innerWidth, ...[...t.querySelectorAll('.tour-top button, .tour-foot :is(button, select), .tour-caption')].filter(e => e.checkVisibility()).map(seen), t.querySelector('.tour-stage').offsetHeight > innerHeight * .65]; })()`); // the bars leave the app the most of it
         if (r.includes(false)) bad.push([width, height, what, r]);
         if (width === 1280) for (const theme of ['light', 'dark']) { await evaluate(`Theme.set('${theme}')`); await settle(); bad.push(...(await lowContrast('#tour')).map(l => `${theme} ${what}: ${l}`)); }
       };
       await check('open'); await clickNow('chapters'); await tourAt('list'); await check('list');
       eq(await evaluate(`(() => { const l = document.querySelector('.tour-list'); l.scrollTop = 1e6; return [...l.querySelectorAll('button')].every(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }); })()`), true, 'the last buttons cannot be scrolled to');
-      await clickNow('replay'); await tourAt('film', 'board'); await check('film'); await clickNow('chapters'); await tourAt('list');
-      await toStep(2); await check('step'); await clickNow('do'); await tourAt('step', 'board/2', true); await check('done');
+      await clickNow('replay'); await tourAt('step', 'board/1'); await clickNow('pause'); await check('title'); await clickNow('pause'); await speed(8); await tourAt('step', 'board/2'); await clickNow('pause'); await check('watch'); await clickNow('chapters'); await tourAt('list');
+      await toStep(3); await check('step'); await clickNow('do'); await tourAt('step', 'board/3', true); await check('done');
       await key('Escape'); await key('Escape'); // a window of the copy may have had the first
       await evaluate(`Tour.close()`);
     }
@@ -2167,8 +2237,8 @@ await test('UI-70 the tour leaves a message\'s Undo button focused, whatever com
     await evaluate(`document.querySelector('${undo}').focus()`);
     const kept = () => evaluate(`document.activeElement === document.querySelector('${undo}')`);
     ok(await kept(), 'Undo cannot be focused');
-    await clickNow('skip'); await tourAt('film', 'board'); await clickNow('next'); await tourAt('film', 'day'); await sleep(200);
-    ok(await kept(), 'a new scene took the focus');
+    await clickNow('skip'); await tourAt('step', 'board/1'); await clickNow('on'); await tourAt('step', 'board/2'); await sleep(200);
+    ok(await kept(), 'a new step took the focus');
     await click(await centre('#toastContainer .toast-msg')); eq((await tour()).open, true, 'a message that leads nowhere closed the tour');
     await click(await centre(undo));
     eq([(await tour()).open, await evaluate(`TaskManager.getById('${ids.Alpha}').status`)], [true, 'todo']);
@@ -2196,21 +2266,21 @@ await test('UI-80 the page behind the tour neither scrolls nor shows a scroll ba
 
 await test('UI-81 the second half of a double-click, a quick second tap or a held Enter does not press what comes up next', async () => {
   try {
-    await openList(); await toStep(1); await sleep(300);
+    await openList(); await toStep(2); await sleep(300);
     const at = await centre(T('next'));
     await mouse('mouseMoved', at);
     for (const clickCount of [1, 2]) { await mouse('mousePressed', at, { button: 'left', buttons: 1, clickCount }); await mouse('mouseReleased', at, { button: 'left', buttons: 0, clickCount }); }
-    await sleep(200); eq((await tour()).at, 'board/2', 'a double-click');
-    await toList(); await toStep(6); await evaluate(`document.querySelector('${T('next')}').focus()`);
+    await sleep(200); eq((await tour()).at, 'board/3', 'a double-click');
+    await toList(); await toStep(2); await evaluate(`document.querySelector('${T('next')}').focus()`);
     const enter = autoRepeat => send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', windowsVirtualKeyCode: 13, text: '\r', autoRepeat });
-    await enter(false); await tourAt('step', 'board/7'); await enter(true); await enter(true); await sleep(200);
-    eq((await tour()).at, 'board/7', 'a held Enter');
+    await enter(false); await tourAt('step', 'board/3'); await enter(true); await enter(true); await sleep(200);
+    eq((await tour()).at, 'board/3', 'a held Enter');
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', windowsVirtualKeyCode: 13 });
     await toList(); await toStep(1); await phone(); await evaluate(`window.tapClock = performance.now() + 1000; performance.now = () => tapClock`); // the page's clock stands still: every tap is quick
-    const quickTap = async () => { const p = await centre(T('next')); await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(100); };
-    await evaluate(`document.querySelector('${T('back')}').click()`); await tourAt('list'); await evaluate(`tapClock += 500`); await toStep(6); await evaluate(`tapClock += 500`);
-    await quickTap(); await tourAt('step', 'board/7'); await quickTap(); eq((await tour()).at, 'board/7', 'a quick second tap');
-    await evaluate(`tapClock += 500`); await sleep(500); await quickTap(); eq((await tour()).at, 'board/8', 'a deliberate tap did nothing');
+    const quickTap = async (name = 'next') => { const p = await centre(T(name)); await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(100); };
+    await evaluate(`document.querySelector('${T('back')}').click()`); await tourAt('list'); await evaluate(`tapClock += 500`); await toStep(2); await evaluate(`tapClock += 500`);
+    await quickTap(); await tourAt('step', 'board/3'); await quickTap('skip'); eq((await tour()).at, 'board/3', 'a quick second tap');
+    await evaluate(`tapClock += 500`); await sleep(500); await quickTap('skip'); eq((await tour()).at, 'board/4', 'a deliberate tap did nothing');
   } finally { await evaluate(`delete performance.now; Tour.close()`); await phoneOff(); }
 });
 
@@ -2254,7 +2324,7 @@ await test('UI-86 you may leave the path: Back to this step puts everything in p
 
 await test('UI-87 in the copy Escape closes the app\'s own window first, then the tour; the app\'s other keys work there', async () => {
   try {
-    await openList(); await toStep(3);
+    await openList(); await toStep(8); await sleep(900);
     await key('n'); eq(await inCopy(`document.getElementById('taskModal').classList.contains('active')`), true, 'N does nothing in the copy');
     await sleep(250); await key('Escape'); eq([(await tour()).open, await inCopy(`document.querySelectorAll('.modal-overlay.active').length`)], [true, 0]);
     await key('k', 2); eq(await inCopy(`document.getElementById('paletteOverlay').classList.contains('active')`), true); await key('Escape'); eq((await tour()).open, true, 'Escape in the palette closed the tour');
@@ -2265,7 +2335,7 @@ await test('UI-87 in the copy Escape closes the app\'s own window first, then th
   } finally { await evaluate(`Tour.close()`); }
 });
 
-const chapter = id => evaluate(`document.querySelector('#tour [data-chapter="${id}"]').click()`);
+function chapter(id) { return tryIt(id); }
 /** You did what the step asks: it says so, and soon goes on by itself. A slow computer may show only the next step. */
 async function didIt(id, i) {
   let now;
@@ -2286,23 +2356,24 @@ async function clickIn(selector) {
   }
   throw new Error(`${selector} did not come to rest`);
 }
-const taskIn = title => `TaskManager.getAll().find(t => t.title === '${title}')`;
+function taskIn(title) { return `TaskManager.getAll().find(t => t.title === '${title}')`; }
 /** Goes through a chapter with Next and "Do it for me" alone. checks: { step: [code in the copy, what it should give] }, looked at once the step is done. */
 async function through(id, asked, checks = {}) {
+  await speed(8); // a step may take a person half a minute
   await chapter(id);
   const seen = [], dark = [];
   const count = await evaluate(`TourSteps.CHAPTERS.find(c => c.id === '${id}').steps.length`);
   for (let i = 1; i <= count; i++) {
-    await tourAt('step', `${id}/${i}`); await sleep(450);
+    await tourAt('step', `${id}/${i}`); await onStage();
     if (!(await inCopy(`(() => { const r = document.querySelector('.copy-light')?.getBoundingClientRect(); return !!r && r.width > 30 && r.height > 20 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight; })()`))) dark.push(i);
-    const mine = await offered('do');
+    const mine = await offered('skip');
     if (mine) { seen.push(i); await clickNow('do'); await didIt(id, i); }
     if (checks[i]) eq(await inCopy(checks[i][0]), checks[i][1], `${id}/${i}`);
     if (!mine) await clickNow('next');
   }
   await tourAt('list');
   eq([seen, dark], [asked, []], `${id}: the steps that ask, and those with nothing lit`);
-  eq(await evaluate(`document.querySelector('[data-chapter="${id}"]').classList.contains('done')`), true);
+  eq(await evaluate(`document.querySelector('[data-chapter="${id}"]').closest('.tour-chapter').classList.contains('done')`), true);
 }
 /** Runs fn with the chapters open, and checks that nothing of it stays behind or fails. */
 async function leavesNothing(fn) {
@@ -2318,45 +2389,101 @@ async function leavesNothing(fn) {
   } finally { await evaluate(`Tour.close()`); }
 }
 
-await test('UI-120 Your day and Share and join: the buttons alone lead through them, and each step does in the copy what it says', async () => {
+/** 1 to n, without some. */
+const steps = (n, ...but) => Array.from({ length: n }, (_, i) => i + 1).filter(i => !but.includes(i));
+const board = name => `DataStore.find('projects', p => p.name === '${name}')[0]`;
+const company = name => `OrgManager.getMembers(DataStore.find('orgs', o => o.name === '${name}')[0].id).map(m => OrgManager.userName(m.userId).split(' ')[0]).sort()`;
+
+await test('UI-120 Your day: the buttons alone lead through it, and each step does in the copy what it says', async () => {
   await leavesNothing(async () => {
-    await through('day', [2, 6, 7], {
-      6: [`document.getElementById('handoverOverlay').classList.contains('active')`, true],
-      7: [`document.querySelectorAll('#viewToday .plan-block:not(.done)').length`, 0]
+    const plan = 'PersonalPlanner.getPlan(Utils.dayStr())';
+    await through('day', steps(13), {
+      2: [`[${plan}.top[1], ${plan}.top[2].text]`, [null, 'Call the bank']],
+      3: [`${plan}.blocks.find(b => b.hour === 11).title`, 'Prepare the demo'],
+      4: [`${plan}.blocks.some(b => b.title.includes('TypeScript'))`, false],
+      5: [`${plan}.blocks.find(b => b.hour === 12).title`, 'Write a blog post about CSS :has()'],
+      6: [`[${plan}.blocks.find(b => b.hour === 11).done, ${plan}.blocks.some(b => b.title === 'Gym')]`, [true, false]],
+      7: [`${plan}.todos.map(t => t.done)`, [false, true]],
+      8: [`${plan}.notes.endsWith('Show the new totals first.')`, true],
+      12: [`document.getElementById('handoverOverlay').classList.contains('active')`, true],
+      13: [`[${plan}.blocks.every(b => PersonalPlanner.isFinished(b)), DataStore.all('tasks').some(t => TaskManager.getComments(t.id).some(c => c.text.includes('two tests are missing')))]`, [true, true]]
     });
-    eq(await focused(), 'chapter'); eq(await evaluate(`document.activeElement.dataset.chapter`), 'share', 'the next chapter has the focus');
-    await through('share', [1, 4], {
-      3: [`(async () => { let wrote = 0; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { wrote++; } } }); await Utils.copyText('a link'); return wrote; })()`, 0], // your clipboard is yours
-      4: [`ProjectManager.getById(ProjectManager.getActive()).name`, 'Weekend Hackathon'],
-      6: [`document.getElementById('notifPanel').textContent.includes('joined your board')`, true]
+    // The next one you have not done; after UI-68 there is none left, and the way on has the focus.
+    const left = await evaluate(`[...document.querySelectorAll('.tour-chapter:not(.done) [data-tour="chapter"]')].map(b => b.dataset.chapter)`);
+    eq(await evaluate(`document.activeElement.dataset.chapter || document.activeElement.dataset.tour`), left.length ? 'share' : 'board', 'the focus');
+  });
+});
+
+await test('UI-126 Share and join: both sides really happen in the copy, and your clipboard stays yours', async () => {
+  await leavesNothing(() => through('share', steps(19), {
+    2: [`InviteManager.pendingForTarget({ projectId: ${board('Film club')}.id }).length`, 1],
+    3: [`InviteManager.pendingForTarget({ projectId: ${board('Film club')}.id }).length`, 1],
+    4: [`(async () => { let wrote = 0; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { wrote++; } } }); await Utils.copyText('a link'); return [wrote, InviteManager.listLinks({ projectId: ${board('Film club')}.id }).length]; })()`, [0, 1]],
+    5: [`InviteManager.listLinks({ projectId: ${board('Film club')}.id }).length`, 0],
+    7: [`[InviteManager.pendingFor().length, ${board('Film club')}.members.length]`, [0, 1]],
+    8: [`ProjectManager.getById(ProjectManager.getActive()).name`, 'Weekend Hackathon'],
+    12: [`${taskIn('Pick the next film')}.repeat`, 'weekly'],
+    14: [`${taskIn('Pick the next film')}.status`, 'done'],
+    15: [`ProjectManager.getShared().map(p => p.name)`, ['Film club']],
+    17: [`TaskManager.getAll().filter(t => t.title === 'Pick the next film').map(t => t.status).sort()`, ['done', 'todo']],
+    18: [`${board('Film club')}.members.length`, 0],
+    19: [`${board('Film club')}.scope`, 'personal']
+  }));
+});
+
+await test('UI-121 Your company: starting one, inviting, joining with its code, leaving and removing really happen in the copy', async () => {
+  await leavesNothing(() => through('company', steps(16), {
+    2: [`OrgManager.getOrg(AuthManager.getActiveOrgId()).name`, 'Acme Design'],
+    4: [`OrgManager.listInvites(AuthManager.getActiveOrgId()).length`, 1],
+    6: [company('Acme Design'), ['Deniz', 'Mert']],
+    8: [company('Acme Design'), ['Deniz']],
+    10: [company('Acme Design'), ['Can', 'Deniz']],
+    13: [`(m => [m.role, OrgManager.userName(m.managerId), m.department, m.jobTitle])(OrgManager.getMembers(AuthManager.getActiveOrgId()).find(m => OrgManager.userName(m.userId).startsWith('Can')))`, ['manager', 'Elif Demir', 'Design', 'Design engineer']],
+    14: [company('Vertex Demo Co.'), ['Can', 'Deniz', 'Elif', 'Mert', 'Zeynep']],
+    15: [`ProjectManager.getById(ProjectManager.getActive()).name`, 'Spring campaign']
+  }));
+});
+
+await test('UI-127 Work in a company: delegate, ask, send for review, approve, send back and give to somebody else really happen in the copy', async () => {
+  await leavesNothing(() => through('work', steps(16, 1, 6), {
+    5: [`(() => { const t = ${taskIn('Write the launch email')}; return [t.assigneeIds.map(id => OrgManager.userName(id)), TaskManager.getById(t.parentTaskId).title, t.requiresApproval]; })()`, [['Can Öztürk'], 'Conversion & analytics launch', true]],
+    9: [`${taskIn('Write the launch email')}.status`, 'inprogress'],
+    10: [`TaskManager.getComments(${taskIn('SEO audit & meta tags')}.id).some(c => c.text.includes('until Friday'))`, true],
+    11: [`['Implement pricing page', 'Write the launch email'].map(n => TaskManager.getAll().find(t => t.title === n).status)`, ['inreview', 'inreview']],
+    13: [`['Implement pricing page', 'Write the launch email'].map(n => TaskManager.getAll().find(t => t.title === n).status)`, ['inprogress', 'done']],
+    16: [`${taskIn('SEO audit & meta tags')}.assigneeIds.map(id => OrgManager.userName(id))`, ['Zeynep Şahin']]
+  }));
+});
+
+await test('UI-122 Find and adjust: what was tried is put back, and the keys do what they are said to', async () => {
+  await leavesNothing(async () => {
+    const look = await evaluate(`Theme.resolved()`);
+    await through('find', steps(11), {
+      1: [`ModalController.isDetailOpen()`, true],
+      5: [`BoardRenderer.getDensity()`, 'comfort'],
+      6: [`Theme.resolved()`, look],
+      10: [`${taskIn('Renew passport')}.status`, 'todo'],
+      11: [`[TaskManager.getAll().filter(t => t.title.startsWith('Renew passport')).length, PersonalPlanner.getPlan(Utils.dayStr()).blocks.some(b => b.title === 'Renew passport')]`, [2, true]]
     });
   });
 });
 
-await test('UI-121 Your company: delegate, send for review and approve really happen in the copy', async () => {
-  await leavesNothing(() => through('company', [4, 5, 7, 8], {
-    5: [`(() => { const t = ${taskIn('Write the launch email')}; return [t.assigneeIds.map(id => DataStore.find('users', u => u.id === id)[0].name), TaskManager.getById(t.parentTaskId).title]; })()`, [['Can Öztürk'], 'Conversion & analytics launch']],
-    7: [`${taskIn('Implement pricing page')}.status`, 'inreview'],
-    8: [`${taskIn('Implement pricing page')}.status`, 'done'],
-    10: [`!!document.querySelector('.popover-menu')`, true]
-  }));
-});
-
-await test('UI-122 Find and adjust and Your account: the look goes back afterwards, the sign-up form is only to look at, and no file is saved', async () => {
+await test('UI-128 Your account: an account is made in the copy, its form is only to look at, nobody is signed out of yours, and no file is saved', async () => {
   await leavesNothing(async () => {
-    const look = await evaluate(`Theme.resolved()`);
-    await through('find', [1, 4, 5], {
-      1: [`ModalController.isDetailOpen()`, true],
-      4: [`BoardRenderer.getDensity()`, 'compact'],
-      5: [`[Theme.resolved(), BoardRenderer.getDensity()]`, [look === 'dark' ? 'light' : 'dark', 'comfort']]
+    const you = await evaluate(`AuthManager.getCurrentUser().userId`);
+    await through('account', steps(10, 1, 2, 3, 10), {
+      1: [`[document.getElementById('authView').inert, document.getElementById('authView').classList.contains('active')]`, [true, true]],
+      4: [`[AuthManager.getCurrentUser().name, DataStore.find('projects', p => p.ownerId === AuthManager.getCurrentUser().userId).map(p => p.name)]`, ['Ayla Kılıç', ['My first board']]],
+      5: [`AuthManager.getProfile().handle`, 'ayla'],
+      6: [`AuthManager.getProfile().avatarPhoto.startsWith('data:image/')`, true],
+      7: [`[QuietHours.get().quietOutsideHours, QuietHours.get().workStart, QuietHours.get().workEnd]`, [true, '08:00', '17:00']],
+      9: [`Theme.get()`, 'system'],
+      10: [`(() => { window.saved = 0; const make = URL.createObjectURL; URL.createObjectURL = () => { saved++; return 'about:blank'; }; document.querySelector('[data-acc="backup-all"]').click(); URL.createObjectURL = make; return saved; })()`, 0]
     });
-    eq(await inCopy(`Theme.resolved()`), look, 'the copy kept the look you tried');
-    await through('account', [4], {
-      2: [`[document.getElementById('authView').inert, document.getElementById('regPassword').checkVisibility(), document.getElementById('regHandle').value]`, [true, true, 'ayla.kilic']],
-      3: [`['authView', 'appView'].map(id => document.getElementById(id).classList.contains('active'))`, [false, true]],
-      4: [`QuietHours.isQuiet()`, true],
-      5: [`(() => { window.saved = 0; const make = URL.createObjectURL; URL.createObjectURL = () => { saved++; return 'about:blank'; }; document.querySelector('[data-acc="backup-all"]').click(); URL.createObjectURL = make; return saved; })()`, 0]
-    });
+    eq(await evaluate(`AuthManager.getCurrentUser().userId`), you);
+    // And the next chapter begins with the demo company again.
+    await tryIt('day'); await tourAt('step', 'day/1'); await onStage();
+    eq(await inCopy(`[AuthManager.getCurrentUser().name, DataStore.find('users', u => u.name.startsWith('Ayla')).length]`), ['Can Öztürk', 0]);
   });
 });
 
@@ -2365,16 +2492,16 @@ await test('UI-123 Everywhere is drawn, says so, fits and is readable; the app b
   try {
     for (const width of [375, 1280]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
-      await openList(); await chapter('everywhere');
+      await openList(); await evaluate(`document.querySelector('#tour [data-tour="chapter"][data-chapter="everywhere"]').click()`);
       for (let i = 1; i <= 4; i++) {
-        await tourAt('step', `everywhere/${i}`);
-        eq(await evaluate(`[document.querySelector('.tour-drawing').checkVisibility(), document.querySelector('#tour iframe').inert, document.activeElement.dataset.tour]`), [true, true, 'next']);
+        await tourAt('step', `everywhere/${i}`); await until(`getComputedStyle(document.querySelector('.tour-curtain')).opacity === '0' && document.getElementById('tour').dataset.at === 'everywhere/${i}'`, 'the drawing'); await clickNow('pause');
+        eq(await evaluate(`[document.querySelector('.tour-drawing').checkVisibility(), document.querySelector('#tour iframe').inert, document.querySelector('#tour').contains(document.activeElement)]`), [true, true, true]);
         eq(await evaluate(`[document.querySelector('.tour-drawing figcaption')?.textContent ?? 'table', document.querySelectorAll('.tour-drawing :is(a, button, input)').length]`), [i === 2 ? 'table' : 'Illustration', 0]);
         eq(await evaluate(`document.getAnimations().filter(a => a.effect.target?.closest?.('.tour-drawing') && a.effect.getComputedTiming().endTime > 5000).length`), 0, 'it goes on moving');
-        await settle();
+        await sleep(300); // settle() would end what is paused
         if (await evaluate(`(() => { const d = document.querySelector('.tour-drawing'); return d.scrollWidth > d.clientWidth; })()`)) bad.push(`${width} ${i}: too wide`);
-        for (const theme of ['light', 'dark']) { await evaluate(`Theme.set('${theme}')`); await settle(); bad.push(...(await lowContrast('.tour-drawing')).map(l => `${theme} ${i}: ${l}`)); }
-        await clickNow('next');
+        for (const theme of ['light', 'dark']) { await evaluate(`Theme.set('${theme}')`); await sleep(500); bad.push(...(await lowContrast('.tour-drawing')).map(l => `${theme} ${i}: ${l}`)); }
+        await clickNow('on');
       }
       await tourAt('list'); await chapter('day'); await tourAt('step', 'day/1');
       eq(await evaluate(`[document.querySelector('.tour-drawing').checkVisibility(), document.querySelector('#tour iframe').inert]`), [false, false]);
@@ -2386,21 +2513,18 @@ await test('UI-123 Everywhere is drawn, says so, fits and is readable; the app b
 
 await test('UI-124 your own way counts too: Ctrl+K with the keyboard, a revision with a note, and a day closed with a line written', async () => {
   try {
-    await openList(); await chapter('find'); await tourAt('step', 'find/1'); await sleep(400);
+    await openList(); await chapter('find'); await tourAt('step', 'find/1'); await onStage();
     await key('k', 2); await sleep(200); await send('Input.insertText', { text: 'pricing' }); await sleep(200); await key('Enter');
     await didIt('find', 1);
-    await toList(); await chapter('company');
-    for (let i = 1; i < 8; i++) { await tourAt('step', `company/${i}`); await clickNow(await offered('skip') ? 'skip' : 'next'); }
-    await tourAt('step', 'company/8'); await sleep(400);
-    await clickIn('#viewReview [data-ws-action="revise"]'); await clickIn('#promptOverlay.active #promptInput');
+    const upTo = async (id, n) => { await toList(); await chapter(id); for (let i = 1; i < n; i++) { await tourAt('step', `${id}/${i}`); await clickNow(await offered('skip') ? 'skip' : 'next'); } await tourAt('step', `${id}/${n}`); await onStage(); };
+    await upTo('work', 13);
+    await clickIn('#sidebarNav [data-nav="review"]'); await clickIn('#viewReview [data-ws-action="revise"]'); await clickIn('#promptOverlay.active #promptInput');
     await send('Input.insertText', { text: 'One total is still wrong' });
-    await clickIn('#promptOk'); await didIt('company', 8);
-    eq(await inCopy(`${taskIn('Implement pricing page')}.status`), 'inprogress');
-    await toList(); await chapter('day');
-    for (let i = 1; i < 7; i++) { await tourAt('step', `day/${i}`); await clickNow(await offered('skip') ? 'skip' : 'next'); }
-    await tourAt('step', 'day/7'); await sleep(400);
+    await clickIn('#promptOk'); await didIt('work', 13);
+    eq(await inCopy(`TaskManager.getAll().some(t => t.status === 'inprogress' && JSON.stringify(t).includes('One total is still wrong') || TaskManager.getComments(t.id).some(c => c.text.includes('One total is still wrong')))`), true);
+    await upTo('day', 13);
     await send('Input.insertText', { text: 'Half of it stands' }); await key('Enter'); await key('Enter'); // the next line first, then the window
-    await didIt('day', 7);
+    await didIt('day', 13);
     eq(await inCopy(`DataStore.all('tasks').some(t => TaskManager.getComments(t.id).some(c => c.text.includes('Half of it stands')))`), true);
   } finally { await evaluate(`Tour.close()`); }
 });
@@ -2408,27 +2532,25 @@ await test('UI-124 your own way counts too: Ctrl+K with the keyboard, a revision
 await test('UI-125 on a phone Today stays as wide as the screen, so + can be reached; Stacked, which needs a mouse, is only shown there', async () => {
   await phone();
   try {
-    await openList(); await chapter('day'); await tourAt('step', 'day/1'); await clickNow('next'); await tourAt('step', 'day/2'); await sleep(500);
+    await openList(); await chapter('day'); for (let i = 1; i < 4; i++) { await tourAt('step', `day/${i}`); await clickNow('skip'); } await tourAt('step', 'day/4'); await onStage();
     eq(await inCopy(`(() => { const v = document.getElementById('viewToday'); return v.scrollWidth <= v.clientWidth; })()`), true, 'Today scrolls sideways');
     const plus = '#viewToday [data-plan-action="quick-plan"]';
     await inCopy(`document.querySelector('${plus}').scrollIntoView({ block: 'center' })`);
-    await sleep(300); await tap(await centreIn(plus)); await didIt('day', 2);
+    await sleep(300); await tap(await centreIn(plus)); await didIt('day', 4);
     await toList(); await chapter('find');
-    for (let i = 1; i < 4; i++) { await tourAt('step', `find/${i}`); await clickNow(await offered('skip') ? 'skip' : 'next'); }
-    await tourAt('step', 'find/4');
-    eq([await offered('do'), await offered('next'), await evaluate(`document.querySelector('.tour-hint')?.textContent.trim() || ''`)], [false, true, '']);
+    for (let i = 1; i < 5; i++) { await tourAt('step', `find/${i}`); await clickNow(await offered('skip') ? 'skip' : 'next'); }
+    await tourAt('step', 'find/5');
+    eq([await offered('skip'), await offered('next'), await evaluate(`document.querySelector('.tour-hint')?.textContent.trim() || ''`)], [false, true, '']);
   } finally { await evaluate(`Tour.close()`); await phoneOff(); }
 });
 
-await test('UI-88 watching the intro again plays it as at first and leaves what you made in the chapters', async () => {
+await test('UI-88 watched again from the start, it begins with the demo company as it was at first', async () => {
   try {
-    await openList(); await toStep(2); await clickNow('do'); await tourAt('step', 'board/3'); await toList();
+    await openList(); await toStep(3); await clickNow('do'); await tourAt('step', 'board/4'); await toList();
     await inCopy(`Router.go('board', DataStore.find('projects', p => p.name === 'Website Relaunch')[0].id); TaskManager.moveTask(TaskManager.getAll().find(t => t.title === 'SEO audit & meta tags').id, 'inprogress')`);
-    await clickNow('replay'); await tourAt('film', 'board');
-    await until(`document.querySelector('#tour iframe').contentDocument.querySelector('.column[data-status="todo"]')?.textContent.includes('SEO audit')`, 'the first scene as it was');
-    eq(await offer(), null, 'your card is in the overview');
-    await clickNow('chapters'); await tourAt('list');
-    eq((await offer())?.[0], 'todo', 'your card is gone');
+    await clickNow('replay'); await tourAt('step', 'board/1');
+    await until(`document.querySelector('#tour iframe').contentDocument.querySelector('.column[data-status="todo"]')?.textContent.includes('SEO audit')`, 'the board as it was');
+    eq(await offer(), null, 'your card is still there');
   } finally { await evaluate(`Tour.close()`); }
 });
 
