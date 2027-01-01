@@ -78,6 +78,7 @@ node tests/app/usecases.test.mjs
 | UC-J1 | Your own move is listed under "Your recent activity", never sent to yourself |
 | UC-J2 | Activity is per person; other people's actions arrive as notifications |
 | UC-J3 | Errors, hints and reminders are not activity; last 30 kept; Clear All empties it |
+| UC-J4 | Approving a task says "Task Approved" and is listed under your activity |
 | UC-K1 | A person saves a profile photo, colleagues see it, and it can be removed later |
 | UC-K2 | Saving name, Vertex ID or colour keeps the photo and does not send it again |
 | UC-K3 | Demo company: a demo person sets a photo and the others see it |

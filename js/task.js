@@ -571,7 +571,7 @@ const TaskManager = (() => {
     addActivity(id, 'approve', note);
     notify(updated.assigneeIds, 'approved', updated, 'approved', note);
     checkParentReady(updated);
-    NotificationManager.showToast('created', `"${updated.title}" approved`);
+    NotificationManager.showToast('approved', `"${updated.title}" approved`);
     return { ok: true, task: updated };
   }
 
